@@ -1,0 +1,86 @@
+import { describe, expect, it } from "vitest";
+import { ThinkTagStreamParser } from "../services/llmClient.ts";
+
+describe("ThinkTagStreamParser", () => {
+  it("splits standard think tags across chunk boundaries", () => {
+    const parser = new ThinkTagStreamParser();
+    const chunks = [
+      "<th",
+      "ink>",
+      "Let me think ",
+      "about nuance.",
+      "</thi",
+      "nk>\n\n",
+      "Hello, world!",
+    ];
+
+    const reasoning: string[] = [];
+    const content: string[] = [];
+
+    for (const chunk of chunks) {
+      for (const evt of parser.feed(chunk)) {
+        if (evt.kind === "reasoning") reasoning.push(evt.text);
+        else if (evt.kind === "content") content.push(evt.text);
+      }
+    }
+    for (const evt of parser.flush()) {
+      if (evt.kind === "reasoning") reasoning.push(evt.text);
+      else if (evt.kind === "content") content.push(evt.text);
+    }
+
+    expect(reasoning.join("")).toBe("Let me think about nuance.");
+    expect(content.join("")).toBe("Hello, world!");
+  });
+
+  it("handles prefilled think without opening tag", () => {
+    const parser = new ThinkTagStreamParser();
+    const chunks = [
+      "Step 1: analyze tone.\n",
+      "Step 2: choose polite phrasing.</th",
+      "ink>\nThank you very much.",
+    ];
+
+    const reasoning: string[] = [];
+    const content: string[] = [];
+
+    for (const chunk of chunks) {
+      for (const evt of parser.feed(chunk)) {
+        if (evt.kind === "promote_to_reasoning") {
+          reasoning.push(...content);
+          content.length = 0;
+          if (evt.text) reasoning.push(evt.text);
+        } else if (evt.kind === "reasoning") {
+          reasoning.push(evt.text);
+        } else if (evt.kind === "content") {
+          content.push(evt.text);
+        }
+      }
+    }
+    for (const evt of parser.flush()) {
+      if (evt.kind === "content") content.push(evt.text);
+    }
+
+    expect(reasoning.join("")).toBe("Step 1: analyze tone.\nStep 2: choose polite phrasing.");
+    expect(content.join("")).toBe("Thank you very much.");
+  });
+
+  it("handles case-insensitive thought tag", () => {
+    const parser = new ThinkTagStreamParser();
+    const events = [
+      ...parser.feed("<THOUGHT>internal reasoning</THOUGHT>\nFinal output"),
+      ...parser.flush(),
+    ];
+
+    const reasoning = events
+      .filter((e) => e.kind === "reasoning")
+      .map((e) => e.text)
+      .join("");
+    const content = events
+      .filter((e) => e.kind === "content")
+      .map((e) => e.text)
+      .join("");
+
+    expect(reasoning).toBe("internal reasoning");
+    expect(content).toBe("Final output");
+  });
+});

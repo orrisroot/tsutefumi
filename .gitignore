@@ -1,0 +1,14 @@
+# Node / Build
+node_modules/
+dist/
+
+# Local secrets & environment
+.env
+.env.local
+providers.json
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
+*.log

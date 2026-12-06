@@ -1,0 +1,506 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { createApp } from "../app.ts";
+import {
+  type FetchModelsParams,
+  fetchModels,
+  LLMClientError,
+  type StreamChatCompletionParams,
+  type StreamEvent,
+  streamChatCompletion,
+} from "../services/llmClient.ts";
+
+const TEST_PROVIDERS = [
+  {
+    id: "local-lm",
+    name: "Local LM Studio",
+    description: "Local inference model",
+    base_url: "http://127.0.0.1:1234/v1",
+    api_key: "sk-super-secret-backend-only",
+    default_model: "qwen3-translate",
+    models: [],
+    discover_models: true,
+    allow_custom_model: false,
+    temperature: 0.3,
+    extra_headers: { "X-Internal-Secret": "hidden-token" },
+    is_default: true,
+  },
+  {
+    id: "curated-vllm",
+    name: "Curated Model Server",
+    description: "Allowlisted models only",
+    base_url: "http://10.0.0.50:8000/v1",
+    api_key: "sk-internal-only",
+    default_model: "qwen3-32b",
+    models: ["qwen3-32b", "gemma-3-27b-it"],
+    discover_models: false,
+    allow_custom_model: false,
+    is_default: false,
+  },
+  {
+    id: "disabled-provider",
+    name: "Disabled Provider",
+    base_url: "http://10.0.0.99:8000/v1",
+    enabled: false,
+  },
+];
+
+async function parseSseResponse(res: Response): Promise<Array<Record<string, unknown>>> {
+  const raw = await res.text();
+  const events: Array<Record<string, unknown>> = [];
+  for (const block of raw.split("\n\n")) {
+    const trimmed = block.trim();
+    if (!trimmed) continue;
+    for (const line of trimmed.split("\n")) {
+      if (line.startsWith("data:")) {
+        events.push(JSON.parse(line.slice(5).trim()) as Record<string, unknown>);
+      }
+    }
+  }
+  return events;
+}
+
+describe("Backend-managed provider API", () => {
+  it("supports health and meta endpoints with and without trailing slashes", async () => {
+    const app = createApp({ registry: { providers: TEST_PROVIDERS } });
+
+    const h1 = await app.request("/api/health");
+    expect(h1.status).toBe(200);
+    expect(await h1.json()).toEqual({ status: "ok" });
+
+    const h2 = await app.request("/api/health/");
+    expect(h2.status).toBe(200);
+    expect(await h2.json()).toEqual({ status: "ok" });
+
+    const metaRes = await app.request("/api/meta/");
+    expect(metaRes.status).toBe(200);
+    const meta = (await metaRes.json()) as {
+      source_languages: Array<{ code: string; label: string }>;
+      target_languages: Array<{ code: string; label: string }>;
+      tones: Array<{ id: string; label: string }>;
+      quick_qa_suggestions: string[];
+    };
+    expect(Array.isArray(meta.source_languages)).toBe(true);
+    expect(Array.isArray(meta.target_languages)).toBe(true);
+    expect(Array.isArray(meta.tones)).toBe(true);
+    expect(Array.isArray(meta.quick_qa_suggestions)).toBe(true);
+    // Backend metadata responses are always in English
+    expect(meta.source_languages[0]).toMatchObject({ code: "auto", label: "Auto Detect" });
+    expect(meta.tones[0]).toMatchObject({ id: "standard", label: "Standard" });
+  });
+
+  it("keeps providers endpoint read-only and never leaks secrets", async () => {
+    const app = createApp({ registry: { providers: TEST_PROVIDERS } });
+
+    const res = await app.request("/api/providers/");
+    expect(res.status).toBe(200);
+    const rawBody = await res.text();
+    const providers = JSON.parse(rawBody) as Array<Record<string, unknown>>;
+
+    expect(providers.map((p) => p.id)).toEqual(["local-lm", "curated-vllm"]);
+    for (const p of providers) {
+      expect(p).not.toHaveProperty("base_url");
+      expect(p).not.toHaveProperty("api_key");
+      expect(p).not.toHaveProperty("extra_headers");
+    }
+    expect(rawBody).not.toContain("127.0.0.1:1234");
+    expect(rawBody).not.toContain("sk-super-secret");
+    expect(rawBody).not.toContain("hidden-token");
+
+    // Providers endpoint is read-only
+    const postRes = await app.request("/api/providers/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Injected" }),
+    });
+    expect(postRes.status).toBe(405);
+  });
+
+  it("supports static and discovered provider models", async () => {
+    const mockFetchModels = vi.fn(async (_params: FetchModelsParams) => [
+      { id: "qwen3-translate", owned_by: "local" },
+    ]);
+    const app = createApp({
+      registry: { providers: TEST_PROVIDERS },
+      fetchModels: mockFetchModels,
+    });
+
+    const resStatic = await app.request("/api/providers/curated-vllm/models/");
+    expect(resStatic.status).toBe(200);
+    const staticJson = (await resStatic.json()) as { models: Array<{ id: string }> };
+    expect(staticJson.models.map((m) => m.id)).toEqual(["qwen3-32b", "gemma-3-27b-it"]);
+    expect(mockFetchModels).not.toHaveBeenCalled();
+
+    const resDisc = await app.request("/api/providers/local-lm/models/");
+    expect(resDisc.status).toBe(200);
+    const discJson = (await resDisc.json()) as { models: Array<{ id: string }> };
+    expect(discJson.models[0]?.id).toBe("qwen3-translate");
+    expect(mockFetchModels).toHaveBeenCalledTimes(1);
+    expect(mockFetchModels.mock.calls[0]?.[0]).toMatchObject({
+      apiKey: "sk-super-secret-backend-only",
+    });
+
+    const resUnknown = await app.request("/api/providers/unknown/models/");
+    expect(resUnknown.status).toBe(404);
+  });
+
+  it("never leaks internal base_url or api_key in fetchModels error messages", async () => {
+    const failingFetch: typeof fetch = vi.fn(async () => {
+      const err = new TypeError("fetch failed");
+      (err as unknown as { cause: { code: string } }).cause = { code: "ECONNREFUSED" };
+      throw err;
+    });
+
+    await expect(
+      fetchModels(
+        {
+          baseUrl: "http://10.0.0.50:8000/v1",
+          apiKey: "sk-secret",
+          providerLabel: "Private Server",
+        },
+        failingFetch,
+      ),
+    ).rejects.toSatisfy((err: unknown) => {
+      expect(err).toBeInstanceOf(LLMClientError);
+      const message = (err as LLMClientError).message;
+      expect(message).not.toContain("10.0.0.50");
+      expect(message).not.toContain("sk-secret");
+      expect(message).toContain("Private Server");
+      return true;
+    });
+  });
+});
+
+describe("Translate and Q&A SSE streaming endpoints", () => {
+  it("streams translation result and separates reasoning", async () => {
+    const mockStream = vi.fn(async function* (
+      _params: StreamChatCompletionParams,
+    ): AsyncGenerator<StreamEvent> {
+      yield { kind: "reasoning", text: "Considering polite business Japanese." };
+      yield { kind: "content", text: "Thank you for " };
+      yield { kind: "content", text: "sending the quotation." };
+    });
+
+    const app = createApp({
+      registry: { providers: TEST_PROVIDERS },
+      streamChatCompletion: mockStream,
+    });
+
+    const res = await app.request("/api/translate/stream/", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+      },
+      body: JSON.stringify({
+        provider_id: "local-lm",
+        source_text: "お見積り拝見しました。",
+        source_lang: "ja",
+        target_lang: "en",
+        tone: "business",
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    expect(res.headers.get("x-accel-buffering")).toBe("no");
+
+    const events = await parseSseResponse(res);
+    expect(events.map((e) => e.type)).toEqual(["start", "reasoning", "content", "content", "done"]);
+
+    expect(mockStream.mock.calls[0]?.[0]).toMatchObject({
+      apiKey: "sk-super-secret-backend-only",
+      extraHeaders: { "X-Internal-Secret": "hidden-token" },
+    });
+
+    const result = events.at(-1)?.result as Record<string, string>;
+    expect(result).toEqual({
+      provider_id: "local-lm",
+      provider_name: "Local LM Studio",
+      model_name: "qwen3-translate",
+      translated_text: "Thank you for sending the quotation.",
+      reasoning_text: "Considering polite business Japanese.",
+    });
+  });
+
+  it("rejects disallowed model on curated provider", async () => {
+    const app = createApp({ registry: { providers: TEST_PROVIDERS } });
+
+    const res = await app.request("/api/translate/stream/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "curated-vllm",
+        model: "unauthorized-model",
+        source_text: "こんにちは",
+        source_lang: "ja",
+        target_lang: "en",
+        tone: "standard",
+      }),
+    });
+
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { detail: string };
+    expect(body.detail).toContain("not allowed");
+  });
+
+  it("handles promote_to_reasoning events", async () => {
+    const mockStream = vi.fn(async function* (): AsyncGenerator<StreamEvent> {
+      yield { kind: "content", text: "Draft thought before close tag" };
+      yield { kind: "promote_to_reasoning", text: " final thought" };
+      yield { kind: "content", text: "Clean translation" };
+    });
+
+    const app = createApp({
+      registry: { providers: TEST_PROVIDERS },
+      streamChatCompletion: mockStream,
+    });
+
+    const res = await app.request("/api/translate/stream/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_text: "こんにちは",
+        source_lang: "ja",
+        target_lang: "en",
+        tone: "standard",
+      }),
+    });
+
+    const events = await parseSseResponse(res);
+    const done = events.at(-1)?.result as Record<string, string>;
+    expect(done.translated_text).toBe("Clean translation");
+    expect(done.reasoning_text).toBe("Draft thought before close tag final thought");
+  });
+
+  it("streams Q&A, trims past_messages to 12, applies Q&A max_tokens cap, and reports upstream errors", async () => {
+    const pastMessages = Array.from({ length: 16 }, (_, i) => ({
+      role: i % 2 === 0 ? "user" : "assistant",
+      content: `msg-${i}`,
+    }));
+
+    let shouldFail = false;
+    const mockStream = vi.fn(async function* (
+      _params: StreamChatCompletionParams,
+    ): AsyncGenerator<StreamEvent> {
+      if (shouldFail) {
+        throw new LLMClientError("connection reset");
+      }
+      yield { kind: "reasoning", text: "Explain nuance of 勝手なお願いですが." };
+      yield { kind: "content", text: "この表現は丁寧な依頼のニュアンスを伝えます。" };
+    });
+
+    const app = createApp({
+      registry: { providers: TEST_PROVIDERS },
+      streamChatCompletion: mockStream,
+    });
+
+    const payload = {
+      provider_id: "local-lm",
+      source_text: "勝手なお願いですが、よろしくお願いいたします。",
+      translated_text: "I apologize for the sudden request, and I appreciate your help.",
+      source_lang: "ja",
+      target_lang: "en",
+      tone: "business",
+      custom_instruction: "社外向け",
+      past_messages: pastMessages,
+      question: "この訳のニュアンスを教えてください。",
+      ui_lang: "ja",
+    };
+
+    const res = await app.request("/api/qa/stream/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    expect(res.status).toBe(200);
+    const events = await parseSseResponse(res);
+    expect(events.map((e) => e.type)).toEqual(["start", "reasoning", "content", "done"]);
+    expect(events[0]).toMatchObject({ provider_id: "local-lm", model: "qwen3-translate" });
+
+    const result = events.at(-1)?.result as Record<string, string>;
+    expect(result.content).toBe("この表現は丁寧な依頼のニュアンスを伝えます。");
+    expect(result.reasoning_text).toBe("Explain nuance of 勝手なお願いですが.");
+
+    const sentCall = mockStream.mock.calls[0]?.[0];
+    const sentMessages = sentCall?.messages ?? [];
+    expect(sentCall?.maxTokens).toBe(2048);
+    expect(sentMessages).toHaveLength(1 + 12 + 1);
+    expect(sentMessages[0]?.role).toBe("system");
+    expect(sentMessages[0]?.content).toContain("勝手なお願いですが");
+    expect(sentMessages[0]?.content).toContain("社外向け");
+    expect(sentMessages[0]?.content).toContain("Japanese (日本語)");
+    expect(sentMessages[0]?.content).toContain("Strict scope policy:");
+    expect(sentMessages[1]?.content).toBe("msg-4");
+    expect(sentMessages[12]?.content).toBe("msg-15");
+    expect(sentMessages[13]?.content).toBe("この訳のニュアンスを教えてください。");
+
+    // Verify English ui_lang sets English display language in Q&A system prompt
+    const resEn = await app.request("/api/qa/stream/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...payload,
+        past_messages: [],
+        question: "Any softer alternatives?",
+        ui_lang: "en",
+      }),
+    });
+    expect(resEn.status).toBe(200);
+    await parseSseResponse(resEn);
+    const enSystemPrompt = mockStream.mock.calls[1]?.[0]?.messages[0]?.content ?? "";
+    expect(enSystemPrompt).toContain("User display language: English");
+
+    shouldFail = true;
+    const resErr = await app.request("/api/qa/stream/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, past_messages: [], question: "別の表現はありますか？" }),
+    });
+    const errEvents = await parseSseResponse(resErr);
+    expect(errEvents.at(-1)?.type).toBe("error");
+    expect(String(errEvents.at(-1)?.message)).toContain("connection reset");
+  });
+
+  it("validates required Q&A translation context", async () => {
+    const app = createApp({ registry: { providers: TEST_PROVIDERS } });
+
+    const res = await app.request("/api/qa/stream/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_text: "   ",
+        translated_text: "Hello",
+        question: "意味は？",
+      }),
+    });
+
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as Record<string, string[]>;
+    expect(body).toHaveProperty("source_text");
+    expect(body.source_text?.[0]).toBe("Source text is required.");
+
+    // Rejects overly long questions (> 1000 chars)
+    const longRes = await app.request("/api/qa/stream/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_text: "Hello",
+        translated_text: "こんにちは",
+        question: "a".repeat(1001),
+      }),
+    });
+    expect(longRes.status).toBe(400);
+    const longBody = (await longRes.json()) as Record<string, string[]>;
+    expect(longBody.question?.[0]).toContain("1000");
+  });
+
+  it("parses upstream SSE chat completion streams end-to-end", async () => {
+    const encoder = new TextEncoder();
+    const sseChunks = [
+      'data: {"choices":[{"delta":{"content":"<think>check tone"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"</think>\\nHello!"}}]}\n\n',
+      "data: [DONE]\n\n",
+    ];
+    const mockFetch: typeof fetch = vi.fn(async () => {
+      const stream = new ReadableStream({
+        start(controller) {
+          for (const chunk of sseChunks) {
+            controller.enqueue(encoder.encode(chunk));
+          }
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream; charset=utf-8" },
+      });
+    });
+
+    const events: StreamEvent[] = [];
+    for await (const evt of streamChatCompletion(
+      {
+        baseUrl: "http://127.0.0.1:1234/v1",
+        model: "qwen3",
+        messages: [{ role: "user", content: "Hi" }],
+      },
+      mockFetch,
+    )) {
+      events.push(evt);
+    }
+
+    expect(events).toEqual([
+      { kind: "reasoning", text: "check tone" },
+      { kind: "content", text: "Hello!" },
+    ]);
+  });
+});
+
+describe("Single-server static frontend & SPA fallback", () => {
+  it("serves built SPA on /, immutable assets on /assets/*, JSON 404 on /api/*, and blocks traversal", async () => {
+    const tmpRoot = mkdtempSync(path.join(os.tmpdir(), "tsutefumi-static-"));
+    const staticDir = path.join(tmpRoot, "dist-client");
+    mkdirSync(path.join(staticDir, "assets"), { recursive: true });
+    writeFileSync(path.join(tmpRoot, "providers.json"), '{"secret":"do-not-leak"}');
+    writeFileSync(
+      path.join(staticDir, "index.html"),
+      "<!doctype html><html><body>SPA</body></html>",
+    );
+    writeFileSync(path.join(staticDir, "assets", "app-1234.js"), "console.log('ok');");
+
+    try {
+      const app = createApp({
+        registry: { providers: TEST_PROVIDERS },
+        staticDir,
+        serveStaticFiles: true,
+      });
+
+      // Root serves index.html with no-cache
+      const rootRes = await app.request("/");
+      expect(rootRes.status).toBe(200);
+      expect(rootRes.headers.get("content-type")).toContain("text/html");
+      expect(rootRes.headers.get("cache-control")).toBe("no-cache");
+      expect(rootRes.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(await rootRes.text()).toContain("<body>SPA</body>");
+
+      // Hashed asset served with immutable cache header
+      const assetRes = await app.request("/assets/app-1234.js");
+      expect(assetRes.status).toBe(200);
+      expect(assetRes.headers.get("content-type")).toContain("text/javascript");
+      expect(assetRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+      expect(await assetRes.text()).toBe("console.log('ok');");
+
+      // Client-side SPA path falls back to index.html
+      const spaRes = await app.request("/workspace");
+      expect(spaRes.status).toBe(200);
+      expect(await spaRes.text()).toContain("<body>SPA</body>");
+
+      // Missing hashed asset returns 404, not index.html
+      const missingAsset = await app.request("/assets/missing.js");
+      expect(missingAsset.status).toBe(404);
+
+      // Unknown /api routes always return JSON 404, never SPA HTML
+      const apiRoot = await app.request("/api");
+      expect(apiRoot.status).toBe(404);
+      expect(apiRoot.headers.get("content-type")).toContain("application/json");
+
+      const apiUnknown = await app.request("/api/does-not-exist");
+      expect(apiUnknown.status).toBe(404);
+      expect(apiUnknown.headers.get("content-type")).toContain("application/json");
+
+      // Path traversal must never expose sibling providers.json
+      const traversal1 = await app.request("/../providers.json");
+      expect(traversal1.status).toBe(404);
+      expect(await traversal1.text()).not.toContain("do-not-leak");
+
+      const traversal2 = await app.request("/%2e%2e/providers.json");
+      expect(traversal2.status).toBe(404);
+      expect(await traversal2.text()).not.toContain("do-not-leak");
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+});

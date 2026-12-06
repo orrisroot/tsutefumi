@@ -1,0 +1,388 @@
+/**
+ * Backend-only registry for OpenAI-compatible LLM provider configurations.
+ *
+ * Sensitive connection details (base_url, api_key, extra_headers) live exclusively
+ * on the backend via `providers.json` (or LLM_PROVIDERS_FILE / LLM_PROVIDERS_JSON)
+ * and are never exposed to frontend clients.
+ */
+
+import { readFileSync, statSync } from "node:fs";
+import type { LLMProvider } from "../../shared/types.ts";
+
+export interface ProviderConfig {
+  readonly id: string;
+  readonly name: string;
+  readonly baseUrl: string;
+  readonly apiKey: string;
+  readonly description: string;
+  readonly defaultModel: string;
+  readonly models: readonly string[];
+  readonly discoverModels: boolean;
+  readonly allowCustomModel: boolean;
+  readonly temperature: number;
+  readonly maxTokens: number | null;
+  readonly qaMaxTokens: number | null;
+  readonly timeoutSeconds: number;
+  readonly extraHeaders: Readonly<Record<string, string>>;
+  readonly isDefault: boolean;
+}
+
+export interface ProviderRegistryOptions {
+  /** Direct raw provider definitions (useful for programmatic config / tests). */
+  providers?: unknown;
+  /** JSON string containing provider definitions (e.g. from LLM_PROVIDERS_JSON). */
+  providersJson?: string;
+  /** Path to JSON file containing provider definitions (hot-reloaded on mtime change). */
+  providersFile?: string;
+}
+
+export class ProviderResolutionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ProviderResolutionError";
+  }
+}
+
+export function toPublicProvider(provider: ProviderConfig): LLMProvider {
+  return {
+    id: provider.id,
+    name: provider.name,
+    description: provider.description,
+    default_model: provider.defaultModel,
+    models: provider.models.map((id) => ({ id, owned_by: "" })),
+    discover_models: provider.discoverModels,
+    allow_custom_model: provider.allowCustomModel,
+    is_default: provider.isDefault,
+  };
+}
+
+function normalizeBaseUrl(url: string): string {
+  let cleaned = url.trim().replace(/\/+$/, "");
+  for (const suffix of ["/chat/completions", "/models"]) {
+    if (cleaned.endsWith(suffix)) {
+      cleaned = cleaned.slice(0, -suffix.length).replace(/\/+$/, "");
+    }
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    throw new Error(`Invalid provider base_url: ${JSON.stringify(url)}`);
+  }
+  if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.host) {
+    throw new Error(`Invalid provider base_url: ${JSON.stringify(url)}`);
+  }
+  return cleaned;
+}
+
+function parseModels(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    let mid = "";
+    if (typeof item === "string") {
+      mid = item.trim();
+    } else if (item && typeof item === "object") {
+      const record = item as Record<string, unknown>;
+      mid = String(record.id ?? record.name ?? "").trim();
+    }
+    if (mid && !seen.has(mid)) {
+      seen.add(mid);
+      result.push(mid);
+    }
+  }
+  return result;
+}
+
+function parseHeaders(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {};
+  }
+  const headers: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = k.trim();
+    if (key && typeof v === "string") {
+      headers[key] = v;
+    }
+  }
+  return headers;
+}
+
+export function parseProviderEntries(rawData: unknown): ProviderConfig[] {
+  let items: unknown[];
+  if (
+    rawData &&
+    typeof rawData === "object" &&
+    !Array.isArray(rawData) &&
+    Array.isArray((rawData as Record<string, unknown>).providers)
+  ) {
+    items = (rawData as Record<string, unknown>).providers as unknown[];
+  } else if (Array.isArray(rawData)) {
+    items = rawData;
+  } else {
+    console.warn('LLM provider config must be a JSON array or {"providers": [...]}.');
+    return [];
+  }
+
+  const providers: ProviderConfig[] = [];
+  const seenIds = new Set<string>();
+
+  for (let idx = 0; idx < items.length; idx++) {
+    const rawEntry = items[idx];
+    if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) {
+      continue;
+    }
+    const entry = rawEntry as Record<string, unknown>;
+    if (entry.enabled === false) {
+      continue;
+    }
+
+    const id = String(entry.id ?? "").trim();
+    const name = String(entry.name ?? "").trim();
+    const rawUrl = String(entry.base_url ?? "").trim();
+
+    if (!id || !name || !rawUrl) {
+      console.warn(`Skipping provider entry #${idx}: id, name, and base_url are required.`);
+      continue;
+    }
+    if (seenIds.has(id)) {
+      console.warn(`Skipping duplicate provider id ${JSON.stringify(id)}.`);
+      continue;
+    }
+
+    let baseUrl: string;
+    try {
+      baseUrl = normalizeBaseUrl(rawUrl);
+    } catch {
+      console.warn(`Skipping provider ${JSON.stringify(id)} due to invalid base_url.`);
+      continue;
+    }
+
+    let models = parseModels(entry.models);
+    let defaultModel = String(entry.default_model ?? "").trim();
+    if (!defaultModel && models.length > 0) {
+      defaultModel = models[0];
+    } else if (defaultModel && models.length > 0 && !models.includes(defaultModel)) {
+      models = [defaultModel, ...models];
+    }
+
+    const discoverModels =
+      "discover_models" in entry ? Boolean(entry.discover_models) : models.length === 0;
+
+    let temperature = 0.3;
+    if (entry.temperature !== undefined && entry.temperature !== null && entry.temperature !== "") {
+      const parsedTemp = Number(entry.temperature);
+      if (Number.isFinite(parsedTemp)) {
+        temperature = parsedTemp;
+      }
+    }
+    temperature = Math.max(0.0, Math.min(2.0, temperature));
+
+    let maxTokens: number | null = null;
+    if (entry.max_tokens !== undefined && entry.max_tokens !== null && entry.max_tokens !== "") {
+      const parsedMt = Number.parseInt(String(entry.max_tokens), 10);
+      if (Number.isFinite(parsedMt) && parsedMt > 0) {
+        maxTokens = parsedMt;
+      }
+    }
+
+    let qaMaxTokens: number | null = null;
+    if (
+      entry.qa_max_tokens !== undefined &&
+      entry.qa_max_tokens !== null &&
+      entry.qa_max_tokens !== ""
+    ) {
+      const parsedQaMt = Number.parseInt(String(entry.qa_max_tokens), 10);
+      if (Number.isFinite(parsedQaMt) && parsedQaMt > 0) {
+        qaMaxTokens = parsedQaMt;
+      }
+    }
+
+    let timeoutSeconds = 120;
+    if (
+      entry.timeout_seconds !== undefined &&
+      entry.timeout_seconds !== null &&
+      entry.timeout_seconds !== ""
+    ) {
+      const parsedTimeout = Number.parseInt(String(entry.timeout_seconds), 10);
+      if (Number.isFinite(parsedTimeout)) {
+        timeoutSeconds = parsedTimeout;
+      }
+    }
+    timeoutSeconds = Math.max(5, Math.min(600, timeoutSeconds));
+
+    seenIds.add(id);
+    providers.push({
+      id,
+      name,
+      baseUrl,
+      apiKey: String(entry.api_key ?? ""),
+      description: String(entry.description ?? "").trim(),
+      defaultModel,
+      models,
+      discoverModels,
+      allowCustomModel: Boolean(entry.allow_custom_model ?? false),
+      temperature,
+      maxTokens,
+      qaMaxTokens,
+      timeoutSeconds,
+      extraHeaders: parseHeaders(entry.extra_headers),
+      isDefault: Boolean(entry.is_default ?? false),
+    });
+  }
+
+  // Guarantee exactly one isDefault = true when at least one provider exists
+  if (providers.length > 0) {
+    const firstDefaultIdx = providers.findIndex((p) => p.isDefault);
+    const chosenIdx = firstDefaultIdx !== -1 ? firstDefaultIdx : 0;
+    return providers.map((p, i) =>
+      p.isDefault === (i === chosenIdx) ? p : { ...p, isDefault: i === chosenIdx },
+    );
+  }
+
+  return providers;
+}
+
+interface FileCache {
+  path: string | null;
+  mtimeMs: number | null;
+  size: number | null;
+  providers: ProviderConfig[] | null;
+}
+
+const fileCache: FileCache = {
+  path: null,
+  mtimeMs: null,
+  size: null,
+  providers: null,
+};
+
+export function clearProviderCache(): void {
+  fileCache.path = null;
+  fileCache.mtimeMs = null;
+  fileCache.size = null;
+  fileCache.providers = null;
+}
+
+/**
+ * Load configured backend providers.
+ *
+ * Priority:
+ * 1. options.providers (direct array/object, useful for programmatic config / tests)
+ * 2. options.providersJson (JSON string from LLM_PROVIDERS_JSON)
+ * 3. options.providersFile (JSON file path, hot-reloaded on mtime/size change)
+ */
+export function loadProviders(options: ProviderRegistryOptions): ProviderConfig[] {
+  if (options.providers !== undefined) {
+    return parseProviderEntries(options.providers);
+  }
+
+  const envJson = (options.providersJson ?? "").trim();
+  if (envJson) {
+    try {
+      return parseProviderEntries(JSON.parse(envJson));
+    } catch (err) {
+      console.error("Failed to parse LLM_PROVIDERS_JSON:", err);
+      return [];
+    }
+  }
+
+  const filePath = (options.providersFile ?? "").trim();
+  if (!filePath) {
+    return [];
+  }
+
+  let mtimeMs: number;
+  let size: number;
+  try {
+    const stat = statSync(filePath);
+    mtimeMs = stat.mtimeMs;
+    size = stat.size;
+  } catch {
+    if (fileCache.path === filePath) {
+      clearProviderCache();
+    }
+    return [];
+  }
+
+  if (
+    fileCache.path === filePath &&
+    fileCache.mtimeMs === mtimeMs &&
+    fileCache.size === size &&
+    fileCache.providers !== null
+  ) {
+    return [...fileCache.providers];
+  }
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(filePath, "utf-8"));
+  } catch (err) {
+    console.error(`Failed to read LLM providers file ${filePath}:`, err);
+    return [];
+  }
+
+  const parsed = parseProviderEntries(raw);
+  fileCache.path = filePath;
+  fileCache.mtimeMs = mtimeMs;
+  fileCache.size = size;
+  fileCache.providers = parsed;
+  return [...parsed];
+}
+
+export function getProvider(
+  options: ProviderRegistryOptions,
+  providerId?: string | null,
+): ProviderConfig | null {
+  const providers = loadProviders(options);
+  if (providers.length === 0) {
+    return null;
+  }
+  const pid = (providerId ?? "").trim();
+  if (pid) {
+    return providers.find((p) => p.id === pid) ?? null;
+  }
+  return providers.find((p) => p.isDefault) ?? providers[0];
+}
+
+export function resolveProviderAndModel(
+  options: ProviderRegistryOptions,
+  providerId?: string | null,
+  requestedModel = "",
+): { provider: ProviderConfig; model: string } {
+  const pid = (providerId ?? "").trim() || null;
+  const provider = getProvider(options, pid);
+  if (!provider) {
+    if (pid) {
+      throw new ProviderResolutionError("The specified LLM provider was not found.");
+    }
+    throw new ProviderResolutionError(
+      "No LLM providers are configured on the backend. Please ask an administrator to check providers.json.",
+    );
+  }
+
+  let model = (requestedModel || provider.defaultModel || "").trim();
+  if (!model && provider.models.length > 0) {
+    model = provider.models[0];
+  }
+
+  if (!model) {
+    throw new ProviderResolutionError(
+      `No model is selected for provider "${provider.name}". Please select a model from the header.`,
+    );
+  }
+
+  if (
+    provider.models.length > 0 &&
+    !provider.discoverModels &&
+    !provider.allowCustomModel &&
+    !provider.models.includes(model)
+  ) {
+    throw new ProviderResolutionError(
+      `Model "${model}" is not allowed for provider "${provider.name}".`,
+    );
+  }
+
+  return { provider, model };
+}

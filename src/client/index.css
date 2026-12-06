@@ -1,0 +1,129 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  html {
+    font-family:
+      "Inter", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", system-ui,
+      -apple-system, sans-serif;
+    font-feature-settings: "palt" 1;
+  }
+
+  textarea,
+  input,
+  select,
+  button {
+    font-family: inherit;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgb(148 163 184 / 0.35);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(148 163 184 / 0.6);
+}
+
+/* Markdown prose styles inside Q&A assistant replies */
+.qa-markdown p {
+  margin-bottom: 0.6rem;
+  line-height: 1.75;
+}
+
+.qa-markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.qa-markdown ul,
+.qa-markdown ol {
+  margin-bottom: 0.65rem;
+  padding-left: 1.35rem;
+}
+
+.qa-markdown ul {
+  list-style-type: disc;
+}
+
+.qa-markdown ol {
+  list-style-type: decimal;
+}
+
+.qa-markdown li {
+  margin-bottom: 0.25rem;
+  line-height: 1.7;
+}
+
+.qa-markdown strong {
+  font-weight: 600;
+}
+
+.qa-markdown code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.85em;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.3rem;
+  background-color: rgb(148 163 184 / 0.16);
+}
+
+.qa-markdown pre {
+  margin: 0.6rem 0;
+  padding: 0.75rem 0.9rem;
+  border-radius: 0.5rem;
+  overflow-x: auto;
+  background-color: rgb(15 23 42 / 0.9);
+  color: rgb(241 245 249);
+}
+
+.qa-markdown pre code {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.qa-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+  font-size: 0.875rem;
+}
+
+.qa-markdown th,
+.qa-markdown td {
+  border: 1px solid rgb(148 163 184 / 0.35);
+  padding: 0.45rem 0.65rem;
+  text-align: left;
+}
+
+.qa-markdown th {
+  background-color: rgb(148 163 184 / 0.12);
+  font-weight: 600;
+}
+
+.qa-markdown blockquote {
+  border-left: 3px solid rgb(16 185 129 / 0.6);
+  padding-left: 0.75rem;
+  margin: 0.5rem 0;
+  opacity: 0.9;
+}
+
+.qa-markdown h1,
+.qa-markdown h2,
+.qa-markdown h3,
+.qa-markdown h4 {
+  font-weight: 600;
+  margin-top: 0.8rem;
+  margin-bottom: 0.4rem;
+}

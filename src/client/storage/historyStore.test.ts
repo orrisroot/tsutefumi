@@ -1,0 +1,335 @@
+import { describe, expect, it } from "vitest";
+import { createHistoryStore } from "./historyStore";
+
+/**
+ * Lightweight in-memory IDBFactory mock that exercises open/onupgradeneeded,
+ * transaction lifecycle (oncomplete), and objectStore CRUD requests.
+ */
+function createMockIDBFactory(): IDBFactory {
+  const databases = new Map<string, Map<string, Map<string, unknown>>>();
+
+  return {
+    open(name: string) {
+      const req: Record<string, unknown> = {
+        result: undefined,
+        error: null,
+        onsuccess: null,
+        onerror: null,
+        onupgradeneeded: null,
+        onblocked: null,
+      };
+
+      queueMicrotask(() => {
+        const isNew = !databases.has(name);
+        let stores = databases.get(name);
+        if (!stores) {
+          stores = new Map();
+          databases.set(name, stores);
+        }
+
+        const db = {
+          objectStoreNames: {
+            contains: (storeName: string) => stores.has(storeName),
+          },
+          createObjectStore: (storeName: string) => {
+            if (!stores.has(storeName)) {
+              stores.set(storeName, new Map());
+            }
+            return {
+              createIndex: () => ({}),
+            };
+          },
+          close: () => {},
+          onversionchange: null,
+          onclose: null,
+          transaction: (storeName: string) => {
+            const tx: Record<string, unknown> = {
+              oncomplete: null,
+              onerror: null,
+              onabort: null,
+              error: null,
+            };
+            let pending = 0;
+            let completed = false;
+            let completionScheduled = false;
+
+            const scheduleComplete = () => {
+              if (completionScheduled || completed) return;
+              completionScheduled = true;
+              setTimeout(() => {
+                completionScheduled = false;
+                if (pending === 0 && !completed) {
+                  completed = true;
+                  if (typeof tx.oncomplete === "function") {
+                    tx.oncomplete();
+                  }
+                }
+              }, 0);
+            };
+
+            const makeRequest = <T>(compute: () => T) => {
+              const idbReq: Record<string, unknown> = {
+                result: undefined,
+                error: null,
+                onsuccess: null,
+                onerror: null,
+              };
+              pending += 1;
+              queueMicrotask(() => {
+                try {
+                  idbReq.result = compute();
+                  pending -= 1;
+                  if (typeof idbReq.onsuccess === "function") {
+                    idbReq.onsuccess();
+                  }
+                } catch (err) {
+                  idbReq.error = err;
+                  tx.error = err;
+                  pending -= 1;
+                  if (typeof idbReq.onerror === "function") {
+                    idbReq.onerror();
+                  }
+                  if (typeof tx.onerror === "function") {
+                    tx.onerror();
+                  }
+                }
+                scheduleComplete();
+              });
+              return idbReq;
+            };
+
+            tx.objectStore = (targetName: string) => {
+              const data = stores.get(targetName || storeName);
+              if (!data) {
+                throw new Error(`Missing store ${targetName}`);
+              }
+              return {
+                getAll: () =>
+                  makeRequest(() => Array.from(data.values(), (v) => structuredClone(v))),
+                get: (key: string) =>
+                  makeRequest(() => {
+                    const val = data.get(key);
+                    return val === undefined ? undefined : structuredClone(val);
+                  }),
+                put: (value: { id: string }) =>
+                  makeRequest(() => {
+                    data.set(value.id, structuredClone(value));
+                    return value.id;
+                  }),
+                delete: (key: string) =>
+                  makeRequest(() => {
+                    data.delete(key);
+                    return undefined;
+                  }),
+              };
+            };
+
+            return tx;
+          },
+        };
+
+        req.result = db;
+        if (isNew && typeof req.onupgradeneeded === "function") {
+          req.onupgradeneeded();
+        }
+        if (typeof req.onsuccess === "function") {
+          req.onsuccess();
+        }
+      });
+
+      return req as unknown as IDBOpenDBRequest;
+    },
+  } as unknown as IDBFactory;
+}
+
+function makeClock(startIso = "2026-12-04T09:00:00.000Z") {
+  let current = new Date(startIso).getTime();
+  return () => {
+    const iso = new Date(current).toISOString();
+    current += 1000;
+    return iso;
+  };
+}
+
+function makeIdGenerator() {
+  let seq = 0;
+  return () => `hist-${++seq}`;
+}
+
+describe.each([
+  ["IndexedDB", () => createMockIDBFactory()],
+  ["memory fallback", () => null],
+])("historyStore (%s)", (_label, factoryBuilder) => {
+  it("creates, updates in-place on tone change, and creates new on source change or saveAsNew", async () => {
+    const store = createHistoryStore({
+      dbName: "test_db_upsert",
+      idbFactory: factoryBuilder(),
+      now: makeClock(),
+      generateId: makeIdGenerator(),
+    });
+
+    const first = await store.upsertTranslation({
+      provider_id: "local-lm",
+      provider_name: "Local LM Studio",
+      model_name: "qwen3-translate",
+      source_lang: "ja",
+      target_lang: "en",
+      source_text: "お見積り拝見しました。",
+      translated_text: "Thank you for sending the quotation.",
+      reasoning_text: "Formal business phrasing.",
+      tone: "business",
+      custom_instruction: "",
+    });
+
+    expect(first.id).toBe("hist-1");
+    expect(first.is_favorite).toBe(false);
+    expect(first.qa_messages).toEqual([]);
+
+    // Mark favorite and attach Q&A, then re-translate with a new tone on the same source text
+    await store.toggleFavorite(first.id, true);
+    await store.appendQAExchange(
+      first.id,
+      {
+        id: "qa-u1",
+        role: "user",
+        content: "もっと柔らかく言えますか？",
+        reasoning_text: "",
+        model_name: "qwen3-translate",
+        created_at: "2026-12-04T09:00:02.000Z",
+      },
+      {
+        id: "qa-a1",
+        role: "assistant",
+        content: "Thanks for the quote!",
+        reasoning_text: "Casual option.",
+        model_name: "qwen3-translate",
+        created_at: "2026-12-04T09:00:03.000Z",
+      },
+    );
+
+    const updated = await store.upsertTranslation({
+      existingId: first.id,
+      provider_id: "local-lm",
+      provider_name: "Local LM Studio",
+      model_name: "qwen3-translate",
+      source_lang: "ja",
+      target_lang: "en",
+      source_text: "お見積り拝見しました。",
+      translated_text: "Thanks for sending the quote!",
+      reasoning_text: "",
+      tone: "casual",
+      custom_instruction: "短く",
+    });
+
+    expect(updated.id).toBe(first.id);
+    expect(updated.translated_text).toBe("Thanks for sending the quote!");
+    expect(updated.tone).toBe("casual");
+    expect(updated.is_favorite).toBe(true);
+    expect(updated.qa_messages).toHaveLength(2);
+    expect(updated.created_at).toBe(first.created_at);
+    expect(updated.updated_at > first.updated_at).toBe(true);
+
+    // Explicit saveAsNew creates a separate record
+    const cloned = await store.upsertTranslation({
+      existingId: first.id,
+      saveAsNew: true,
+      provider_id: "local-lm",
+      provider_name: "Local LM Studio",
+      model_name: "qwen3-translate",
+      source_lang: "ja",
+      target_lang: "en",
+      source_text: "お見積り拝見しました。",
+      translated_text: "I reviewed your quote.",
+      reasoning_text: "",
+      tone: "concise",
+      custom_instruction: "",
+    });
+    expect(cloned.id).toBe("hist-2");
+
+    const all = await store.list();
+    expect(all.total).toBe(2);
+    expect(all.results.map((r) => r.id)).toEqual(["hist-2", "hist-1"]);
+  });
+
+  it("supports search, favorite filtering, QA clearing, deletion, and clearing non-favorites", async () => {
+    const store = createHistoryStore({
+      dbName: "test_db_queries",
+      idbFactory: factoryBuilder(),
+      now: makeClock(),
+      generateId: makeIdGenerator(),
+    });
+
+    const h1 = await store.upsertTranslation({
+      provider_id: "local-lm",
+      provider_name: "Local LM Studio",
+      model_name: "qwen3-32b",
+      source_lang: "ja",
+      target_lang: "en",
+      source_text: "明日の会議について相談があります。",
+      translated_text: "I would like to discuss tomorrow's meeting.",
+      reasoning_text: "",
+      tone: "business",
+      custom_instruction: "社外向け",
+    });
+    const h2 = await store.upsertTranslation({
+      provider_id: "ollama",
+      provider_name: "Ollama",
+      model_name: "gemma-3-27b",
+      source_lang: "en",
+      target_lang: "ja",
+      source_text: "Sounds great, see you then!",
+      translated_text: "いいね、またその時に！",
+      reasoning_text: "",
+      tone: "casual",
+      custom_instruction: "",
+    });
+
+    await store.toggleFavorite(h1.id, true);
+    await store.appendQAExchange(
+      h1.id,
+      {
+        id: "u1",
+        role: "user",
+        content: "別案は？",
+        reasoning_text: "",
+        model_name: "qwen3-32b",
+        created_at: "2026-12-04T09:00:05.000Z",
+      },
+      {
+        id: "a1",
+        role: "assistant",
+        content: "Can we talk about tomorrow's meeting?",
+        reasoning_text: "",
+        model_name: "qwen3-32b",
+        created_at: "2026-12-04T09:00:06.000Z",
+      },
+    );
+
+    const searchBySource = await store.list({ q: "会議" });
+    expect(searchBySource.total).toBe(1);
+    expect(searchBySource.results[0].id).toBe(h1.id);
+    expect(searchBySource.results[0].qa_messages).toHaveLength(2);
+
+    const searchByModel = await store.list({ q: "GEMMA" });
+    expect(searchByModel.total).toBe(1);
+    expect(searchByModel.results[0].id).toBe(h2.id);
+
+    const favOnly = await store.list({ favorite: true });
+    expect(favOnly.total).toBe(1);
+    expect(favOnly.results[0].id).toBe(h1.id);
+
+    // Clear Q&A on h1
+    const clearedQa = await store.clearQA(h1.id);
+    expect(clearedQa?.qa_messages).toEqual([]);
+
+    // Clear histories keeping favorites removes only h2
+    const clearResult = await store.clear(true);
+    expect(clearResult.deleted).toBe(1);
+    expect(await store.get(h1.id)).not.toBeNull();
+    expect(await store.get(h2.id)).toBeNull();
+
+    // Delete remaining favorite explicitly
+    await store.delete(h1.id);
+    expect((await store.list()).total).toBe(0);
+  });
+});

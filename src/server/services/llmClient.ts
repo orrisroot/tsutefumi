@@ -1,0 +1,675 @@
+/** OpenAI-compatible LLM client with SSE streaming and thinking-model tag separation. */
+
+import type { ModelInfo } from "../../shared/types.ts";
+import type { ChatMessage } from "./prompts.ts";
+
+const OPEN_TAGS = ["<think>", "<thought>"] as const;
+const CLOSE_TAG_FOR: Record<string, string> = {
+  "<think>": "</think>",
+  "<thought>": "</thought>",
+};
+const ALL_CLOSE_TAGS = Object.values(CLOSE_TAG_FOR);
+const ALL_TAGS = [...OPEN_TAGS, ...ALL_CLOSE_TAGS];
+
+export class LLMClientError extends Error {
+  readonly statusCode: number | null;
+
+  constructor(message: string, statusCode: number | null = null) {
+    super(message);
+    this.name = "LLMClientError";
+    this.statusCode = statusCode;
+  }
+}
+
+export interface StreamEvent {
+  kind: "reasoning" | "content" | "promote_to_reasoning";
+  text: string;
+}
+
+function longestTagPrefixSuffix(bufferLower: string, tags: readonly string[]): number {
+  let maxLen = 0;
+  for (const tag of tags) {
+    const upper = Math.min(bufferLower.length, tag.length - 1);
+    for (let length = upper; length > maxLen; length--) {
+      if (bufferLower.endsWith(tag.slice(0, length))) {
+        maxLen = length;
+        break;
+      }
+    }
+  }
+  return maxLen;
+}
+
+/**
+ * Stateful streaming parser separating <think>...</think> and <thought>...</thought> from content.
+ *
+ * Handles:
+ * - Tags split across arbitrary chunk boundaries
+ * - Case-insensitive tags
+ * - Missing opening <think> tag when prompt template pre-filled it (detects stray </think>)
+ * - Trimming leading newlines immediately after closing a think block before any real content
+ */
+export class ThinkTagStreamParser {
+  private buffer = "";
+  private inThink = false;
+  private expectedCloseTag = "</think>";
+  private hasEmittedContent = false;
+
+  private emitContent(text: string): StreamEvent | null {
+    if (!text) return null;
+    let out = text;
+    if (!this.hasEmittedContent) {
+      out = out.replace(/^[\r\n]+/, "");
+      if (!out) return null;
+      this.hasEmittedContent = true;
+    }
+    return { kind: "content", text: out };
+  }
+
+  feed(chunk: string): StreamEvent[] {
+    if (!chunk) return [];
+
+    const events: StreamEvent[] = [];
+    this.buffer += chunk;
+
+    while (this.buffer.length > 0) {
+      const lower = this.buffer.toLowerCase();
+
+      if (!this.inThink) {
+        let earliestIdx = -1;
+        let matchedTag = "";
+        let isOrphanClose = false;
+
+        for (const tag of OPEN_TAGS) {
+          const idx = lower.indexOf(tag);
+          if (idx !== -1 && (earliestIdx === -1 || idx < earliestIdx)) {
+            earliestIdx = idx;
+            matchedTag = tag;
+            isOrphanClose = false;
+          }
+        }
+
+        for (const closeTag of ALL_CLOSE_TAGS) {
+          const idx = lower.indexOf(closeTag);
+          if (idx !== -1 && (earliestIdx === -1 || idx < earliestIdx)) {
+            earliestIdx = idx;
+            matchedTag = closeTag;
+            isOrphanClose = true;
+          }
+        }
+
+        if (earliestIdx !== -1) {
+          const before = this.buffer.slice(0, earliestIdx);
+          this.buffer = this.buffer.slice(earliestIdx + matchedTag.length);
+
+          if (isOrphanClose) {
+            events.push({ kind: "promote_to_reasoning", text: before });
+            this.hasEmittedContent = false;
+          } else {
+            const evt = this.emitContent(before);
+            if (evt) events.push(evt);
+            this.inThink = true;
+            this.expectedCloseTag = CLOSE_TAG_FOR[matchedTag];
+          }
+          continue;
+        }
+
+        const keep = longestTagPrefixSuffix(lower, ALL_TAGS);
+        const emitLen = this.buffer.length - keep;
+        if (emitLen > 0) {
+          const toEmit = this.buffer.slice(0, emitLen);
+          this.buffer = this.buffer.slice(emitLen);
+          const evt = this.emitContent(toEmit);
+          if (evt) events.push(evt);
+        }
+        break;
+      }
+
+      const closeTag = this.expectedCloseTag;
+      const idx = lower.indexOf(closeTag);
+      if (idx !== -1) {
+        const before = this.buffer.slice(0, idx);
+        if (before) {
+          events.push({ kind: "reasoning", text: before });
+        }
+        this.buffer = this.buffer.slice(idx + closeTag.length);
+        this.inThink = false;
+        continue;
+      }
+
+      const keep = longestTagPrefixSuffix(lower, [closeTag]);
+      const emitLen = this.buffer.length - keep;
+      if (emitLen > 0) {
+        const toEmit = this.buffer.slice(0, emitLen);
+        this.buffer = this.buffer.slice(emitLen);
+        events.push({ kind: "reasoning", text: toEmit });
+      }
+      break;
+    }
+
+    return events;
+  }
+
+  flush(): StreamEvent[] {
+    if (!this.buffer) return [];
+    const remaining = this.buffer;
+    this.buffer = "";
+    if (this.inThink) {
+      return [{ kind: "reasoning", text: remaining }];
+    }
+    const evt = this.emitContent(remaining);
+    return evt ? [evt] : [];
+  }
+}
+
+function buildHeaders(
+  apiKey = "",
+  extraHeaders?: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  };
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      if (k && typeof v === "string") {
+        headers[k] = v;
+      }
+    }
+  }
+  return headers;
+}
+
+const MAX_ERROR_MESSAGE_CHARS = 300;
+const MAX_ERROR_BODY_BYTES = 16 * 1024;
+const MAX_UPSTREAM_JSON_BYTES = 5 * 1024 * 1024;
+const MAX_SSE_LINE_BUFFER_CHARS = 1024 * 1024;
+
+function sanitizeErrorText(text: string): string {
+  const cleaned = text.replace(/\p{Cc}+/gu, " ").trim();
+  if (cleaned.length <= MAX_ERROR_MESSAGE_CHARS) {
+    return cleaned;
+  }
+  return `${cleaned.slice(0, MAX_ERROR_MESSAGE_CHARS - 3)}...`;
+}
+
+async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+  const contentLength = response.headers.get("content-length");
+  if (contentLength) {
+    const declared = Number.parseInt(contentLength, 10);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      throw new Error("Response exceeded maximum allowed size");
+    }
+  }
+
+  if (!response.body) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, "utf-8") > maxBytes) {
+      throw new Error("Response exceeded maximum allowed size");
+    }
+    return text;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let totalBytes = 0;
+  let result = "";
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error("Response exceeded maximum allowed size");
+      }
+      result += decoder.decode(value, { stream: true });
+    }
+    result += decoder.decode();
+    return result;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function extractErrorMessage(response: Response): Promise<string> {
+  try {
+    const text = await readBoundedText(response, MAX_ERROR_BODY_BYTES);
+    const data: unknown = JSON.parse(text);
+    if (data && typeof data === "object") {
+      const record = data as Record<string, unknown>;
+      const err = record.error;
+      if (err && typeof err === "object" && (err as Record<string, unknown>).message) {
+        return sanitizeErrorText(String((err as Record<string, unknown>).message));
+      }
+      if (typeof err === "string" && err) {
+        return sanitizeErrorText(err);
+      }
+      if (record.detail) {
+        return sanitizeErrorText(String(record.detail));
+      }
+      if (record.message) {
+        return sanitizeErrorText(String(record.message));
+      }
+    }
+  } catch {
+    // ignore oversized or non-JSON error bodies
+  }
+  return `HTTP ${response.status} error occurred.`;
+}
+
+function isRedirectError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const msg = err.message.toLowerCase();
+  if (msg.includes("redirect")) return true;
+  const cause = (err as { cause?: { message?: string } }).cause;
+  return Boolean(cause?.message?.toLowerCase().includes("redirect"));
+}
+
+function isTimeoutError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  if (err.name === "TimeoutError") return true;
+  const cause = (err as { cause?: { code?: string } }).cause;
+  return cause?.code === "UND_ERR_HEADERS_TIMEOUT" || cause?.code === "UND_ERR_BODY_TIMEOUT";
+}
+
+function isConnectError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const cause = (err as { cause?: { code?: string } }).cause;
+  if (
+    cause?.code &&
+    ["ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT"].includes(
+      cause.code,
+    )
+  ) {
+    return true;
+  }
+  return err instanceof TypeError;
+}
+
+export interface FetchModelsParams {
+  baseUrl: string;
+  apiKey?: string;
+  extraHeaders?: Readonly<Record<string, string>>;
+  timeoutSeconds?: number;
+  providerLabel?: string;
+  signal?: AbortSignal;
+}
+
+export async function fetchModels(
+  {
+    baseUrl,
+    apiKey = "",
+    extraHeaders,
+    timeoutSeconds = 30,
+    providerLabel = "LLM provider",
+    signal,
+  }: FetchModelsParams,
+  fetchFn: typeof fetch = fetch,
+): Promise<ModelInfo[]> {
+  const url = `${baseUrl.replace(/\/+$/, "")}/models`;
+  const headers = buildHeaders(apiKey, extraHeaders);
+  const timeoutSignal = AbortSignal.timeout(timeoutSeconds * 1000);
+  const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+
+  let response: Response;
+  try {
+    response = await fetchFn(url, {
+      method: "GET",
+      headers,
+      redirect: "error",
+      signal: combinedSignal,
+    });
+  } catch (err) {
+    if (signal?.aborted) {
+      throw err;
+    }
+    if (isTimeoutError(err) || timeoutSignal.aborted) {
+      console.warn(`Model fetch timed out for provider ${providerLabel} (${url})`);
+      throw new LLMClientError(
+        `Timed out while fetching models from "${providerLabel}" (${timeoutSeconds}s).`,
+      );
+    }
+    if (isRedirectError(err)) {
+      console.warn(`Unexpected redirect from provider ${providerLabel} (${url})`);
+      throw new LLMClientError(`Received an unexpected redirect from "${providerLabel}".`);
+    }
+    if (isConnectError(err)) {
+      console.warn(`Failed to connect to provider ${providerLabel} (${url}):`, err);
+      throw new LLMClientError(
+        `Failed to connect to "${providerLabel}". Please check that the LLM server is running.`,
+      );
+    }
+    console.warn(`HTTP error fetching models from ${providerLabel} (${url}):`, err);
+    throw new LLMClientError(`An error occurred while communicating with "${providerLabel}".`);
+  }
+
+  if (response.status >= 400) {
+    const detail = await extractErrorMessage(response);
+    console.warn(
+      `Upstream /models error for ${providerLabel} (${url}): ${response.status} ${detail}`,
+    );
+    throw new LLMClientError(
+      `Failed to fetch models from "${providerLabel}" (${response.status}): ${detail}`,
+      response.status,
+    );
+  }
+
+  let payload: unknown;
+  try {
+    const rawText = await readBoundedText(response, MAX_UPSTREAM_JSON_BYTES);
+    payload = JSON.parse(rawText);
+  } catch {
+    throw new LLMClientError(`Unable to parse model list response from "${providerLabel}".`);
+  }
+
+  let rawItems: unknown[] = [];
+  if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+    const record = payload as Record<string, unknown>;
+    if (Array.isArray(record.data)) {
+      rawItems = record.data;
+    } else if (Array.isArray(record.models)) {
+      rawItems = record.models;
+    }
+  } else if (Array.isArray(payload)) {
+    rawItems = payload;
+  }
+
+  const models: ModelInfo[] = [];
+  const seen = new Set<string>();
+  for (const item of rawItems) {
+    let modelId = "";
+    let ownedBy = "";
+    if (typeof item === "string") {
+      modelId = item.trim();
+    } else if (item && typeof item === "object") {
+      const record = item as Record<string, unknown>;
+      modelId = String(record.id ?? record.name ?? record.model ?? "").trim();
+      ownedBy = String(record.owned_by ?? "");
+    } else {
+      continue;
+    }
+    if (modelId && !seen.has(modelId)) {
+      seen.add(modelId);
+      models.push({ id: modelId, owned_by: ownedBy });
+    }
+  }
+
+  models.sort((a, b) => a.id.toLowerCase().localeCompare(b.id.toLowerCase()));
+  return models;
+}
+
+export interface StreamChatCompletionParams {
+  baseUrl: string;
+  model: string;
+  messages: ChatMessage[];
+  apiKey?: string;
+  temperature?: number;
+  maxTokens?: number | null;
+  timeoutSeconds?: number;
+  extraHeaders?: Readonly<Record<string, string>>;
+  providerLabel?: string;
+  signal?: AbortSignal;
+}
+
+export async function* streamChatCompletion(
+  {
+    baseUrl,
+    model,
+    messages,
+    apiKey = "",
+    temperature = 0.3,
+    maxTokens = null,
+    timeoutSeconds = 120,
+    extraHeaders,
+    providerLabel = "LLM provider",
+    signal,
+  }: StreamChatCompletionParams,
+  fetchFn: typeof fetch = fetch,
+): AsyncGenerator<StreamEvent> {
+  const url = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const headers = buildHeaders(apiKey, extraHeaders);
+  headers.Accept = "text/event-stream, application/json";
+
+  const body: Record<string, unknown> = {
+    model,
+    messages,
+    temperature,
+    stream: true,
+  };
+  if (maxTokens !== null && maxTokens > 0) {
+    body.max_tokens = maxTokens;
+  }
+
+  const parser = new ThinkTagStreamParser();
+  const upstreamAbort = new AbortController();
+  let timedOut = false;
+
+  const onExternalAbort = () => {
+    upstreamAbort.abort(signal?.reason);
+  };
+  if (signal) {
+    if (signal.aborted) {
+      upstreamAbort.abort(signal.reason);
+    } else {
+      signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  const resetIdleTimer = (ms: number) => {
+    if (idleTimer !== null) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      timedOut = true;
+      upstreamAbort.abort(new Error("Upstream read timeout"));
+    }, ms);
+  };
+  const clearIdleTimer = () => {
+    if (idleTimer !== null) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  };
+
+  try {
+    resetIdleTimer(Math.max(15, timeoutSeconds) * 1000);
+    const response = await fetchFn(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      redirect: "error",
+      signal: upstreamAbort.signal,
+    });
+
+    if (response.status >= 400) {
+      const detail = await extractErrorMessage(response);
+      console.warn(
+        `Upstream chat error for ${providerLabel} (${url}): ${response.status} ${detail}`,
+      );
+      throw new LLMClientError(
+        `Error from "${providerLabel}" (${response.status}): ${detail}`,
+        response.status,
+      );
+    }
+
+    const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+
+    // Non-streaming JSON fallback
+    if (contentType.includes("application/json") && !contentType.includes("text/event-stream")) {
+      const rawText = await readBoundedText(response, MAX_UPSTREAM_JSON_BYTES);
+      const payload = JSON.parse(rawText) as {
+        choices?: Array<{
+          message?: {
+            reasoning_content?: unknown;
+            reasoning?: unknown;
+            content?: unknown;
+          };
+        }>;
+      };
+      const choices = payload.choices ?? [];
+      if (choices.length > 0) {
+        const msg = choices[0]?.message ?? {};
+        const reasoning = msg.reasoning_content ?? msg.reasoning ?? "";
+        if (reasoning) {
+          yield { kind: "reasoning", text: String(reasoning) };
+        }
+        const content = msg.content ?? "";
+        for (const evt of parser.feed(String(content))) {
+          yield evt;
+        }
+        for (const evt of parser.flush()) {
+          yield evt;
+        }
+      }
+      return;
+    }
+
+    if (!response.body) {
+      return;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let lineBuffer = "";
+
+    const processLine = function* (rawLine: string): Generator<StreamEvent | "DONE"> {
+      const line = rawLine.trim();
+      if (!line || line.startsWith(":")) {
+        return;
+      }
+      const dataStr = line.startsWith("data:") ? line.slice(5).trim() : line;
+      if (!dataStr) {
+        return;
+      }
+      if (dataStr === "[DONE]") {
+        yield "DONE";
+        return;
+      }
+
+      let chunkJson: unknown;
+      try {
+        chunkJson = JSON.parse(dataStr);
+      } catch {
+        return;
+      }
+
+      if (!chunkJson || typeof chunkJson !== "object") {
+        return;
+      }
+      const record = chunkJson as Record<string, unknown>;
+      if (record.error) {
+        const err = record.error;
+        const msg =
+          typeof err === "object" && err !== null && "message" in err
+            ? sanitizeErrorText(String((err as Record<string, unknown>).message))
+            : sanitizeErrorText(String(err));
+        throw new LLMClientError(`Streaming error occurred: ${msg}`);
+      }
+
+      const choices = Array.isArray(record.choices) ? record.choices : null;
+      if (!choices || choices.length === 0) {
+        return;
+      }
+
+      const choice = choices[0] as Record<string, unknown>;
+      const delta = (choice.delta ?? choice.message ?? {}) as Record<string, unknown>;
+
+      const reasoningDelta = delta.reasoning_content ?? delta.reasoning;
+      if (reasoningDelta) {
+        yield { kind: "reasoning", text: String(reasoningDelta) };
+      }
+
+      const contentDelta = delta.content;
+      if (contentDelta) {
+        for (const evt of parser.feed(String(contentDelta))) {
+          yield evt;
+        }
+      }
+    };
+
+    try {
+      let finished = false;
+      while (!finished) {
+        resetIdleTimer(timeoutSeconds * 1000);
+        const { value, done } = await reader.read();
+        if (done) break;
+
+        lineBuffer += decoder.decode(value, { stream: true });
+        if (lineBuffer.length > MAX_SSE_LINE_BUFFER_CHARS) {
+          await reader.cancel().catch(() => {});
+          throw new LLMClientError(
+            `Upstream response from "${providerLabel}" exceeded maximum line buffer size.`,
+          );
+        }
+        let newlineIdx = lineBuffer.indexOf("\n");
+        while (newlineIdx !== -1) {
+          const rawLine = lineBuffer.slice(0, newlineIdx);
+          lineBuffer = lineBuffer.slice(newlineIdx + 1);
+          for (const item of processLine(rawLine)) {
+            if (item === "DONE") {
+              finished = true;
+              break;
+            }
+            yield item;
+          }
+          if (finished) break;
+          newlineIdx = lineBuffer.indexOf("\n");
+        }
+      }
+
+      if (!finished) {
+        lineBuffer += decoder.decode();
+        if (lineBuffer.trim()) {
+          for (const rawLine of lineBuffer.split("\n")) {
+            for (const item of processLine(rawLine)) {
+              if (item === "DONE") {
+                finished = true;
+                break;
+              }
+              yield item;
+            }
+            if (finished) break;
+          }
+        }
+      }
+
+      for (const evt of parser.flush()) {
+        yield evt;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  } catch (err) {
+    if (err instanceof LLMClientError) {
+      throw err;
+    }
+    if (signal?.aborted && !timedOut) {
+      return;
+    }
+    if (timedOut || isTimeoutError(err)) {
+      console.warn(`Streaming timed out for provider ${providerLabel} (${url})`);
+      throw new LLMClientError(`Response from "${providerLabel}" timed out (${timeoutSeconds}s).`);
+    }
+    if (isRedirectError(err)) {
+      console.warn(`Unexpected redirect from provider ${providerLabel} (${url})`);
+      throw new LLMClientError(`Received an unexpected redirect from "${providerLabel}".`);
+    }
+    if (isConnectError(err)) {
+      console.warn(`Failed to connect to provider ${providerLabel} (${url}):`, err);
+      throw new LLMClientError(
+        `Failed to connect to "${providerLabel}". Please check the server status.`,
+      );
+    }
+    console.warn(`HTTP error streaming from ${providerLabel} (${url}):`, err);
+    throw new LLMClientError(`An error occurred while communicating with "${providerLabel}".`);
+  } finally {
+    clearIdleTimer();
+    if (signal) {
+      signal.removeEventListener("abort", onExternalAbort);
+    }
+  }
+}

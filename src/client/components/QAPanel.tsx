@@ -1,0 +1,330 @@
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  MessageSquareText,
+  SendHorizontal,
+  Sparkles,
+  Square,
+  Trash2,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import ReactMarkdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { MAX_QA_QUESTION_CHARS } from "../../shared/constants.ts";
+import { interpolate, useI18n } from "../i18n";
+import type { QAMessage } from "../types";
+import { ThinkingDisclosure } from "./ThinkingDisclosure";
+
+// Block Markdown <img> tags to prevent external image data exfiltration from LLM output.
+const DISALLOWED_MARKDOWN_ELEMENTS = ["img"];
+
+const MARKDOWN_COMPONENTS: Components = {
+  a: ({ href, children, ...props }) => (
+    <a
+      {...props}
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-teal-700 underline underline-offset-2 hover:text-teal-900 dark:text-teal-400 dark:hover:text-teal-300"
+    >
+      {children}
+    </a>
+  ),
+};
+
+interface QAPanelProps {
+  historyId: string | null;
+  messages: QAMessage[];
+  suggestions: string[];
+  isStreaming: boolean;
+  streamingAnswer: string;
+  streamingReasoning: string;
+  error: string | null;
+  onSendQuestion: (question: string) => void;
+  onStopStreaming: () => void;
+  onClearQA: () => void;
+  inputRef?: React.RefObject<HTMLTextAreaElement | null>;
+}
+
+export function QAPanel({
+  historyId,
+  messages,
+  suggestions,
+  isStreaming,
+  streamingAnswer,
+  streamingReasoning,
+  error,
+  onSendQuestion,
+  onStopStreaming,
+  onClearQA,
+  inputRef,
+}: QAPanelProps) {
+  const [question, setQuestion] = useState("");
+  const [expanded, setExpanded] = useState(true);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const { messages: i18nMessages, formatNumber } = useI18n();
+  const qa = i18nMessages.qa;
+  const w = i18nMessages.workspace;
+
+  useEffect(() => {
+    if (messages.length > 0 || streamingAnswer.length > 0 || isStreaming) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [messages.length, streamingAnswer.length, isStreaming]);
+
+  const handleSubmit = () => {
+    const trimmed = question.trim();
+    if (!trimmed || !historyId || isStreaming) return;
+    setQuestion("");
+    setExpanded(true);
+    onSendQuestion(trimmed);
+  };
+
+  const handleCopy = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      window.setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const exchangeCount = Math.ceil(messages.length / 2);
+
+  return (
+    <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+      {/* Header */}
+      <div className="flex items-center justify-between border-b border-slate-200/80 px-4 py-3 dark:border-slate-800">
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          className="flex items-center gap-2 text-left"
+        >
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-teal-50 text-teal-600 dark:bg-teal-950/60 dark:text-teal-400">
+            <MessageSquareText className="h-4 w-4" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {qa.title}
+              </h2>
+              {messages.length > 0 && (
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                  {interpolate(exchangeCount === 1 ? qa.exchangeSingular : qa.exchangePlural, {
+                    count: exchangeCount,
+                  })}
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">{qa.subtitle}</p>
+          </div>
+        </button>
+
+        <div className="flex items-center gap-1.5">
+          {messages.length > 0 && !isStreaming && (
+            <button
+              type="button"
+              onClick={onClearQA}
+              title={qa.clearHistoryTitle}
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-slate-400 transition-colors hover:bg-slate-100 hover:text-rose-600 dark:hover:bg-slate-800 dark:hover:text-rose-400"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{qa.clearHistory}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            aria-label={expanded ? qa.collapseAria : qa.expandAria}
+          >
+            {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </button>
+        </div>
+      </div>
+
+      {expanded && (
+        <div className="p-4">
+          {!historyId ? (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-6 text-center dark:border-slate-800 dark:bg-slate-950/40">
+              <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                {qa.emptyTitle}
+              </p>
+              <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+                {qa.emptySubtitle}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {/* Quick suggestions */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
+                  <Sparkles className="h-3 w-3 text-teal-500" />
+                  {qa.suggestionsLabel}
+                </span>
+                {suggestions.map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    disabled={isStreaming}
+                    onClick={() => onSendQuestion(suggestion)}
+                    className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-left text-xs text-slate-700 transition-colors hover:border-teal-300 hover:bg-teal-50/70 hover:text-teal-800 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-teal-700 dark:hover:bg-teal-950/40 dark:hover:text-teal-300"
+                  >
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
+
+              {/* Messages */}
+              {(messages.length > 0 || isStreaming) && (
+                <div className="max-h-[460px] space-y-3 overflow-y-auto rounded-xl bg-slate-50/70 p-3.5 dark:bg-slate-950/45">
+                  {messages.map((msg) =>
+                    msg.role === "user" ? (
+                      <div key={msg.id} className="flex justify-end">
+                        <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-emerald-600 px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-white shadow-2xs dark:bg-emerald-500">
+                          {msg.content}
+                        </div>
+                      </div>
+                    ) : (
+                      <div key={msg.id} className="flex justify-start">
+                        <div className="w-full max-w-[92%] rounded-2xl rounded-tl-sm border border-slate-200/80 bg-white px-4 py-3 text-sm text-slate-800 shadow-2xs dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
+                          {msg.reasoning_text && (
+                            <ThinkingDisclosure reasoning={msg.reasoning_text} compact />
+                          )}
+                          <div className="qa-markdown text-sm">
+                            <ReactMarkdown
+                              remarkPlugins={[remarkGfm]}
+                              disallowedElements={DISALLOWED_MARKDOWN_ELEMENTS}
+                              components={MARKDOWN_COMPONENTS}
+                            >
+                              {msg.content}
+                            </ReactMarkdown>
+                          </div>
+                          <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-2 text-[11px] text-slate-400 dark:border-slate-800">
+                            <span>{msg.model_name}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(msg.id, msg.content)}
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                            >
+                              {copiedId === msg.id ? (
+                                <>
+                                  <Check className="h-3 w-3 text-teal-500" />
+                                  <span className="text-teal-600 dark:text-teal-400">
+                                    {w.copied}
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3 w-3" />
+                                  <span>{w.copy}</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ),
+                  )}
+
+                  {isStreaming && (
+                    <div className="flex justify-start">
+                      <div className="w-full max-w-[92%] rounded-2xl rounded-tl-sm border border-emerald-200/80 bg-white px-4 py-3 text-sm text-slate-800 shadow-2xs dark:border-emerald-900/70 dark:bg-slate-900 dark:text-slate-100">
+                        <ThinkingDisclosure
+                          reasoning={streamingReasoning}
+                          isThinking={!streamingAnswer}
+                          compact
+                        />
+                        {streamingAnswer ? (
+                          <div className="qa-markdown text-sm">
+                            <ReactMarkdown
+                              remarkPlugins={[remarkGfm]}
+                              disallowedElements={DISALLOWED_MARKDOWN_ELEMENTS}
+                              components={MARKDOWN_COMPONENTS}
+                            >
+                              {streamingAnswer}
+                            </ReactMarkdown>
+                            <span className="inline-block h-4 w-1.5 animate-pulse rounded-xs bg-emerald-500 align-middle" />
+                          </div>
+                        ) : !streamingReasoning ? (
+                          <div className="flex items-center gap-2 text-xs text-slate-400">
+                            <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+                            <span>{qa.generating}</span>
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  )}
+
+                  <div ref={bottomRef} />
+                </div>
+              )}
+
+              {error && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+                  {error}
+                </div>
+              )}
+
+              {/* Question input */}
+              <div className="space-y-1.5">
+                <div className="flex items-end gap-2">
+                  <textarea
+                    ref={inputRef}
+                    rows={2}
+                    maxLength={MAX_QA_QUESTION_CHARS}
+                    value={question}
+                    onChange={(e) => setQuestion(e.target.value.slice(0, MAX_QA_QUESTION_CHARS))}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        handleSubmit();
+                      }
+                    }}
+                    disabled={isStreaming}
+                    placeholder={qa.inputPlaceholder}
+                    className="min-h-[46px] flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-emerald-400 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-100 dark:focus:bg-slate-900"
+                  />
+
+                  {isStreaming ? (
+                    <button
+                      type="button"
+                      onClick={onStopStreaming}
+                      className="inline-flex h-[46px] shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-rose-700"
+                    >
+                      <Square className="h-3.5 w-3.5 fill-current" />
+                      <span>{qa.stop}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleSubmit}
+                      disabled={!question.trim()}
+                      className="inline-flex h-[46px] shrink-0 items-center gap-1.5 rounded-xl bg-teal-600 px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <SendHorizontal className="h-4 w-4" />
+                      <span>{qa.ask}</span>
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-slate-400 dark:text-slate-500">
+                  <span>{qa.scopeHint}</span>
+                  <span className="tabular-nums">
+                    {interpolate(w.charCountRatio, {
+                      current: formatNumber(question.length),
+                      max: formatNumber(MAX_QA_QUESTION_CHARS),
+                    })}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

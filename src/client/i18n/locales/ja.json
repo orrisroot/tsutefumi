@@ -1,0 +1,176 @@
+{
+  "app": {
+    "title": "TsuteFumi — 文脈とニュアンスを届ける翻訳",
+    "backendErrorTitle": "バックエンド接続エラー",
+    "backendErrorWithDetail": "バックエンド API に接続できません: {detail}",
+    "backendErrorFallback": "バックエンド API に接続できません。サーバーが起動しているか確認してください。",
+    "noProvidersTitle": "利用可能なLLMプロバイダーが設定されていません",
+    "noProvidersBodyBeforeFile": "プロバイダー（URL・APIキー）はバックエンド側で管理されています。管理者は ",
+    "noProvidersBodyBetween": " （または環境変数 ",
+    "noProvidersBodyAfterEnv": "）を設定してください。",
+    "noProvidersTranslateError": "利用可能なLLMプロバイダーが設定されていません。管理者にバックエンド設定を確認してください。",
+    "modelFetchFailed": "モデル一覧を取得できませんでした。",
+    "translateErrorFallback": "翻訳中にエラーが発生しました。",
+    "historyNotFound": "選択した履歴が見つかりませんでした。",
+    "historyLoadFailed": "履歴の読み込みに失敗しました。",
+    "qaErrorFallback": "質疑の生成中にエラーが発生しました。",
+    "retry": "再試行",
+    "mobileSelectProviderAria": "プロバイダー選択（モバイル）",
+    "mobileSelectModelAria": "モデル選択（モバイル）",
+    "noAvailableModels": "利用可能なモデルなし"
+  },
+  "header": {
+    "tagline": "伝文 · 文脈とニュアンスを届ける翻訳",
+    "closeHistory": "履歴サイドバーを閉じる",
+    "openHistory": "翻訳履歴を開く",
+    "selectProviderAria": "プロバイダー選択",
+    "selectModelAria": "モデル選択",
+    "selectModelPlaceholder": "モデルを選択...",
+    "customModelPlaceholder": "モデル名を入力",
+    "loadingModels": "モデル取得中...",
+    "noModels": "モデル未取得",
+    "refreshModelsTitle": "このプロバイダーのモデル一覧を再取得",
+    "switchToLightMode": "ライトモードへ切替",
+    "switchToDarkMode": "ダークモードへ切替",
+    "languageSwitcherAria": "表示言語"
+  },
+  "workspace": {
+    "moreSourceLanguagesAria": "その他の原文言語",
+    "moreTargetLanguagesAria": "その他の訳文言語",
+    "moreOption": "その他 ▾",
+    "swapLanguagesTitle": "言語とテキストを入れ替える",
+    "sourcePlaceholder": "翻訳したい文章を入力または貼り付けてください（ビジネスメール、長文記事、チャットなど）...",
+    "clearSourceTitle": "原文をクリア",
+    "charCountRatio": "{current} / {max} 文字",
+    "charCount": "{count} 文字",
+    "paste": "貼り付け",
+    "stop": "停止",
+    "translate": "翻訳する",
+    "organizingThoughts": "思考を整理しています...",
+    "generatingTranslation": "文脈を汲み取って翻訳を生成しています...",
+    "emptyTitle": "ここに翻訳結果が表示されます",
+    "emptySubtitle": "敬語・ニュアンス・距離感を意識した自然な翻訳をリアルタイムにストリーミング表示します",
+    "removeFavoriteTitle": "お気に入り解除",
+    "addFavoriteTitle": "お気に入りに保存",
+    "retranslateTitle": "同じ条件で再翻訳",
+    "retranslate": "再翻訳",
+    "qaButton": "質疑",
+    "copied": "コピー済み",
+    "copy": "コピー"
+  },
+  "toneBar": {
+    "label": "トーン調整",
+    "customPlaceholder": "自由指示（例：目上の取引先向けに柔らかく、大阪弁で）",
+    "clearCustomAria": "カスタム指示をクリア",
+    "retranslate": "再翻訳",
+    "apply": "適用",
+    "retranslateHint": "（ボタンをクリックすると現在の原文をそのトーンで再翻訳します）"
+  },
+  "thinking": {
+    "inProgress": "モデルが思考中...",
+    "process": "思考プロセス（{count}文字）",
+    "hide": "閉じる",
+    "show": "表示",
+    "receiving": "思考内容を受信しています..."
+  },
+  "qa": {
+    "title": "質疑（Q&A）",
+    "exchangeSingular": "{count}件の対話",
+    "exchangePlural": "{count}件の対話",
+    "subtitle": "訳文のニュアンス・別の言い回し・文法や語彙のポイントをその場で質問できます",
+    "clearHistoryTitle": "この翻訳の質疑履歴をクリア",
+    "clearHistory": "履歴クリア",
+    "collapseAria": "質疑パネルを折りたたむ",
+    "expandAria": "質疑パネルを展開する",
+    "emptyTitle": "まずは上でテキストを翻訳してください",
+    "emptySubtitle": "翻訳が完了すると、原文と訳文の文脈を引き継いだままニュアンスの解説や別案の相談ができます",
+    "suggestionsLabel": "よくある質問:",
+    "generating": "回答を生成しています...",
+    "inputPlaceholder": "例：「もっと丁寧な表現はありますか？」「この単語を選んだ理由は？」（Enterで送信・Shift+Enterで改行）",
+    "scopeHint": "現在の原文・訳文に関する質問のみ受け付けます。",
+    "stop": "停止",
+    "ask": "質問する",
+    "suggestions": [
+      "この訳文のニュアンスや表現を選んだポイントを解説してください。",
+      "別の言い回しをニュアンス別に3案提案してください。",
+      "目上の人や取引先に対して失礼にならないか、丁寧さの度合いを確認してください。",
+      "重要な語彙や文法・慣用表現について詳しく教えてください。"
+    ]
+  },
+  "history": {
+    "closePanelAria": "履歴パネルを閉じる",
+    "title": "翻訳履歴",
+    "savedInBrowser": "ブラウザに保存 ({count}件)",
+    "newButton": "新規",
+    "searchPlaceholder": "原文・訳文・モデルで検索...",
+    "filterAll": "すべて",
+    "filterFavorites": "お気に入り",
+    "loading": "読み込み中...",
+    "emptyFavorites": "お気に入りの履歴はありません",
+    "emptySearch": "一致する履歴が見つかりません",
+    "emptyAll": "まだ翻訳履歴がありません",
+    "emptyHint": "翻訳を実行すると自動的にこのブラウザへ保存されます",
+    "removeFavoriteTitle": "お気に入り解除",
+    "addFavoriteTitle": "お気に入り登録",
+    "deleteTitle": "この履歴を削除",
+    "cleanUpButton": "履歴を整理する",
+    "confirmClearMessage": "お気に入り以外の履歴を削除しますか？",
+    "confirmDelete": "削除する",
+    "cancel": "キャンセル",
+    "justNow": "たった今",
+    "minutesAgo": "{count}分前",
+    "hoursAgo": "{count}時間前"
+  },
+  "languages": {
+    "auto": "自動検出",
+    "ja": "日本語",
+    "en": "英語",
+    "zh-Hans": "中国語（簡体字）",
+    "zh-Hant": "中国語（繁体字）",
+    "ko": "韓国語",
+    "fr": "フランス語",
+    "de": "ドイツ語",
+    "es": "スペイン語"
+  },
+  "languagesShort": {
+    "auto": "自動",
+    "ja": "日本語",
+    "en": "英語",
+    "zh-Hans": "中国語(簡)",
+    "zh-Hant": "中国語(繁)",
+    "ko": "韓国語",
+    "fr": "仏語",
+    "de": "独語",
+    "es": "西語"
+  },
+  "tones": {
+    "standard": {
+      "label": "標準",
+      "description": "原文のニュアンス・丁寧さ・相手との距離感をそのまま自然に再現します"
+    },
+    "casual": {
+      "label": "カジュアル",
+      "description": "チャットや日常会話のように、親しみやすくくだけた表現にします"
+    },
+    "polite": {
+      "label": "ていねい",
+      "description": "配慮や敬意を込め、相手に対して柔らかく丁寧な表現にします"
+    },
+    "business": {
+      "label": "ビジネス",
+      "description": "取引先や社外文書に適した、礼儀正しく洗練されたビジネス表現にします"
+    },
+    "concise": {
+      "label": "簡潔",
+      "description": "冗長な表現を省き、要点がひと目で伝わる引き締まった文体にします"
+    },
+    "native": {
+      "label": "ネイティブらしく",
+      "description": "直訳調を避け、その言語圏のネイティブが自然に使う慣用表現へ意訳します"
+    },
+    "custom": {
+      "label": "カスタム",
+      "description": "原文の意味を保ちつつ、指定されたカスタム指示に沿った文体に調整します"
+    }
+  }
+}

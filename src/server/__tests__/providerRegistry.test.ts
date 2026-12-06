@@ -1,0 +1,82 @@
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  clearProviderCache,
+  loadProviders,
+  parseProviderEntries,
+} from "../services/providerRegistry.ts";
+
+describe("providerRegistry", () => {
+  afterEach(() => {
+    clearProviderCache();
+  });
+
+  it("normalizes base_url, filters invalid/disabled entries, and guarantees one default", () => {
+    const providers = parseProviderEntries([
+      {
+        id: "disabled",
+        name: "Disabled",
+        base_url: "http://127.0.0.1:11434/v1",
+        enabled: false,
+      },
+      {
+        id: "bad-proto",
+        name: "Bad Protocol",
+        base_url: "file:///etc/passwd",
+      },
+      {
+        id: "lm",
+        name: "LM Studio",
+        base_url: "http://localhost:1234/v1/chat/completions/",
+        models: ["model-a"],
+        default_model: "model-default",
+      },
+      {
+        id: "vllm",
+        name: "vLLM",
+        base_url: "https://llm.internal/v1/models",
+        is_default: true,
+      },
+    ]);
+
+    expect(providers.map((p) => p.id)).toEqual(["lm", "vllm"]);
+    expect(providers[0]?.baseUrl).toBe("http://localhost:1234/v1");
+    expect(providers[0]?.models).toEqual(["model-default", "model-a"]);
+    expect(providers[0]?.discoverModels).toBe(false);
+    expect(providers[0]?.isDefault).toBe(false);
+    expect(providers[1]?.baseUrl).toBe("https://llm.internal/v1");
+    expect(providers[1]?.isDefault).toBe(true);
+  });
+
+  it("hot-reloads providers.json when modified on disk", () => {
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), "tsutefumi-reg-"));
+    try {
+      const filePath = path.join(tmpDir, "providers.json");
+      writeFileSync(
+        filePath,
+        JSON.stringify([{ id: "first", name: "First", base_url: "http://127.0.0.1:1234/v1" }]),
+      );
+
+      const initial = loadProviders({ providersFile: filePath });
+      expect(initial.map((p) => p.id)).toEqual(["first"]);
+
+      // Update file content and advance mtime
+      writeFileSync(
+        filePath,
+        JSON.stringify([
+          { id: "first", name: "First", base_url: "http://127.0.0.1:1234/v1" },
+          { id: "second", name: "Second", base_url: "http://127.0.0.1:11434/v1" },
+        ]),
+      );
+      const future = new Date(Date.now() + 5000);
+      utimesSync(filePath, future, future);
+
+      const reloaded = loadProviders({ providersFile: filePath });
+      expect(reloaded.map((p) => p.id)).toEqual(["first", "second"]);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});

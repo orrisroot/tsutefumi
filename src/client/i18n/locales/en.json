@@ -1,0 +1,176 @@
+{
+  "app": {
+    "title": "TsuteFumi — Translation with Context & Nuance",
+    "backendErrorTitle": "Backend Connection Error",
+    "backendErrorWithDetail": "Unable to connect to backend API: {detail}",
+    "backendErrorFallback": "Unable to connect to backend API. Please check that the server is running.",
+    "noProvidersTitle": "No LLM providers configured",
+    "noProvidersBodyBeforeFile": "Providers (URLs and API keys) are managed on the backend. Administrators should configure ",
+    "noProvidersBodyBetween": " (or the environment variable ",
+    "noProvidersBodyAfterEnv": ").",
+    "noProvidersTranslateError": "No LLM provider is configured. Please ask an administrator to check the backend configuration.",
+    "modelFetchFailed": "Failed to fetch available models.",
+    "translateErrorFallback": "An error occurred during translation.",
+    "historyNotFound": "The selected history record was not found.",
+    "historyLoadFailed": "Failed to load history.",
+    "qaErrorFallback": "An error occurred while generating the Q&A response.",
+    "retry": "Retry",
+    "mobileSelectProviderAria": "Select provider (mobile)",
+    "mobileSelectModelAria": "Select model (mobile)",
+    "noAvailableModels": "No models available"
+  },
+  "header": {
+    "tagline": "Translation with Context & Nuance",
+    "closeHistory": "Close history sidebar",
+    "openHistory": "Open translation history",
+    "selectProviderAria": "Select provider",
+    "selectModelAria": "Select model",
+    "selectModelPlaceholder": "Select model...",
+    "customModelPlaceholder": "Enter model name",
+    "loadingModels": "Loading models...",
+    "noModels": "No models loaded",
+    "refreshModelsTitle": "Refresh models for this provider",
+    "switchToLightMode": "Switch to light mode",
+    "switchToDarkMode": "Switch to dark mode",
+    "languageSwitcherAria": "Display language"
+  },
+  "workspace": {
+    "moreSourceLanguagesAria": "More source languages",
+    "moreTargetLanguagesAria": "More target languages",
+    "moreOption": "More ▾",
+    "swapLanguagesTitle": "Swap languages and text",
+    "sourcePlaceholder": "Enter or paste text to translate (business emails, articles, chat messages, etc.)...",
+    "clearSourceTitle": "Clear source text",
+    "charCountRatio": "{current} / {max} chars",
+    "charCount": "{count} chars",
+    "paste": "Paste",
+    "stop": "Stop",
+    "translate": "Translate",
+    "organizingThoughts": "Organizing thoughts...",
+    "generatingTranslation": "Generating contextual translation...",
+    "emptyTitle": "Translation will appear here",
+    "emptySubtitle": "Streams natural, context-aware translations preserving nuance, politeness, and tone",
+    "removeFavoriteTitle": "Remove from favorites",
+    "addFavoriteTitle": "Save to favorites",
+    "retranslateTitle": "Retranslate with the same settings",
+    "retranslate": "Retranslate",
+    "qaButton": "Q&A",
+    "copied": "Copied",
+    "copy": "Copy"
+  },
+  "toneBar": {
+    "label": "Tone",
+    "customPlaceholder": "Custom instruction (e.g., softer for senior clients, concise bullet points)",
+    "clearCustomAria": "Clear custom instruction",
+    "retranslate": "Retranslate",
+    "apply": "Apply",
+    "retranslateHint": " (Click a tone to retranslate the current text in that style)"
+  },
+  "thinking": {
+    "inProgress": "Model is thinking...",
+    "process": "Reasoning process ({count} chars)",
+    "hide": "Hide",
+    "show": "Show",
+    "receiving": "Receiving reasoning output..."
+  },
+  "qa": {
+    "title": "Follow-up Q&A",
+    "exchangeSingular": "{count} exchange",
+    "exchangePlural": "{count} exchanges",
+    "subtitle": "Ask about nuances, alternative phrasings, grammar, or vocabulary in context",
+    "clearHistoryTitle": "Clear Q&A history for this translation",
+    "clearHistory": "Clear Q&A",
+    "collapseAria": "Collapse Q&A panel",
+    "expandAria": "Expand Q&A panel",
+    "emptyTitle": "Translate text above first",
+    "emptySubtitle": "Once translated, you can ask follow-up questions about nuance or alternatives with full context",
+    "suggestionsLabel": "Quick questions:",
+    "generating": "Generating response...",
+    "inputPlaceholder": "e.g., \"Is there a more polite way to say this?\" \"Why this phrasing?\" (Enter to send, Shift+Enter for newline)",
+    "scopeHint": "Questions are limited to the current source text and translation.",
+    "stop": "Stop",
+    "ask": "Ask",
+    "suggestions": [
+      "Explain the nuances and key phrasing choices in this translation.",
+      "Suggest three alternative phrasings with different levels of formality or nuance.",
+      "Check whether the politeness level is appropriate for clients or senior colleagues.",
+      "Break down the key vocabulary, grammar, or idiomatic expressions used here."
+    ]
+  },
+  "history": {
+    "closePanelAria": "Close history panel",
+    "title": "History",
+    "savedInBrowser": "Saved in browser ({count})",
+    "newButton": "New",
+    "searchPlaceholder": "Search source, translation, or model...",
+    "filterAll": "All",
+    "filterFavorites": "Favorites",
+    "loading": "Loading...",
+    "emptyFavorites": "No favorite records yet",
+    "emptySearch": "No matching history found",
+    "emptyAll": "No translation history yet",
+    "emptyHint": "Translations are automatically saved locally in this browser",
+    "removeFavoriteTitle": "Remove from favorites",
+    "addFavoriteTitle": "Add to favorites",
+    "deleteTitle": "Delete this record",
+    "cleanUpButton": "Clear history",
+    "confirmClearMessage": "Delete all non-favorite history records?",
+    "confirmDelete": "Delete",
+    "cancel": "Cancel",
+    "justNow": "Just now",
+    "minutesAgo": "{count}m ago",
+    "hoursAgo": "{count}h ago"
+  },
+  "languages": {
+    "auto": "Auto Detect",
+    "ja": "Japanese",
+    "en": "English",
+    "zh-Hans": "Chinese (Simplified)",
+    "zh-Hant": "Chinese (Traditional)",
+    "ko": "Korean",
+    "fr": "French",
+    "de": "German",
+    "es": "Spanish"
+  },
+  "languagesShort": {
+    "auto": "Auto",
+    "ja": "JA",
+    "en": "EN",
+    "zh-Hans": "ZH-S",
+    "zh-Hant": "ZH-T",
+    "ko": "KO",
+    "fr": "FR",
+    "de": "DE",
+    "es": "ES"
+  },
+  "tones": {
+    "standard": {
+      "label": "Standard",
+      "description": "Preserves the original nuance, politeness level, and interpersonal distance naturally"
+    },
+    "casual": {
+      "label": "Casual",
+      "description": "Friendly, relaxed phrasing suitable for chat messages and everyday conversation"
+    },
+    "polite": {
+      "label": "Polite",
+      "description": "Warm, considerate, and respectful tone while remaining natural"
+    },
+    "business": {
+      "label": "Business",
+      "description": "Polished, courteous business phrasing appropriate for clients and formal emails"
+    },
+    "concise": {
+      "label": "Concise",
+      "description": "Trimmed, crisp wording that highlights key points without redundancy"
+    },
+    "native": {
+      "label": "Native",
+      "description": "Idiomatic phrasing that reads like a native speaker rather than a literal translation"
+    },
+    "custom": {
+      "label": "Custom",
+      "description": "Follows your custom style instruction while remaining faithful to the source meaning"
+    }
+  }
+}

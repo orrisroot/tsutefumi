@@ -1,0 +1,19 @@
+services:
+  tsutefumi:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: tsutefumi:latest
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8000}:8000"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8000"
+      LLM_PROVIDERS_FILE: /app/providers.json
+      # Alternatively, pass providers directly via JSON env var instead of mounting providers.json:
+      # LLM_PROVIDERS_JSON: '[{"id":"lm-studio","name":"LM Studio","base_url":"http://host.docker.internal:1234/v1","discover_models":true,"is_default":true}]'
+    volumes:
+      - ./providers.json:/app/providers.json:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
