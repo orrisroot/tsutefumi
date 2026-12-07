@@ -1,6 +1,6 @@
 # TsuteFumi
 
-**TsuteFumi** is a web-based contextual translation workspace powered by **backend-managed, OpenAI-compatible LLM providers**. It provides bidirectional streaming translation, auxiliary back-translation, tone and style customization, scoped follow-up Q&A with inline selection actions, browser text-to-speech, reasoning-model output separation, frontend UI internationalization, and browser-persisted translation history (IndexedDB) with export support.
+**TsuteFumi** is a web-based contextual translation workspace powered by **backend-managed, OpenAI-compatible LLM providers**. It provides bidirectional streaming translation, structured document translation (`.md`, `.txt`, `.docx`, `.pdf`, `.srt`), auxiliary back-translation, tone and style customization, scoped follow-up Q&A with inline selection actions, browser text-to-speech, reasoning-model output separation, frontend UI internationalization, and browser-persisted translation history (IndexedDB) with export support.
 
 A single **Node.js 26 + Hono** server process serves the compiled frontend SPA at `/` and the backend API at `/api/*` on the same hostname and port. Both the frontend (`dist/client/`) and backend (`dist/server/index.mjs`) are bundled at build time, so production deployments need only `dist/` and `providers.json`.
 
@@ -10,6 +10,9 @@ A single **Node.js 26 + Hono** server process serves the compiled frontend SPA a
   - Supports automatic source language detection and bidirectional translation across Japanese, English, Simplified Chinese, Traditional Chinese, Korean, French, German, and Spanish (up to 20,000 characters per request).
   - Supports both manual triggering (`Ctrl / Cmd + Enter`) and an opt-in debounced **Auto-translate** toggle (persisted in `localStorage`, paused during IME composition).
   - Uses context-aware prompts with XML delimiter separation (`<source_text>`, `<previous_translation>`) to preserve tone, politeness, interpersonal distance, and cultural nuance while resisting embedded prompt-injection instructions.
+- **Structured Document Translation**
+  - Switch to **Document** mode in the workspace card to drag and drop or browse `.md`, `.txt`, `.docx`, `.pdf`, and `.srt` files (up to 10 MB) parsed client-side and translated in bounded chunks with real-time progress and cancellation.
+  - Preserves YAML frontmatter and fenced code blocks in Markdown, subtitle indices and timecodes in `.srt`, Word XML styles/headings/tables/media in `.docx` (rebuilt directly as downloadable `.docx`), and inferred headings/paragraphs in `.pdf` (extracted on demand via `pdfjs-dist` and exported as structured `.md`).
 - **Back-Translation Verification**
   - Streams an auxiliary translation of the generated output back into the original language directly inside the translation card without modifying saved history.
   - Infers a default target language from source-text script when `auto` detection is active and allows switching the back-translation target language on demand.

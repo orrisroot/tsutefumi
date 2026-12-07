@@ -11,8 +11,6 @@ This document outlines candidate enhancements and future capabilities for **Tsut
 
 ## 2. Input & Output Formats
 
-- **Document Translation**
-  Upload structured documents (`.md`, `.txt`, `.docx`, `.pdf`, `.srt`) and translate them while preserving formatting, headings, and code blocks, with downloadable translated output.
 - **Image & Screenshot Translation**
   Paste or upload images to extract and translate text using vision-capable local models via multimodal chat completion requests.
 - **Backend Local TTS Endpoints**
