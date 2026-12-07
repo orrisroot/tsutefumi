@@ -11,21 +11,71 @@ const CLOSE_TAG_FOR: Record<string, string> = {
 const ALL_CLOSE_TAGS = Object.values(CLOSE_TAG_FOR);
 const ALL_TAGS = [...OPEN_TAGS, ...ALL_CLOSE_TAGS];
 
+export type LLMErrorKind =
+  | "timeout"
+  | "redirect"
+  | "connect"
+  | "upstream_http"
+  | "parse"
+  | "stream"
+  | "unknown";
+
 export class LLMClientError extends Error {
   readonly statusCode: number | null;
+  readonly errorKind: LLMErrorKind;
 
-  constructor(message: string, statusCode: number | null = null) {
+  constructor(
+    message: string,
+    statusCode: number | null = null,
+    errorKind: LLMErrorKind = "unknown",
+  ) {
     super(message);
     this.name = "LLMClientError";
     this.statusCode = statusCode;
+    this.errorKind = errorKind;
   }
+}
+
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
 }
 
 export type StreamEvent =
   | { kind: "reasoning"; text: string }
   | { kind: "content"; text: string }
   | { kind: "promote_to_reasoning"; text: string }
-  | { kind: "finish"; finishReason: string };
+  | { kind: "finish"; finishReason: string }
+  | { kind: "usage"; usage: TokenUsage };
+
+function parseNonNegativeTokenCount(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return null;
+  }
+  return Math.floor(value);
+}
+
+export function extractTokenUsage(raw: unknown): TokenUsage | null {
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  const prompt =
+    parseNonNegativeTokenCount(record.prompt_tokens) ??
+    parseNonNegativeTokenCount(record.input_tokens);
+  const completion =
+    parseNonNegativeTokenCount(record.completion_tokens) ??
+    parseNonNegativeTokenCount(record.output_tokens);
+  const total = parseNonNegativeTokenCount(record.total_tokens);
+
+  if (prompt === null && completion === null && total === null) {
+    return null;
+  }
+
+  const promptTokens = prompt ?? 0;
+  const completionTokens = completion ?? 0;
+  const totalTokens = total ?? promptTokens + completionTokens;
+  return { promptTokens, completionTokens, totalTokens };
+}
 
 function extractText(raw: unknown): string {
   if (typeof raw === "string") {
@@ -374,20 +424,32 @@ export async function fetchModels(
       console.warn(`Model fetch timed out for provider ${providerLabel} (${url})`);
       throw new LLMClientError(
         `Timed out while fetching models from "${providerLabel}" (${timeoutSeconds}s).`,
+        null,
+        "timeout",
       );
     }
     if (isRedirectError(err)) {
       console.warn(`Unexpected redirect from provider ${providerLabel} (${url})`);
-      throw new LLMClientError(`Received an unexpected redirect from "${providerLabel}".`);
+      throw new LLMClientError(
+        `Received an unexpected redirect from "${providerLabel}".`,
+        null,
+        "redirect",
+      );
     }
     if (isConnectError(err)) {
       console.warn(`Failed to connect to provider ${providerLabel} (${url}):`, err);
       throw new LLMClientError(
         `Failed to connect to "${providerLabel}". Please check that the LLM server is running.`,
+        null,
+        "connect",
       );
     }
     console.warn(`HTTP error fetching models from ${providerLabel} (${url}):`, err);
-    throw new LLMClientError(`An error occurred while communicating with "${providerLabel}".`);
+    throw new LLMClientError(
+      `An error occurred while communicating with "${providerLabel}".`,
+      null,
+      "unknown",
+    );
   }
 
   if (response.status >= 400) {
@@ -398,6 +460,7 @@ export async function fetchModels(
     throw new LLMClientError(
       `Failed to fetch models from "${providerLabel}" (${response.status}): ${detail}`,
       response.status,
+      "upstream_http",
     );
   }
 
@@ -406,7 +469,11 @@ export async function fetchModels(
     const rawText = await readBoundedText(response, MAX_UPSTREAM_JSON_BYTES);
     payload = JSON.parse(rawText);
   } catch {
-    throw new LLMClientError(`Unable to parse model list response from "${providerLabel}".`);
+    throw new LLMClientError(
+      `Unable to parse model list response from "${providerLabel}".`,
+      null,
+      "parse",
+    );
   }
 
   let rawItems: unknown[] = [];
@@ -535,6 +602,7 @@ export async function* streamChatCompletion(
       throw new LLMClientError(
         `Error from "${providerLabel}" (${response.status}): ${detail}`,
         response.status,
+        "upstream_http",
       );
     }
 
@@ -548,6 +616,7 @@ export async function* streamChatCompletion(
           finish_reason?: unknown;
           message?: Record<string, unknown>;
         }>;
+        usage?: unknown;
       };
       const choices = payload.choices ?? [];
       if (choices.length > 0) {
@@ -568,6 +637,10 @@ export async function* streamChatCompletion(
         if (typeof choice?.finish_reason === "string" && choice.finish_reason) {
           yield { kind: "finish", finishReason: choice.finish_reason };
         }
+      }
+      const usage = extractTokenUsage(payload.usage);
+      if (usage) {
+        yield { kind: "usage", usage };
       }
       return;
     }
@@ -612,7 +685,12 @@ export async function* streamChatCompletion(
           typeof err === "object" && err !== null && "message" in err
             ? sanitizeErrorText(String((err as Record<string, unknown>).message))
             : sanitizeErrorText(String(err));
-        throw new LLMClientError(`Streaming error occurred: ${msg}`);
+        throw new LLMClientError(`Streaming error occurred: ${msg}`, null, "stream");
+      }
+
+      const chunkUsage = extractTokenUsage(record.usage);
+      if (chunkUsage) {
+        yield { kind: "usage", usage: chunkUsage };
       }
 
       const choices = Array.isArray(record.choices) ? record.choices : null;
@@ -652,6 +730,8 @@ export async function* streamChatCompletion(
           await reader.cancel().catch(() => {});
           throw new LLMClientError(
             `Upstream response from "${providerLabel}" exceeded maximum line buffer size.`,
+            null,
+            "stream",
           );
         }
         let newlineIdx = lineBuffer.indexOf("\n");
@@ -704,20 +784,34 @@ export async function* streamChatCompletion(
     }
     if (timedOut || isTimeoutError(err)) {
       console.warn(`Streaming timed out for provider ${providerLabel} (${url})`);
-      throw new LLMClientError(`Response from "${providerLabel}" timed out (${timeoutSeconds}s).`);
+      throw new LLMClientError(
+        `Response from "${providerLabel}" timed out (${timeoutSeconds}s).`,
+        null,
+        "timeout",
+      );
     }
     if (isRedirectError(err)) {
       console.warn(`Unexpected redirect from provider ${providerLabel} (${url})`);
-      throw new LLMClientError(`Received an unexpected redirect from "${providerLabel}".`);
+      throw new LLMClientError(
+        `Received an unexpected redirect from "${providerLabel}".`,
+        null,
+        "redirect",
+      );
     }
     if (isConnectError(err)) {
       console.warn(`Failed to connect to provider ${providerLabel} (${url}):`, err);
       throw new LLMClientError(
         `Failed to connect to "${providerLabel}". Please check the server status.`,
+        null,
+        "connect",
       );
     }
     console.warn(`HTTP error streaming from ${providerLabel} (${url}):`, err);
-    throw new LLMClientError(`An error occurred while communicating with "${providerLabel}".`);
+    throw new LLMClientError(
+      `An error occurred while communicating with "${providerLabel}".`,
+      null,
+      "unknown",
+    );
   } finally {
     clearIdleTimer();
     if (signal) {

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { type LogFormat, type LogLevel, parseLogFormat, parseLogLevel } from "./services/logger.ts";
 
 export interface ServerConfig {
   host: string;
@@ -15,6 +16,10 @@ export interface ServerConfig {
   rateLimitMaxRequests: number;
   maxConcurrentStreams: number;
   maxConcurrentStreamsPerIp: number;
+  logLevel: LogLevel;
+  logFormat: LogFormat;
+  metricsEnabled: boolean;
+  metricsAuthToken: string;
 }
 
 function parseBool(value: string | undefined, defaultValue = false): boolean {
@@ -85,6 +90,10 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerCo
   const rateLimitMaxRequests = parseNonNegativeInt(env.RATE_LIMIT_MAX_REQUESTS, 60);
   const maxConcurrentStreams = parseNonNegativeInt(env.MAX_CONCURRENT_STREAMS, 10);
   const maxConcurrentStreamsPerIp = parseNonNegativeInt(env.MAX_CONCURRENT_STREAMS_PER_IP, 3);
+  const logLevel = parseLogLevel(env.LOG_LEVEL, "info");
+  const logFormat = parseLogFormat(env.LOG_FORMAT, "json");
+  const metricsEnabled = parseBool(env.METRICS_ENABLED, false);
+  const metricsAuthToken = (env.METRICS_AUTH_TOKEN || "").trim();
 
   return {
     host,
@@ -99,5 +108,9 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerCo
     rateLimitMaxRequests,
     maxConcurrentStreams,
     maxConcurrentStreamsPerIp,
+    logLevel,
+    logFormat,
+    metricsEnabled,
+    metricsAuthToken,
   };
 }

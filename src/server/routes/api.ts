@@ -1,3 +1,4 @@
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
@@ -23,8 +24,14 @@ import {
   LLMClientError,
   type StreamChatCompletionParams,
   type StreamEvent,
+  type TokenUsage,
 } from "../services/llmClient.ts";
-import { buildQaMessages, buildTranslationMessages } from "../services/prompts.ts";
+import { createLogger, type StructuredLogger } from "../services/logger.ts";
+import {
+  buildQaMessages,
+  buildTranslationMessages,
+  type ChatMessage,
+} from "../services/prompts.ts";
 import {
   getProvider,
   loadProviders,
@@ -33,6 +40,11 @@ import {
   resolveProviderAndModel,
   toPublicProvider,
 } from "../services/providerRegistry.ts";
+import {
+  estimateTokenCount,
+  TelemetryCollector,
+  type TelemetryRouteKind,
+} from "../services/telemetry.ts";
 import { validateQaRequest, validateTranslateRequest } from "../validation.ts";
 
 export interface ApiSecurityOptions {
@@ -44,11 +56,64 @@ export interface ApiSecurityOptions {
   concurrencyLimit?: Partial<ConcurrencyLimitOptions>;
 }
 
+export interface ApiMetricsOptions {
+  enabled?: boolean;
+  authToken?: string;
+}
+
 export interface ApiDeps {
   registry: ProviderRegistryOptions;
   fetchModels?: (params: FetchModelsParams) => Promise<ModelInfo[]>;
   streamChatCompletion?: (params: StreamChatCompletionParams) => AsyncGenerator<StreamEvent>;
   security?: ApiSecurityOptions;
+  logger?: StructuredLogger;
+  telemetry?: TelemetryCollector;
+  metrics?: ApiMetricsOptions;
+}
+
+function classifyApiRoute(pathname: string): TelemetryRouteKind {
+  const normalized = pathname.replace(/\/+$/, "");
+  if (normalized.endsWith("/translate/stream")) return "translate";
+  if (normalized.endsWith("/qa/stream")) return "qa";
+  if (normalized.includes("/providers/") && normalized.endsWith("/models")) return "models";
+  if (normalized.endsWith("/meta")) return "meta";
+  if (normalized.endsWith("/health")) return "health";
+  return "other";
+}
+
+function estimatePromptTokens(messages: readonly ChatMessage[]): number {
+  let total = 0;
+  for (const msg of messages) {
+    total += estimateTokenCount(msg.content) + 4;
+  }
+  return total;
+}
+
+function verifyBearerToken(authHeader: string | undefined, expectedToken: string): boolean {
+  if (!authHeader || !expectedToken) return false;
+  const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+  if (!match?.[1]) return false;
+  const actualBuf = Buffer.from(match[1], "utf-8");
+  const expectedBuf = Buffer.from(expectedToken, "utf-8");
+  if (actualBuf.length !== expectedBuf.length) {
+    return false;
+  }
+  return timingSafeEqual(actualBuf, expectedBuf);
+}
+
+function wantsPrometheusResponse(c: Context): boolean {
+  const format = (c.req.query("format") ?? "").trim().toLowerCase();
+  if (format === "prometheus" || format === "prom" || format === "text") {
+    return true;
+  }
+  if (format === "json") {
+    return false;
+  }
+  const accept = (c.req.header("accept") ?? "").toLowerCase();
+  if (accept.includes("application/openmetrics-text")) {
+    return true;
+  }
+  return accept.includes("text/plain") && !accept.includes("application/json");
 }
 
 async function parseJsonBody(req: Request): Promise<{ ok: true; data: unknown } | { ok: false }> {
@@ -93,6 +158,10 @@ export function createApiRoutes(deps: ApiDeps): Hono {
   const api = new Hono({ strict: false });
   const fetchModelsFn = deps.fetchModels ?? defaultFetchModels;
   const streamChatFn = deps.streamChatCompletion ?? defaultStreamChatCompletion;
+  const logger = deps.logger ?? createLogger({ level: "warn" });
+  const telemetry = deps.telemetry ?? new TelemetryCollector();
+  const metricsEnabled = deps.metrics?.enabled ?? false;
+  const metricsAuthToken = (deps.metrics?.authToken ?? "").trim();
 
   const sec = deps.security ?? {};
   const maxBodyBytes = sec.maxBodyBytes ?? MAX_API_BODY_BYTES;
@@ -109,6 +178,49 @@ export function createApiRoutes(deps: ApiDeps): Hono {
   const concurrencyLimiter = new StreamConcurrencyLimiter({
     maxGlobal: sec.concurrencyLimit?.maxGlobal ?? 10,
     maxPerIp: sec.concurrencyLimit?.maxPerIp ?? 3,
+  });
+
+  // Track request latency, status distribution, and structured access logs
+  api.use("*", async (c, next) => {
+    const requestId = randomUUID().slice(0, 8);
+    const startedAt = performance.now();
+    c.set("requestId" as never, requestId as never);
+    c.header("X-Request-Id", requestId);
+
+    await next();
+
+    const durationMs = Math.round((performance.now() - startedAt) * 10) / 10;
+    const status = c.res.status;
+    const route = classifyApiRoute(c.req.path);
+    const rateLimited = c.get("rateLimited" as never) === true;
+    const concurrencyRejected = c.get("concurrencyRejected" as never) === true;
+
+    telemetry.recordHttpRequest({
+      route,
+      status,
+      durationMs,
+      rateLimited,
+      concurrencyRejected,
+    });
+
+    const fields = {
+      request_id: requestId,
+      method: c.req.method,
+      path: c.req.path,
+      route,
+      status,
+      duration_ms: durationMs,
+    };
+
+    if (status >= 500) {
+      logger.error("http.request", fields);
+    } else if (status >= 400) {
+      logger.warn("http.request", fields);
+    } else if (route === "health") {
+      logger.debug("http.request", fields);
+    } else {
+      logger.info("http.request", fields);
+    }
   });
 
   const enforceBodyLimit = bodyLimit({
@@ -137,6 +249,7 @@ export function createApiRoutes(deps: ApiDeps): Hono {
     const clientIp = getClientIp(c, trustProxy);
     const result = rateLimiter.consume(clientIp);
     if (!result.allowed) {
+      c.set("rateLimited" as never, true as never);
       c.header("Retry-After", String(result.retryAfterSeconds));
       return c.json({ detail: "Rate limit exceeded. Please try again later." }, 429);
     }
@@ -144,6 +257,27 @@ export function createApiRoutes(deps: ApiDeps): Hono {
   };
 
   api.get("/health", (c) => c.json({ status: "ok" }));
+
+  api.get("/metrics", (c) => {
+    if (!metricsEnabled) {
+      return c.json({ detail: "Not Found" }, 404);
+    }
+    if (metricsAuthToken && !verifyBearerToken(c.req.header("authorization"), metricsAuthToken)) {
+      c.header("WWW-Authenticate", "Bearer");
+      return c.json({ detail: "Unauthorized" }, 401);
+    }
+
+    const knownProviders = loadProviders(deps.registry).map((p) => ({ id: p.id, name: p.name }));
+    c.header("Cache-Control", "no-store");
+
+    if (wantsPrometheusResponse(c)) {
+      return c.text(telemetry.toPrometheusText(knownProviders), 200, {
+        "Content-Type": "text/plain; version=0.0.4; charset=utf-8",
+      });
+    }
+
+    return c.json(telemetry.getSnapshot(knownProviders));
+  });
 
   api.get("/meta", (c) => c.json(DEFAULT_APP_META));
 
@@ -173,6 +307,7 @@ export function createApiRoutes(deps: ApiDeps): Hono {
     }
 
     let discovered: ModelInfo[];
+    const discoveryStartedAt = performance.now();
     try {
       discovered = await fetchModelsFn({
         baseUrl: provider.baseUrl,
@@ -182,7 +317,33 @@ export function createApiRoutes(deps: ApiDeps): Hono {
         providerLabel: provider.name,
         signal: c.req.raw.signal,
       });
+      const discoveryMs = Math.round((performance.now() - discoveryStartedAt) * 10) / 10;
+      telemetry.recordModelDiscovery({
+        providerId: provider.id,
+        providerName: provider.name,
+        durationMs: discoveryMs,
+        ok: true,
+      });
+      logger.info("llm.models.fetched", {
+        provider_id: provider.id,
+        model_count: discovered.length,
+        duration_ms: discoveryMs,
+      });
     } catch (err) {
+      const discoveryMs = Math.round((performance.now() - discoveryStartedAt) * 10) / 10;
+      const errorKind = err instanceof LLMClientError ? err.errorKind : "unexpected";
+      telemetry.recordModelDiscovery({
+        providerId: provider.id,
+        providerName: provider.name,
+        durationMs: discoveryMs,
+        ok: false,
+        errorKind,
+      });
+      logger.warn("llm.models.failed", {
+        provider_id: provider.id,
+        error_kind: errorKind,
+        duration_ms: discoveryMs,
+      });
       if (err instanceof LLMClientError) {
         if (staticModels.length > 0) {
           return c.json({ models: staticModels, warning: err.message });
@@ -233,6 +394,7 @@ export function createApiRoutes(deps: ApiDeps): Hono {
     const clientIp = getClientIp(c, trustProxy);
     const releaseSlot = concurrencyLimiter.acquire(clientIp);
     if (!releaseSlot) {
+      c.set("concurrencyRejected" as never, true as never);
       c.header("Retry-After", "5");
       return c.json(
         {
@@ -243,6 +405,7 @@ export function createApiRoutes(deps: ApiDeps): Hono {
       );
     }
 
+    const requestId = String(c.get("requestId" as never) ?? "");
     const messages = buildTranslationMessages({
       sourceText: data.source_text,
       sourceLang: data.source_lang,
@@ -255,17 +418,26 @@ export function createApiRoutes(deps: ApiDeps): Hono {
     c.header("X-Accel-Buffering", "no");
     c.header("Cache-Control", "no-cache");
 
+    const releaseActiveStream = telemetry.recordStreamStart();
     try {
       return streamSSE(c, async (stream) => {
+        const streamStartedAt = performance.now();
+        let ttftMs: number | null = null;
+        let reportedUsage: TokenUsage | null = null;
         const abortController = new AbortController();
         stream.onAbort(() => {
           abortController.abort();
           releaseSlot();
+          releaseActiveStream();
         });
 
         const sendEvent = async (payload: TranslateStreamEvent) => {
           await stream.writeSSE({ data: JSON.stringify(payload) });
         };
+
+        const contentParts: string[] = [];
+        const reasoningParts: string[] = [];
+        let finishReason: string | null = null;
 
         try {
           await sendEvent({
@@ -274,10 +446,6 @@ export function createApiRoutes(deps: ApiDeps): Hono {
             provider_name: provider.name,
             model,
           });
-
-          const contentParts: string[] = [];
-          const reasoningParts: string[] = [];
-          let finishReason: string | null = null;
 
           for await (const evt of streamChatFn({
             baseUrl: provider.baseUrl,
@@ -292,39 +460,107 @@ export function createApiRoutes(deps: ApiDeps): Hono {
             signal: abortController.signal,
           })) {
             if (stream.aborted || abortController.signal.aborted) {
+              const durationMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
+              telemetry.recordStreamOutcome({
+                providerId: provider.id,
+                providerName: provider.name,
+                model,
+                outcome: "aborted",
+                durationMs,
+                ttftMs,
+                reportedUsage,
+              });
+              logger.info("llm.stream.aborted", {
+                request_id: requestId,
+                kind: "translate",
+                provider_id: provider.id,
+                model,
+                duration_ms: durationMs,
+              });
               return;
             }
-            if (evt.kind === "finish") {
+            if (evt.kind === "usage") {
+              reportedUsage = evt.usage;
+            } else if (evt.kind === "finish") {
               finishReason = evt.finishReason;
-            } else if (evt.kind === "reasoning") {
-              reasoningParts.push(evt.text);
-              await sendEvent({ type: "reasoning", delta: evt.text });
-            } else if (evt.kind === "promote_to_reasoning") {
-              if (contentParts.length > 0) {
-                reasoningParts.push(...contentParts);
-                contentParts.length = 0;
-              }
-              if (evt.text) {
-                reasoningParts.push(evt.text);
-              }
-              await sendEvent({ type: "promote_to_reasoning", delta: evt.text });
             } else {
-              contentParts.push(evt.text);
-              await sendEvent({ type: "content", delta: evt.text });
+              if (ttftMs === null) {
+                ttftMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
+              }
+              if (evt.kind === "reasoning") {
+                reasoningParts.push(evt.text);
+                await sendEvent({ type: "reasoning", delta: evt.text });
+              } else if (evt.kind === "promote_to_reasoning") {
+                if (contentParts.length > 0) {
+                  reasoningParts.push(...contentParts);
+                  contentParts.length = 0;
+                }
+                if (evt.text) {
+                  reasoningParts.push(evt.text);
+                }
+                await sendEvent({ type: "promote_to_reasoning", delta: evt.text });
+              } else {
+                contentParts.push(evt.text);
+                await sendEvent({ type: "content", delta: evt.text });
+              }
             }
           }
 
           if (stream.aborted || abortController.signal.aborted) {
+            const durationMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
+            telemetry.recordStreamOutcome({
+              providerId: provider.id,
+              providerName: provider.name,
+              model,
+              outcome: "aborted",
+              durationMs,
+              ttftMs,
+              reportedUsage,
+            });
+            logger.info("llm.stream.aborted", {
+              request_id: requestId,
+              kind: "translate",
+              provider_id: provider.id,
+              model,
+              duration_ms: durationMs,
+            });
             return;
           }
 
           const translatedText = contentParts.join("").trim();
           const reasoningText = reasoningParts.join("").trim();
+          const durationMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
+          const promptEst = estimatePromptTokens(messages);
+          const completionEst =
+            estimateTokenCount(translatedText) + estimateTokenCount(reasoningText);
+          const estimatedUsage: TokenUsage = {
+            promptTokens: promptEst,
+            completionTokens: completionEst,
+            totalTokens: promptEst + completionEst,
+          };
 
           if (!translatedText) {
-            console.warn(
-              `Empty translation response from provider=${provider.id} model=${model} finish_reason=${finishReason ?? "unknown"} reasoning_chars=${reasoningText.length} max_tokens=${provider.maxTokens ?? "unset"}`,
-            );
+            telemetry.recordStreamOutcome({
+              providerId: provider.id,
+              providerName: provider.name,
+              model,
+              outcome: "empty",
+              durationMs,
+              ttftMs,
+              errorKind: finishReason ?? "empty_response",
+              reportedUsage,
+              estimatedUsage,
+            });
+            logger.warn("llm.stream.empty", {
+              request_id: requestId,
+              kind: "translate",
+              provider_id: provider.id,
+              model,
+              finish_reason: finishReason ?? "unknown",
+              reasoning_chars: reasoningText.length,
+              max_tokens: provider.maxTokens ?? "unset",
+              duration_ms: durationMs,
+            });
             await sendEvent({
               type: "error",
               message: buildEmptyResponseMessage(
@@ -335,6 +571,37 @@ export function createApiRoutes(deps: ApiDeps): Hono {
             });
             return;
           }
+
+          telemetry.recordStreamOutcome({
+            providerId: provider.id,
+            providerName: provider.name,
+            model,
+            outcome: "completed",
+            durationMs,
+            ttftMs,
+            reportedUsage,
+            estimatedUsage,
+          });
+          const activeTokens = reportedUsage ?? estimatedUsage;
+          logger.info("llm.stream.completed", {
+            request_id: requestId,
+            kind: "translate",
+            provider_id: provider.id,
+            model,
+            source_lang: data.source_lang,
+            target_lang: data.target_lang,
+            tone: data.tone,
+            source_chars: data.source_text.length,
+            output_chars: translatedText.length,
+            reasoning_chars: reasoningText.length,
+            finish_reason: finishReason ?? "stop",
+            duration_ms: durationMs,
+            ttft_ms: ttftMs ?? durationMs,
+            prompt_tokens: activeTokens.promptTokens,
+            completion_tokens: activeTokens.completionTokens,
+            total_tokens: activeTokens.totalTokens,
+            token_source: reportedUsage ? "upstream" : "estimated",
+          });
 
           await sendEvent({
             type: "done",
@@ -347,13 +614,51 @@ export function createApiRoutes(deps: ApiDeps): Hono {
             },
           });
         } catch (err) {
+          const durationMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
           if (stream.aborted || abortController.signal.aborted) {
+            telemetry.recordStreamOutcome({
+              providerId: provider.id,
+              providerName: provider.name,
+              model,
+              outcome: "aborted",
+              durationMs,
+              ttftMs,
+              reportedUsage,
+            });
             return;
           }
+          const errorKind = err instanceof LLMClientError ? err.errorKind : "unexpected";
+          telemetry.recordStreamOutcome({
+            providerId: provider.id,
+            providerName: provider.name,
+            model,
+            outcome: "error",
+            durationMs,
+            ttftMs,
+            errorKind,
+            reportedUsage,
+          });
           if (err instanceof LLMClientError) {
+            logger.warn("llm.stream.error", {
+              request_id: requestId,
+              kind: "translate",
+              provider_id: provider.id,
+              model,
+              error_kind: errorKind,
+              status_code: err.statusCode ?? undefined,
+              duration_ms: durationMs,
+            });
             await sendEvent({ type: "error", message: err.message });
           } else {
-            console.error("Unexpected error in /api/translate/stream:", err);
+            logger.error("llm.stream.error", {
+              request_id: requestId,
+              kind: "translate",
+              provider_id: provider.id,
+              model,
+              error_kind: errorKind,
+              duration_ms: durationMs,
+              error: err,
+            });
             await sendEvent({
               type: "error",
               message: "An unexpected error occurred while generating the translation.",
@@ -361,10 +666,12 @@ export function createApiRoutes(deps: ApiDeps): Hono {
           }
         } finally {
           releaseSlot();
+          releaseActiveStream();
         }
       });
     } catch (err) {
       releaseSlot();
+      releaseActiveStream();
       throw err;
     }
   });
@@ -398,6 +705,7 @@ export function createApiRoutes(deps: ApiDeps): Hono {
     const clientIp = getClientIp(c, trustProxy);
     const releaseSlot = concurrencyLimiter.acquire(clientIp);
     if (!releaseSlot) {
+      c.set("concurrencyRejected" as never, true as never);
       c.header("Retry-After", "5");
       return c.json(
         {
@@ -408,6 +716,7 @@ export function createApiRoutes(deps: ApiDeps): Hono {
       );
     }
 
+    const requestId = String(c.get("requestId" as never) ?? "");
     const pastMessages = data.past_messages.slice(-MAX_QA_CONTEXT_MESSAGES);
     const messages = buildQaMessages({
       sourceText: data.source_text,
@@ -424,17 +733,26 @@ export function createApiRoutes(deps: ApiDeps): Hono {
     c.header("X-Accel-Buffering", "no");
     c.header("Cache-Control", "no-cache");
 
+    const releaseActiveStream = telemetry.recordStreamStart();
     try {
       return streamSSE(c, async (stream) => {
+        const streamStartedAt = performance.now();
+        let ttftMs: number | null = null;
+        let reportedUsage: TokenUsage | null = null;
         const abortController = new AbortController();
         stream.onAbort(() => {
           abortController.abort();
           releaseSlot();
+          releaseActiveStream();
         });
 
         const sendEvent = async (payload: QAStreamEvent) => {
           await stream.writeSSE({ data: JSON.stringify(payload) });
         };
+
+        const contentParts: string[] = [];
+        const reasoningParts: string[] = [];
+        let finishReason: string | null = null;
 
         try {
           await sendEvent({
@@ -443,10 +761,6 @@ export function createApiRoutes(deps: ApiDeps): Hono {
             provider_name: provider.name,
             model,
           });
-
-          const contentParts: string[] = [];
-          const reasoningParts: string[] = [];
-          let finishReason: string | null = null;
 
           const qaMaxTokens = provider.qaMaxTokens ?? provider.maxTokens;
 
@@ -463,45 +777,141 @@ export function createApiRoutes(deps: ApiDeps): Hono {
             signal: abortController.signal,
           })) {
             if (stream.aborted || abortController.signal.aborted) {
+              const durationMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
+              telemetry.recordStreamOutcome({
+                providerId: provider.id,
+                providerName: provider.name,
+                model,
+                outcome: "aborted",
+                durationMs,
+                ttftMs,
+                reportedUsage,
+              });
+              logger.info("llm.stream.aborted", {
+                request_id: requestId,
+                kind: "qa",
+                provider_id: provider.id,
+                model,
+                duration_ms: durationMs,
+              });
               return;
             }
-            if (evt.kind === "finish") {
+            if (evt.kind === "usage") {
+              reportedUsage = evt.usage;
+            } else if (evt.kind === "finish") {
               finishReason = evt.finishReason;
-            } else if (evt.kind === "reasoning") {
-              reasoningParts.push(evt.text);
-              await sendEvent({ type: "reasoning", delta: evt.text });
-            } else if (evt.kind === "promote_to_reasoning") {
-              if (contentParts.length > 0) {
-                reasoningParts.push(...contentParts);
-                contentParts.length = 0;
-              }
-              if (evt.text) {
-                reasoningParts.push(evt.text);
-              }
-              await sendEvent({ type: "promote_to_reasoning", delta: evt.text });
             } else {
-              contentParts.push(evt.text);
-              await sendEvent({ type: "content", delta: evt.text });
+              if (ttftMs === null) {
+                ttftMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
+              }
+              if (evt.kind === "reasoning") {
+                reasoningParts.push(evt.text);
+                await sendEvent({ type: "reasoning", delta: evt.text });
+              } else if (evt.kind === "promote_to_reasoning") {
+                if (contentParts.length > 0) {
+                  reasoningParts.push(...contentParts);
+                  contentParts.length = 0;
+                }
+                if (evt.text) {
+                  reasoningParts.push(evt.text);
+                }
+                await sendEvent({ type: "promote_to_reasoning", delta: evt.text });
+              } else {
+                contentParts.push(evt.text);
+                await sendEvent({ type: "content", delta: evt.text });
+              }
             }
           }
 
           if (stream.aborted || abortController.signal.aborted) {
+            const durationMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
+            telemetry.recordStreamOutcome({
+              providerId: provider.id,
+              providerName: provider.name,
+              model,
+              outcome: "aborted",
+              durationMs,
+              ttftMs,
+              reportedUsage,
+            });
+            logger.info("llm.stream.aborted", {
+              request_id: requestId,
+              kind: "qa",
+              provider_id: provider.id,
+              model,
+              duration_ms: durationMs,
+            });
             return;
           }
 
           const answerText = contentParts.join("").trim();
           const reasoningText = reasoningParts.join("").trim();
+          const durationMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
+          const promptEst = estimatePromptTokens(messages);
+          const completionEst = estimateTokenCount(answerText) + estimateTokenCount(reasoningText);
+          const estimatedUsage: TokenUsage = {
+            promptTokens: promptEst,
+            completionTokens: completionEst,
+            totalTokens: promptEst + completionEst,
+          };
 
           if (!answerText) {
-            console.warn(
-              `Empty Q&A response from provider=${provider.id} model=${model} finish_reason=${finishReason ?? "unknown"} reasoning_chars=${reasoningText.length} max_tokens=${qaMaxTokens ?? "unset"}`,
-            );
+            telemetry.recordStreamOutcome({
+              providerId: provider.id,
+              providerName: provider.name,
+              model,
+              outcome: "empty",
+              durationMs,
+              ttftMs,
+              errorKind: finishReason ?? "empty_response",
+              reportedUsage,
+              estimatedUsage,
+            });
+            logger.warn("llm.stream.empty", {
+              request_id: requestId,
+              kind: "qa",
+              provider_id: provider.id,
+              model,
+              finish_reason: finishReason ?? "unknown",
+              reasoning_chars: reasoningText.length,
+              max_tokens: qaMaxTokens ?? "unset",
+              duration_ms: durationMs,
+            });
             await sendEvent({
               type: "error",
               message: buildEmptyResponseMessage("qa", finishReason, Boolean(reasoningText)),
             });
             return;
           }
+
+          telemetry.recordStreamOutcome({
+            providerId: provider.id,
+            providerName: provider.name,
+            model,
+            outcome: "completed",
+            durationMs,
+            ttftMs,
+            reportedUsage,
+            estimatedUsage,
+          });
+          const activeTokens = reportedUsage ?? estimatedUsage;
+          logger.info("llm.stream.completed", {
+            request_id: requestId,
+            kind: "qa",
+            provider_id: provider.id,
+            model,
+            question_chars: data.question.length,
+            past_message_count: pastMessages.length,
+            output_chars: answerText.length,
+            reasoning_chars: reasoningText.length,
+            finish_reason: finishReason ?? "stop",
+            duration_ms: durationMs,
+            ttft_ms: ttftMs ?? durationMs,
+            prompt_tokens: activeTokens.promptTokens,
+            completion_tokens: activeTokens.completionTokens,
+            total_tokens: activeTokens.totalTokens,
+            token_source: reportedUsage ? "upstream" : "estimated",
+          });
 
           await sendEvent({
             type: "done",
@@ -514,13 +924,51 @@ export function createApiRoutes(deps: ApiDeps): Hono {
             },
           });
         } catch (err) {
+          const durationMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
           if (stream.aborted || abortController.signal.aborted) {
+            telemetry.recordStreamOutcome({
+              providerId: provider.id,
+              providerName: provider.name,
+              model,
+              outcome: "aborted",
+              durationMs,
+              ttftMs,
+              reportedUsage,
+            });
             return;
           }
+          const errorKind = err instanceof LLMClientError ? err.errorKind : "unexpected";
+          telemetry.recordStreamOutcome({
+            providerId: provider.id,
+            providerName: provider.name,
+            model,
+            outcome: "error",
+            durationMs,
+            ttftMs,
+            errorKind,
+            reportedUsage,
+          });
           if (err instanceof LLMClientError) {
+            logger.warn("llm.stream.error", {
+              request_id: requestId,
+              kind: "qa",
+              provider_id: provider.id,
+              model,
+              error_kind: errorKind,
+              status_code: err.statusCode ?? undefined,
+              duration_ms: durationMs,
+            });
             await sendEvent({ type: "error", message: err.message });
           } else {
-            console.error("Unexpected error in /api/qa/stream:", err);
+            logger.error("llm.stream.error", {
+              request_id: requestId,
+              kind: "qa",
+              provider_id: provider.id,
+              model,
+              error_kind: errorKind,
+              duration_ms: durationMs,
+              error: err,
+            });
             await sendEvent({
               type: "error",
               message: "An unexpected error occurred while generating the Q&A response.",
@@ -528,10 +976,12 @@ export function createApiRoutes(deps: ApiDeps): Hono {
           }
         } finally {
           releaseSlot();
+          releaseActiveStream();
         }
       });
     } catch (err) {
       releaseSlot();
+      releaseActiveStream();
       throw err;
     }
   });

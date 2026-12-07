@@ -3,10 +3,18 @@ import path from "node:path";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.ts";
 import { loadDotEnv, loadServerConfig } from "./config.ts";
+import { createLogger } from "./services/logger.ts";
 import { loadProviders } from "./services/providerRegistry.ts";
+import { TelemetryCollector } from "./services/telemetry.ts";
 
 loadDotEnv();
 const config = loadServerConfig();
+
+const logger = createLogger({
+  level: config.logLevel,
+  format: config.logFormat,
+});
+const telemetry = new TelemetryCollector();
 
 const registry = {
   providersJson: config.providersJson,
@@ -19,6 +27,12 @@ const app = createApp({
   serveStaticFiles: true,
   corsAllowedOrigins: config.corsAllowedOrigins,
   corsAllowAllOrigins: config.corsAllowAllOrigins,
+  logger,
+  telemetry,
+  metrics: {
+    enabled: config.metricsEnabled,
+    authToken: config.metricsAuthToken,
+  },
   security: {
     trustProxy: config.trustProxy,
     rateLimit: {
@@ -42,11 +56,13 @@ const server = serve(
     const providerCount = loadProviders(registry).length;
     const hasStatic = existsSync(path.join(config.staticDir, "index.html"));
     const displayHost = info.address === "0.0.0.0" ? "localhost" : info.address;
-    console.log(`TsuteFumi server listening on http://${displayHost}:${info.port}`);
-    console.log(`  API:       /api/* (${providerCount} provider(s) configured)`);
-    console.log(
-      `  Frontend:  ${hasStatic ? config.staticDir : "not built yet (run `npm run build` or `npm run dev`)"}`,
-    );
+    logger.info("server.started", {
+      url: `http://${displayHost}:${info.port}`,
+      providers_configured: providerCount,
+      static_frontend_ready: hasStatic,
+      metrics_enabled: config.metricsEnabled,
+      log_format: config.logFormat,
+    });
   },
 );
 
@@ -54,7 +70,7 @@ let shuttingDown = false;
 function shutdown(signal: string) {
   if (shuttingDown) return;
   shuttingDown = true;
-  console.log(`Received ${signal}, shutting down...`);
+  logger.info("server.shutdown", { signal });
   const forceTimer = setTimeout(() => {
     process.exit(0);
   }, 5000);
@@ -63,7 +79,7 @@ function shutdown(signal: string) {
   server.close((err) => {
     clearTimeout(forceTimer);
     if (err) {
-      console.error("Error closing server:", err);
+      logger.error("server.shutdown_error", { error: err });
       process.exit(1);
     }
     process.exit(0);

@@ -55,6 +55,9 @@ export function createApp(options: CreateAppOptions): Hono {
     registry: options.registry,
     fetchModels: options.fetchModels,
     streamChatCompletion: options.streamChatCompletion,
+    logger: options.logger,
+    telemetry: options.telemetry,
+    metrics: options.metrics,
     security: {
       ...options.security,
       corsAllowedOrigins: options.security?.corsAllowedOrigins ?? allowedOrigins,

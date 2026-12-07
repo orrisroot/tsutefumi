@@ -1,0 +1,321 @@
+import { describe, expect, it, vi } from "vitest";
+import { createApp } from "../app.ts";
+import {
+  extractTokenUsage,
+  LLMClientError,
+  type StreamEvent,
+  streamChatCompletion,
+} from "../services/llmClient.ts";
+import { createLogger } from "../services/logger.ts";
+import { estimateTokenCount, TelemetryCollector } from "../services/telemetry.ts";
+
+const PROVIDERS = [
+  {
+    id: "primary-llm",
+    name: "Primary LLM",
+    base_url: "http://10.0.0.10:8000/v1",
+    api_key: "sk-hidden-metrics-secret",
+    default_model: "qwen3-32b",
+    discover_models: true,
+    is_default: true,
+  },
+  {
+    id: "idle-llm",
+    name: "Idle LLM",
+    base_url: "http://10.0.0.11:8000/v1",
+    default_model: "gemma-3",
+    discover_models: false,
+  },
+];
+
+describe("telemetry collector & token usage extraction", () => {
+  it("estimates token counts for ASCII and CJK text", () => {
+    expect(estimateTokenCount("   ")).toBe(0);
+    expect(estimateTokenCount("Hello world from TsuteFumi")).toBeGreaterThanOrEqual(5);
+    expect(estimateTokenCount("お世話になっております。")).toBeGreaterThanOrEqual(7);
+  });
+
+  it("extracts OpenAI and input/output token usage payloads", () => {
+    expect(
+      extractTokenUsage({ prompt_tokens: 120, completion_tokens: 45, total_tokens: 165 }),
+    ).toEqual({
+      promptTokens: 120,
+      completionTokens: 45,
+      totalTokens: 165,
+    });
+
+    expect(extractTokenUsage({ input_tokens: 30, output_tokens: 15 })).toEqual({
+      promptTokens: 30,
+      completionTokens: 15,
+      totalTokens: 45,
+    });
+
+    expect(extractTokenUsage(null)).toBeNull();
+    expect(extractTokenUsage({})).toBeNull();
+  });
+
+  it("yields usage events from trailing SSE usage-only chunks and non-streaming JSON", async () => {
+    const encoder = new TextEncoder();
+    const sseChunks = [
+      'data: {"choices":[{"delta":{"content":"Hello"}}]}\n\n',
+      'data: {"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":5,"total_tokens":25}}\n\n',
+      "data: [DONE]\n\n",
+    ];
+
+    const mockSseFetch: typeof fetch = vi.fn(async () => {
+      const stream = new ReadableStream({
+        start(controller) {
+          for (const chunk of sseChunks) controller.enqueue(encoder.encode(chunk));
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    });
+
+    const sseEvents: StreamEvent[] = [];
+    for await (const evt of streamChatCompletion(
+      {
+        baseUrl: "http://127.0.0.1:1234/v1",
+        model: "qwen3",
+        messages: [{ role: "user", content: "Hi" }],
+      },
+      mockSseFetch,
+    )) {
+      sseEvents.push(evt);
+    }
+
+    expect(sseEvents).toEqual([
+      { kind: "content", text: "Hello" },
+      { kind: "usage", usage: { promptTokens: 20, completionTokens: 5, totalTokens: 25 } },
+    ]);
+
+    const mockJsonFetch: typeof fetch = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({
+          choices: [{ finish_reason: "stop", message: { content: "Bonjour" } }],
+          usage: { prompt_tokens: 14, completion_tokens: 3, total_tokens: 17 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    const jsonEvents: StreamEvent[] = [];
+    for await (const evt of streamChatCompletion(
+      {
+        baseUrl: "http://127.0.0.1:1234/v1",
+        model: "qwen3",
+        messages: [{ role: "user", content: "Hi" }],
+      },
+      mockJsonFetch,
+    )) {
+      jsonEvents.push(evt);
+    }
+
+    expect(jsonEvents).toEqual([
+      { kind: "content", text: "Bonjour" },
+      { kind: "finish", finishReason: "stop" },
+      { kind: "usage", usage: { promptTokens: 14, completionTokens: 3, totalTokens: 17 } },
+    ]);
+  });
+
+  it("tracks provider health transitions, latency percentiles, and Prometheus formatting", () => {
+    let clock = Date.UTC(2026, 11, 7, 7, 0, 0);
+    const collector = new TelemetryCollector({ now: () => clock });
+
+    collector.recordStreamOutcome({
+      providerId: "p1",
+      providerName: "Provider 1",
+      model: "m1",
+      outcome: "completed",
+      durationMs: 200,
+      ttftMs: 40,
+      reportedUsage: { promptTokens: 50, completionTokens: 25, totalTokens: 75 },
+    });
+
+    let snap = collector.getSnapshot([{ id: "p1", name: "Provider 1" }]);
+    expect(snap.providers[0]?.status).toBe("healthy");
+    expect(snap.tokens.reported).toEqual({
+      requests: 1,
+      prompt: 50,
+      completion: 25,
+      total: 75,
+    });
+
+    // 1 failure -> degraded
+    clock += 1000;
+    collector.recordStreamOutcome({
+      providerId: "p1",
+      providerName: "Provider 1",
+      model: "m1",
+      outcome: "error",
+      durationMs: 500,
+      errorKind: "timeout",
+    });
+    expect(collector.getSnapshot().providers[0]?.status).toBe("degraded");
+
+    // 2 more consecutive failures -> unhealthy
+    collector.recordModelDiscovery({
+      providerId: "p1",
+      providerName: "Provider 1",
+      durationMs: 300,
+      ok: false,
+      errorKind: "connect",
+    });
+    collector.recordModelDiscovery({
+      providerId: "p1",
+      providerName: "Provider 1",
+      durationMs: 310,
+      ok: false,
+      errorKind: "connect",
+    });
+    snap = collector.getSnapshot();
+    expect(snap.providers[0]?.status).toBe("unhealthy");
+    expect(snap.providers[0]?.consecutive_failures).toBe(3);
+
+    // Recovery on success -> healthy again
+    collector.recordModelDiscovery({
+      providerId: "p1",
+      providerName: "Provider 1",
+      durationMs: 80,
+      ok: true,
+    });
+    expect(collector.getSnapshot().providers[0]?.status).toBe("healthy");
+
+    const prom = collector.toPrometheusText([{ id: "p1", name: "Provider 1" }]);
+    expect(prom).toContain('tsutefumi_tokens_total{source="reported",direction="prompt"} 50');
+    expect(prom).toContain('tsutefumi_provider_health{provider_id="p1",status="healthy"} 1');
+    expect(prom).toContain('tsutefumi_streams_total{outcome="completed"} 1');
+  });
+});
+
+describe("/api/metrics endpoint & structured logging integration", () => {
+  it("hides /api/metrics by default and enforces Bearer auth when configured", async () => {
+    const defaultApp = createApp({ registry: { providers: PROVIDERS } });
+    const hiddenRes = await defaultApp.request("/api/metrics");
+    expect(hiddenRes.status).toBe(404);
+
+    const protectedApp = createApp({
+      registry: { providers: PROVIDERS },
+      metrics: { enabled: true, authToken: "ops-secret-token" },
+    });
+
+    const unauth = await protectedApp.request("/api/metrics");
+    expect(unauth.status).toBe(401);
+    expect(unauth.headers.get("www-authenticate")).toBe("Bearer");
+
+    const wrong = await protectedApp.request("/api/metrics", {
+      headers: { Authorization: "Bearer wrong-token" },
+    });
+    expect(wrong.status).toBe(401);
+
+    const ok = await protectedApp.request("/api/metrics", {
+      headers: { Authorization: "Bearer ops-secret-token" },
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("records latency, tokens, provider health, and structured logs without leaking secrets or user text", async () => {
+    const logs: string[] = [];
+    const logger = createLogger({
+      level: "info",
+      format: "json",
+      writeInfo: (line) => logs.push(line),
+      writeWarn: (line) => logs.push(line),
+      writeError: (line) => logs.push(line),
+    });
+
+    let failDiscovery = false;
+    const app = createApp({
+      registry: { providers: PROVIDERS },
+      logger,
+      metrics: { enabled: true },
+      fetchModels: async () => {
+        if (failDiscovery) {
+          throw new LLMClientError("upstream offline", 503, "connect");
+        }
+        return [{ id: "qwen3-32b", owned_by: "local" }];
+      },
+      streamChatCompletion: async function* () {
+        yield { kind: "content", text: "Translated text output." };
+        yield { kind: "finish", finishReason: "stop" };
+        yield { kind: "usage", usage: { promptTokens: 42, completionTokens: 8, totalTokens: 50 } };
+      },
+    });
+
+    // Trigger translate stream (reported usage)
+    const trRes = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "primary-llm",
+        source_text: "TOP_SECRET_USER_INPUT_TEXT",
+        source_lang: "en",
+        target_lang: "ja",
+        tone: "standard",
+      }),
+    });
+    expect(trRes.status).toBe(200);
+    expect(trRes.headers.get("x-request-id")).toBeTruthy();
+    await trRes.text();
+
+    // Trigger model discovery failure
+    failDiscovery = true;
+    const modRes = await app.request("/api/providers/primary-llm/models");
+    expect(modRes.status).toBe(502);
+
+    // Inspect JSON metrics
+    const metricsRes = await app.request("/api/metrics");
+    expect(metricsRes.status).toBe(200);
+    const metricsRaw = await metricsRes.text();
+    expect(metricsRaw).not.toContain("10.0.0.10");
+    expect(metricsRaw).not.toContain("sk-hidden-metrics-secret");
+    expect(metricsRaw).not.toContain("TOP_SECRET_USER_INPUT_TEXT");
+
+    const snap = JSON.parse(metricsRaw) as {
+      streams: { completed: number; active: number };
+      tokens: { reported: { prompt: number; completion: number; total: number } };
+      providers: Array<{ provider_id: string; status: string; requests: { total: number } }>;
+    };
+    expect(snap.streams.completed).toBe(1);
+    expect(snap.streams.active).toBe(0);
+    expect(snap.tokens.reported).toMatchObject({ prompt: 42, completion: 8, total: 50 });
+
+    const primary = snap.providers.find((p) => p.provider_id === "primary-llm");
+    const idle = snap.providers.find((p) => p.provider_id === "idle-llm");
+    expect(primary?.status).toBe("degraded");
+    expect(primary?.requests.total).toBe(2);
+    expect(idle?.status).toBe("unknown");
+
+    // Inspect Prometheus metrics format
+    const promRes = await app.request("/api/metrics?format=prometheus");
+    expect(promRes.status).toBe(200);
+    expect(promRes.headers.get("content-type")).toContain("text/plain");
+    const promText = await promRes.text();
+    expect(promText).toContain('tsutefumi_tokens_total{source="reported",direction="prompt"} 42');
+    expect(promText).toContain(
+      'tsutefumi_tokens_total{source="reported",direction="completion"} 8',
+    );
+    expect(promText).toContain(
+      'tsutefumi_provider_health{provider_id="primary-llm",status="degraded"} 1',
+    );
+
+    // Verify structured logs contain stream metrics without user source text or secrets
+    const allLogsText = logs.join("\n");
+    expect(allLogsText).not.toContain("TOP_SECRET_USER_INPUT_TEXT");
+    expect(allLogsText).not.toContain("sk-hidden-metrics-secret");
+    const parsedLogs = logs.map((line) => JSON.parse(line) as Record<string, unknown>);
+    const completedLog = parsedLogs.find((entry) => entry.event === "llm.stream.completed");
+    expect(completedLog).toMatchObject({
+      kind: "translate",
+      provider_id: "primary-llm",
+      prompt_tokens: 42,
+      completion_tokens: 8,
+      total_tokens: 50,
+      token_source: "upstream",
+    });
+  });
+});
