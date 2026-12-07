@@ -1,0 +1,153 @@
+# Deployment Guide
+
+This guide covers production deployment options for **TsuteFumi**, including direct Node.js execution, `systemd` service management, container deployment with Docker or Podman, and HTTPS reverse proxy configuration.
+
+## Overview
+
+In production, a single **Node.js 26+** process serves both:
+
+- Compiled frontend static assets (`dist/client/`) at `/` (`Cache-Control: public, max-age=31536000, immutable` for `/assets/*` and `no-cache` for `index.html`)
+- Backend API routes at `/api/*` on the same hostname and port (`PORT`, default `8000`)
+
+Because `npm run build` bundles both the frontend (`dist/client/`) and the Hono backend (`dist/server/index.mjs`), production runtimes require only `dist/` and provider configuration (`providers.json` or `LLM_PROVIDERS_JSON`)—no `node_modules` and no database.
+
+## Prerequisites
+
+- **Provider Configuration**: Create `providers.json` from `providers.example.json` (or prepare `LLM_PROVIDERS_JSON`). See [Backend Provider Configuration](./README.md#backend-provider-configuration) and [Environment Variables](./README.md#environment-variables) in `README.md` for all available options.
+- **Runtime**: Node.js 26+ for direct deployment, or Docker / Podman with Compose for container deployment.
+
+## Option 1: Direct Deployment (Node.js)
+
+Build the production bundles and start the server:
+
+```bash
+npm ci
+npm run build
+cp providers.example.json providers.json # edit with your LLM endpoints
+PORT=8000 npm start
+```
+
+To deploy to a separate host without installing dependencies on the target machine, copy only `dist/` and `providers.json`, then run:
+
+```bash
+node dist/server/index.mjs
+```
+
+Open `http://<server-host>:8000` (the API is available at `http://<server-host>:8000/api/*`).
+
+### Running with `systemd`
+
+Bind `HOST=127.0.0.1` when placing TsuteFumi behind a local reverse proxy, and enable `TRUST_PROXY=true` so per-IP rate limiting and concurrent stream caps read `X-Forwarded-For` / `X-Real-IP`:
+
+```ini
+[Unit]
+Description=TsuteFumi Translation Server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/tsutefumi
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=8000
+Environment=TRUST_PROXY=true
+Environment=LLM_PROVIDERS_FILE=/opt/tsutefumi/providers.json
+ExecStart=/usr/bin/node /opt/tsutefumi/dist/server/index.mjs
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Reload and enable the unit:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now tsutefumi
+```
+
+## Option 2: Container Deployment (Docker / Podman)
+
+The multi-stage `Dockerfile` builds on `node:26-slim`, copies only `dist/` (without `node_modules`) into the runtime image, runs as the non-root `node` user, and defines a built-in `HEALTHCHECK` against `/api/health`.
+
+1. Create `providers.json` in the repository root. To reach an LLM server running on the host machine from inside the container, use `http://host.docker.internal:1234/v1` (mapped via `extra_hosts: host.docker.internal:host-gateway` in `compose.yml`).
+2. Build and start the container:
+
+```bash
+docker compose up -d --build
+# or with Podman:
+podman compose up -d --build
+```
+
+Container configuration notes:
+
+- **Custom Port**: Override the published host port with `PORT=8080 docker compose up -d`.
+- **SELinux Hosts (Podman)**: Append `,Z` to the read-only volume mount in `compose.yml`:
+  `./providers.json:/app/providers.json:ro,Z`.
+- **Environment-Only Provider Config**: Alternatively, pass `LLM_PROVIDERS_JSON` in `compose.yml` instead of mounting `providers.json`.
+- **Reverse Proxy**: Add `TRUST_PROXY: "true"` under `environment` in `compose.yml` when serving the container behind Caddy, Nginx, or Apache.
+
+## HTTPS Reverse Proxy
+
+Because `/api/translate/stream` and `/api/qa/stream` use Server-Sent Events (SSE), disable proxy response buffering and set a generous upstream read timeout (`600s`) so streamed tokens flush immediately. Also set `TRUST_PROXY=true` on the TsuteFumi server when running behind a trusted reverse proxy.
+
+### Caddy
+
+```caddyfile
+translate.example.com {
+    reverse_proxy 127.0.0.1:8000
+}
+```
+
+### Nginx
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name translate.example.com;
+
+    ssl_certificate     /etc/ssl/certs/translate.example.com.crt;
+    ssl_certificate_key /etc/ssl/private/translate.example.com.key;
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 600s;
+    }
+}
+```
+
+### Apache HTTP Server (`httpd`)
+
+Enable `mod_proxy`, `mod_proxy_http`, `mod_headers`, `mod_ssl`, and `mod_setenvif`. Use `flushpackets=on` and disable gzip compression on the SSE stream routes so chunks forward immediately without buffering:
+
+```apache
+<VirtualHost *:443>
+    ServerName translate.example.com
+
+    SSLEngine on
+    SSLCertificateFile /etc/ssl/certs/translate.example.com.crt
+    SSLCertificateKeyFile /etc/ssl/private/translate.example.com.key
+
+    ProxyPreserveHost On
+    RequestHeader set X-Forwarded-Proto "https"
+
+    # Prevent output compression buffering on SSE streaming endpoints
+    SetEnvIf Request_URI "^/api/(translate|qa)/stream" no-gzip=1
+
+    ProxyPass / http://127.0.0.1:8000/ flushpackets=on timeout=600
+    ProxyPassReverse / http://127.0.0.1:8000/
+</VirtualHost>
+```
+
+## Verification & Operations
+
+- **Health Check**: Verify the running server with `curl http://127.0.0.1:8000/api/health` (expected response: `{"status":"ok"}`).
+- **Hot-Reloading Providers**: Edits to `providers.json` (or `LLM_PROVIDERS_FILE`) reload automatically without restarting the server.
+- **Rate & Stream Limits**: Tune `RATE_LIMIT_WINDOW_SECONDS`, `RATE_LIMIT_MAX_REQUESTS`, `MAX_CONCURRENT_STREAMS`, and `MAX_CONCURRENT_STREAMS_PER_IP` as documented in [README.md](./README.md#environment-variables).

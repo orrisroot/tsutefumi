@@ -150,116 +150,15 @@ npm run dev:client
 node --inspect --watch src/server/index.ts
 ```
 
-## Single-Server Production Deployment
+## Deployment
 
-In production, a single Node.js 26 process serves compiled frontend assets at `/` (immutable caching for `/assets/*`, `no-cache` for `index.html`) and the backend API at `/api/*` on the same hostname and port (`PORT`, default `8000`).
+In production, a single Node.js 26 process serves compiled frontend assets (`dist/client/`) at `/` and the backend API at `/api/*` on the same hostname and port (`PORT`, default `8000`), requiring only `dist/` and `providers.json`.
 
-### Option 1: Direct Deployment (Node.js)
+See [DEPLOYMENT.md](./DEPLOYMENT.md) for full production setup instructions, including:
 
-```bash
-npm ci
-npm run build
-cp providers.example.json providers.json # edit with your LLM endpoints
-PORT=8000 npm start
-```
-
-Because `npm run build` bundles both the frontend (`dist/client/`) and the Hono server (`dist/server/index.mjs`), you can deploy by copying only `dist/` and `providers.json` to the target server without `node_modules`, then running `node dist/server/index.mjs`.
-
-Open `http://<server-host>:8000` (API is available at `http://<server-host>:8000/api/*`).
-
-#### Optional: `systemd` Service Example
-
-```ini
-[Unit]
-Description=TsuteFumi Translation Server
-After=network.target
-
-[Service]
-Type=simple
-WorkingDirectory=/opt/tsutefumi
-Environment=NODE_ENV=production
-Environment=HOST=127.0.0.1
-Environment=PORT=8000
-Environment=LLM_PROVIDERS_FILE=/opt/tsutefumi/providers.json
-ExecStart=/usr/bin/node /opt/tsutefumi/dist/server/index.mjs
-Restart=on-failure
-
-[Install]
-WantedBy=multi-user.target
-```
-
-#### Optional: HTTPS Reverse Proxy
-
-Because `/api/translate/stream` and `/api/qa/stream` use Server-Sent Events (SSE), disable proxy response buffering and set a generous upstream read timeout so streamed tokens flush immediately.
-
-- **Caddy**:
-
-  ```caddyfile
-  translate.example.com {
-      reverse_proxy 127.0.0.1:8000
-  }
-  ```
-
-- **Nginx**:
-
-  ```nginx
-  server {
-      listen 443 ssl http2;
-      server_name translate.example.com;
-
-      ssl_certificate     /etc/ssl/certs/translate.example.com.crt;
-      ssl_certificate_key /etc/ssl/private/translate.example.com.key;
-
-      location / {
-          proxy_pass http://127.0.0.1:8000;
-          proxy_http_version 1.1;
-          proxy_set_header Connection "";
-          proxy_set_header Host $host;
-          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Proto $scheme;
-          proxy_buffering off;
-          proxy_cache off;
-          proxy_read_timeout 600s;
-      }
-  }
-  ```
-
-- **Apache HTTP Server (`httpd`)**:
-
-  Enable `mod_proxy`, `mod_proxy_http`, `mod_headers`, `mod_ssl`, and `mod_setenvif`. Use `flushpackets=on` and disable gzip compression on the SSE stream routes so chunks are forwarded immediately without buffering.
-
-  ```apache
-  <VirtualHost *:443>
-      ServerName translate.example.com
-
-      SSLEngine on
-      SSLCertificateFile /etc/ssl/certs/translate.example.com.crt
-      SSLCertificateKeyFile /etc/ssl/private/translate.example.com.key
-
-      ProxyPreserveHost On
-      RequestHeader set X-Forwarded-Proto "https"
-
-      # Prevent output compression buffering on SSE streaming endpoints
-      SetEnvIf Request_URI "^/api/(translate|qa)/stream" no-gzip=1
-
-      ProxyPass / http://127.0.0.1:8000/ flushpackets=on timeout=600
-      ProxyPassReverse / http://127.0.0.1:8000/
-  </VirtualHost>
-  ```
-
-### Option 2: Container Deployment (Docker / Podman)
-
-The multi-stage `Dockerfile` builds on `node:26-slim`, copies only `dist/` (without `node_modules`) into the runtime image, runs as the non-root `node` user, and defines a built-in `HEALTHCHECK` against `/api/health`.
-
-Create `providers.json` (to reach an LLM running on the host machine from inside a container, use `http://host.docker.internal:1234/v1`), then run:
-
-```bash
-docker compose up -d --build
-# or with Podman:
-podman compose up -d --build
-```
-
-The container listens on port `8000` (override with `PORT=... docker compose up -d`). On SELinux-enabled Linux hosts using Podman, append `,Z` to the `providers.json` volume mount in `compose.yml` (`./providers.json:/app/providers.json:ro,Z`).
+- Direct Node.js deployment and `systemd` service configuration
+- Docker / Podman container deployment (`Dockerfile` and `compose.yml`)
+- HTTPS reverse proxy configuration for Caddy, Nginx, and Apache HTTP Server (`httpd`) with SSE streaming support
 
 ## Testing, Linting & Formatting
 
@@ -282,19 +181,7 @@ npm run build
 
 ## Changelog
 
-### [0.1.0] - 2026-12-07
-
-#### Added
-
-- Initial TsuteFumi single-server contextual translation workspace (Node.js 26 + Hono backend and React 19 + Vite 8 + Tailwind CSS v4 frontend).
-- Bidirectional streaming translation across 9 language options (including auto-detection), tone presets, custom style instructions, and scoped follow-up Q&A chat.
-- Backend-managed OpenAI-compatible provider registry with hot-reloading, model discovery, rate limiting, concurrent stream caps, and CSP security headers.
-- Browser-persisted translation and Q&A history via IndexedDB with cross-tab synchronization, search, and favorite filtering.
-- English and Japanese UI localization and footer metadata links (version, license, GitHub repository, and issues).
-
-#### Fixed
-
-- Prevented empty responses with reasoning models by leaving completion token caps unset unless explicitly configured and handling prefilled reasoning blocks cleanly.
+See [CHANGELOG.md](./CHANGELOG.md) for the release history.
 
 ## License
 
