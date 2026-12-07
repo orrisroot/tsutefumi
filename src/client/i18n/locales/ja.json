@@ -286,12 +286,11 @@
     "savedButton": "保存しました"
   },
   "footer": {
+    "poweredBy": "Powered by",
     "versionTitle": "バージョン {version}",
-    "licenseLabel": "{license} ライセンス",
-    "licenseLinkTitle": "GitHub で {license} ライセンスを表示",
+    "licenseLabel": "ライセンス",
+    "licenseLinkTitle": "GitHub でライセンスを表示",
     "githubLabel": "GitHub",
-    "githubLinkTitle": "GitHub で TsuteFumi リポジトリを開く",
-    "issuesLabel": "Issues",
-    "issuesLinkTitle": "GitHub で不具合の報告や機能要望を送信"
+    "githubLinkTitle": "GitHub で TsuteFumi リポジトリを開く"
   }
 }

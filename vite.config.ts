@@ -5,12 +5,11 @@ import { defineConfig, loadEnv } from "vite";
 
 interface PackageMetadata {
   version?: string;
-  license?: string;
   homepage?: string;
   repository?: string | { url?: string };
 }
 
-function readPackageMetadata(): { version: string; license: string; repoUrl: string } {
+function readPackageMetadata(): { version: string; repoUrl: string } {
   const pkg = JSON.parse(
     readFileSync(new URL("./package.json", import.meta.url), "utf-8"),
   ) as PackageMetadata;
@@ -25,7 +24,6 @@ function readPackageMetadata(): { version: string; license: string; repoUrl: str
 
   return {
     version: pkg.version || "0.0.0",
-    license: pkg.license || "MIT",
     repoUrl,
   };
 }
@@ -39,7 +37,6 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), tailwindcss()],
     define: {
       __APP_VERSION__: JSON.stringify(appMeta.version),
-      __APP_LICENSE__: JSON.stringify(appMeta.license),
       __APP_REPO_URL__: JSON.stringify(appMeta.repoUrl),
     },
     build: {

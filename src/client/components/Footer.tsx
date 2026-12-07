@@ -1,8 +1,7 @@
-import { ExternalLink, Scale } from "lucide-react";
+import { Scale } from "lucide-react";
 import { interpolate, useI18n } from "../i18n";
 
 const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.2.0";
-const APP_LICENSE = typeof __APP_LICENSE__ !== "undefined" ? __APP_LICENSE__ : "MIT";
 const APP_REPO_URL =
   typeof __APP_REPO_URL__ !== "undefined"
     ? __APP_REPO_URL__
@@ -25,16 +24,24 @@ export function Footer({ className = "" }: FooterProps) {
   const f = messages.footer;
 
   const licenseUrl = `${APP_REPO_URL}/blob/main/LICENSE`;
-  const issuesUrl = `${APP_REPO_URL}/issues`;
 
   return (
     <footer
       className={`border-t border-slate-200/75 pt-4 text-xs text-slate-600 dark:border-slate-800/80 dark:text-slate-400 ${className}`}
     >
       <div className="flex flex-col items-center justify-between gap-2.5 sm:flex-row">
-        <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 sm:justify-start">
-          <span className="font-semibold tracking-tight text-slate-700 dark:text-slate-300">
-            TsuteFumi
+        <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 sm:justify-start">
+          <span>
+            {f.poweredBy}{" "}
+            <a
+              href={APP_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={f.githubLinkTitle}
+              className="font-semibold tracking-tight text-slate-700 transition-colors hover:text-teal-700 dark:text-slate-300 dark:hover:text-teal-400"
+            >
+              TsuteFumi
+            </a>
           </span>
           <span
             title={interpolate(f.versionTitle, { version: APP_VERSION })}
@@ -42,10 +49,6 @@ export function Footer({ className = "" }: FooterProps) {
           >
             v{APP_VERSION}
           </span>
-          <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
-            ·
-          </span>
-          <span>&copy; 2026 Yoshihiro OKUMURA</span>
         </div>
 
         <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 sm:justify-end">
@@ -53,11 +56,11 @@ export function Footer({ className = "" }: FooterProps) {
             href={licenseUrl}
             target="_blank"
             rel="noopener noreferrer"
-            title={interpolate(f.licenseLinkTitle, { license: APP_LICENSE })}
+            title={f.licenseLinkTitle}
             className="inline-flex items-center gap-1.5 transition-colors hover:text-teal-700 dark:hover:text-teal-400"
           >
             <Scale className="h-3.5 w-3.5" />
-            <span>{interpolate(f.licenseLabel, { license: APP_LICENSE })}</span>
+            <span>{f.licenseLabel}</span>
           </a>
 
           <a
@@ -69,17 +72,6 @@ export function Footer({ className = "" }: FooterProps) {
           >
             <GitHubIcon className="h-3.5 w-3.5" />
             <span>{f.githubLabel}</span>
-          </a>
-
-          <a
-            href={issuesUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            title={f.issuesLinkTitle}
-            className="inline-flex items-center gap-1 transition-colors hover:text-teal-700 dark:hover:text-teal-400"
-          >
-            <span>{f.issuesLabel}</span>
-            <ExternalLink className="h-3 w-3 opacity-75" />
           </a>
         </div>
       </div>

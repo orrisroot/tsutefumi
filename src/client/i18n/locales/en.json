@@ -286,12 +286,11 @@
     "savedButton": "Saved"
   },
   "footer": {
+    "poweredBy": "Powered by",
     "versionTitle": "Version {version}",
-    "licenseLabel": "{license} License",
-    "licenseLinkTitle": "View {license} License on GitHub",
+    "licenseLabel": "License",
+    "licenseLinkTitle": "View License on GitHub",
     "githubLabel": "GitHub",
-    "githubLinkTitle": "Open TsuteFumi repository on GitHub",
-    "issuesLabel": "Issues",
-    "issuesLinkTitle": "Report an issue or request a feature on GitHub"
+    "githubLinkTitle": "Open TsuteFumi repository on GitHub"
   }
 }
