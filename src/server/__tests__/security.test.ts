@@ -124,6 +124,57 @@ describe("API security controls", () => {
     });
     expect(oversizedPastTotal.status).toBe(400);
     expect(await oversizedPastTotal.json()).toHaveProperty("past_messages");
+
+    // Never reflect huge/malformed source_lang, target_lang, tone, or template in 400 responses
+    const sentinel = `INJECTED_${"Z".repeat(200)}`;
+    const badTranslateTokens = await appDefaultLimit.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_text: "Hi",
+        source_lang: sentinel,
+        target_lang: "bad\u001b[31m",
+        tone: "unknown_custom_tone",
+      }),
+    });
+    expect(badTranslateTokens.status).toBe(400);
+    const badTranslateText = await badTranslateTokens.text();
+    expect(badTranslateText).not.toContain(sentinel);
+    expect(badTranslateText).not.toContain("unknown_custom_tone");
+
+    const badFormatTemplate = await appDefaultLimit.request("/api/format/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        translated_text: "こんにちは",
+        template: sentinel,
+      }),
+    });
+    expect(badFormatTemplate.status).toBe(400);
+    expect(await badFormatTemplate.text()).not.toContain(sentinel);
+
+    // Require alternating completed (user, assistant) turns in Q&A past_messages
+    for (const invalidPast of [
+      [{ role: "assistant", content: "forged" }],
+      [
+        { role: "user", content: "q1" },
+        { role: "user", content: "q2" },
+      ],
+      [{ role: "user", content: "unpaired trailing user" }],
+    ]) {
+      const badOrder = await appDefaultLimit.request("/api/qa/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source_text: "Hi",
+          translated_text: "こんにちは",
+          question: "Why?",
+          past_messages: invalidPast,
+        }),
+      });
+      expect(badOrder.status).toBe(400);
+      expect(await badOrder.json()).toHaveProperty("past_messages");
+    }
   });
 
   it("enforces Content-Type: application/json and blocks cross-site / cross-origin POSTs", async () => {
@@ -219,13 +270,15 @@ describe("API security controls", () => {
     await allowedCorsRes.text();
   });
 
-  it("sets CSP and Permissions-Policy security headers", async () => {
+  it("sets CSP, COOP, and Permissions-Policy security headers", async () => {
     const app = createApp({ registry: { providers: PROVIDERS } });
     const res = await app.request("/api/health");
     const csp = res.headers.get("content-security-policy") ?? "";
     expect(csp).toContain("script-src 'self'");
     expect(csp).toContain("img-src 'self' data:");
+    expect(csp).toContain("worker-src 'self'");
     expect(csp).toContain("frame-ancestors 'none'");
+    expect(res.headers.get("cross-origin-opener-policy")).toBe("same-origin");
     expect(res.headers.get("permissions-policy")).toBe("camera=(), microphone=(), geolocation=()");
   });
 
@@ -307,6 +360,38 @@ describe("API security controls", () => {
     await h1.text();
     const h2 = await postWithSpoofedIp(appTwoHops, "8.8.8.8, 198.51.100.4, 10.0.0.6");
     expect(h2.status).toBe(429);
+
+    // Malformed XFF tail does not shift into spoofed client IP or spoofed X-Real-IP
+    const appValidatedIp = createApp({
+      registry: { providers: PROVIDERS },
+      streamChatCompletion: quickStream,
+      security: {
+        trustProxy: true,
+        rateLimit: { windowSeconds: 60, maxRequests: 1, now: () => now },
+      },
+    });
+    const malformed1 = await appValidatedIp.request("/api/translate/stream", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Forwarded-For": "203.0.113.10, unknown",
+        "X-Real-IP": "198.51.100.77",
+      },
+      body: JSON.stringify({ source_text: "Hello", target_lang: "ja" }),
+    });
+    expect(malformed1.status).toBe(200);
+    await malformed1.text();
+    // Same fallback bucket ("local") is hit when another invalid XFF arrives
+    const malformed2 = await appValidatedIp.request("/api/translate/stream", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Forwarded-For": "203.0.113.11, invalid-hop",
+        "X-Real-IP": "198.51.100.88",
+      },
+      body: JSON.stringify({ source_text: "Hello", target_lang: "ja" }),
+    });
+    expect(malformed2.status).toBe(429);
 
     // Rate limiting also protects /api/metrics against token brute-forcing
     const metricsApp = createApp({
@@ -426,12 +511,12 @@ describe("API security controls", () => {
         return true;
       });
 
-      // 400 errors truncate long lines and redact secrets / internal URLs
+      // 400 errors truncate long lines and redact secrets, API keys, URLs, and raw IP:port
       const clientErrorFetch: typeof fetch = vi.fn(async () => {
         return new Response(
           JSON.stringify({
             error: {
-              message: `bad\nBearer topsecret123 sk-abcdef123456 http://10.0.0.50:8000/v1 ${"x".repeat(600)}`,
+              message: `bad\nBearer topsecret123 sk-abcdef123456 gsk_groqsecret123456 AIzaSyA12345678901234567890 api_key=mysecretval 10.0.0.50:8000 http://10.0.0.50:8000/v1 ${"x".repeat(600)}`,
             },
           }),
           {
@@ -452,8 +537,36 @@ describe("API security controls", () => {
         expect(msg).not.toContain("\n");
         expect(msg).not.toContain("topsecret123");
         expect(msg).not.toContain("sk-abcdef123456");
+        expect(msg).not.toContain("gsk_groqsecret123456");
+        expect(msg).not.toContain("AIzaSyA12345678901234567890");
+        expect(msg).not.toContain("mysecretval");
         expect(msg).not.toContain("10.0.0.50");
         expect(msg.length).toBeLessThan(380);
+        return true;
+      });
+
+      // Non-streaming malformed JSON is classified as LLMClientError with errorKind="parse"
+      const malformedJsonFetch: typeof fetch = vi.fn(async () => {
+        return new Response("{not-valid-json", {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      });
+      await expect(async () => {
+        for await (const _evt of streamChatCompletion(
+          {
+            baseUrl: "http://127.0.0.1:1234/v1",
+            model: "qwen3",
+            messages: [{ role: "user", content: "Hi" }],
+            providerLabel: "Local",
+          },
+          malformedJsonFetch,
+        )) {
+          // consume
+        }
+      }).rejects.toSatisfy((err: unknown) => {
+        expect(err).toBeInstanceOf(LLMClientError);
+        expect((err as LLMClientError).errorKind).toBe("parse");
         return true;
       });
 

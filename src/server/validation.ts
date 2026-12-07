@@ -59,6 +59,7 @@ export type ValidationResult<T> =
 
 // Strict BCP-47-like tag pattern (e.g. "en", "ja", "zh-Hans", "en-US")
 const SAFE_UI_LANG_RE = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}$/;
+const MAX_SHORT_TOKEN_CHARS = 32;
 
 function hasDisallowedControlChars(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
@@ -130,15 +131,19 @@ function asRequiredNonBlankString(
   return raw;
 }
 
-export function validateTranslateRequest(
-  raw: unknown,
-): ValidationResult<ValidatedTranslateRequest> {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return { ok: false, errors: { detail: ["Request body must be a JSON object."] } };
-  }
-  const record = raw as Record<string, unknown>;
-  const errors: Record<string, string[]> = {};
+interface CommonLlmFields {
+  provider_id: string;
+  model: string;
+  source_lang: string;
+  target_lang: string;
+  ui_lang: string;
+}
 
+function parseCommonLlmFields(
+  record: Record<string, unknown>,
+  errors: Record<string, string[]>,
+  options: { includeUiLang?: boolean } = {},
+): CommonLlmFields {
   const provider_id = asOptionalString(
     record,
     "provider_id",
@@ -156,6 +161,73 @@ export function validateTranslateRequest(
     { defaultValue: "", maxLength: MAX_MODEL_NAME_CHARS, forbidControlChars: true },
     errors,
   );
+  const source_lang = asOptionalString(
+    record,
+    "source_lang",
+    { defaultValue: "auto", maxLength: MAX_SHORT_TOKEN_CHARS, forbidControlChars: true },
+    errors,
+  );
+  const target_lang = asOptionalString(
+    record,
+    "target_lang",
+    { defaultValue: "en", maxLength: MAX_SHORT_TOKEN_CHARS, forbidControlChars: true },
+    errors,
+  );
+
+  if (!errors.source_lang && !(source_lang in LANGUAGE_PROMPT_NAMES)) {
+    addError(errors, "source_lang", "Unsupported source language.");
+  }
+  if (!errors.target_lang && (target_lang === "auto" || !(target_lang in LANGUAGE_PROMPT_NAMES))) {
+    addError(errors, "target_lang", "Unsupported target language.");
+  }
+
+  let trimmedUiLang = "en";
+  if (options.includeUiLang) {
+    const ui_lang = asOptionalString(
+      record,
+      "ui_lang",
+      { defaultValue: "en", maxLength: MAX_SHORT_TOKEN_CHARS, forbidControlChars: true },
+      errors,
+    );
+    trimmedUiLang = ui_lang.trim() || "en";
+    if (!errors.ui_lang && !SAFE_UI_LANG_RE.test(trimmedUiLang)) {
+      addError(errors, "ui_lang", "Invalid UI language tag.");
+    }
+  }
+
+  return {
+    provider_id,
+    model,
+    source_lang,
+    target_lang,
+    ui_lang: trimmedUiLang,
+  };
+}
+
+function parseToneField(record: Record<string, unknown>, errors: Record<string, string[]>): string {
+  const tone = asOptionalString(
+    record,
+    "tone",
+    { defaultValue: "standard", maxLength: MAX_SHORT_TOKEN_CHARS, forbidControlChars: true },
+    errors,
+  );
+  if (!errors.tone && !VALID_TONES.has(tone)) {
+    addError(errors, "tone", "Unsupported tone.");
+  }
+  return tone;
+}
+
+export function validateTranslateRequest(
+  raw: unknown,
+): ValidationResult<ValidatedTranslateRequest> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, errors: { detail: ["Request body must be a JSON object."] } };
+  }
+  const record = raw as Record<string, unknown>;
+  const errors: Record<string, string[]> = {};
+
+  const { provider_id, model, source_lang, target_lang } = parseCommonLlmFields(record, errors);
+  const tone = parseToneField(record, errors);
   const source_text = asRequiredNonBlankString(
     record,
     "source_text",
@@ -163,9 +235,6 @@ export function validateTranslateRequest(
     "Please enter text to translate.",
     errors,
   );
-  const source_lang = asOptionalString(record, "source_lang", { defaultValue: "auto" }, errors);
-  const target_lang = asOptionalString(record, "target_lang", { defaultValue: "en" }, errors);
-  const tone = asOptionalString(record, "tone", { defaultValue: "standard" }, errors);
   const custom_instruction = asOptionalString(
     record,
     "custom_instruction",
@@ -178,16 +247,6 @@ export function validateTranslateRequest(
     { defaultValue: "", maxLength: MAX_TRANSLATED_TEXT_CHARS },
     errors,
   );
-
-  if (!errors.source_lang && !(source_lang in LANGUAGE_PROMPT_NAMES)) {
-    addError(errors, "source_lang", `Unsupported source language: ${source_lang}`);
-  }
-  if (!errors.target_lang && (target_lang === "auto" || !(target_lang in LANGUAGE_PROMPT_NAMES))) {
-    addError(errors, "target_lang", `Unsupported target language: ${target_lang}`);
-  }
-  if (!errors.tone && !VALID_TONES.has(tone)) {
-    addError(errors, "tone", `Unsupported tone: ${tone}`);
-  }
 
   if (Object.keys(errors).length > 0) {
     return { ok: false, errors };
@@ -215,6 +274,12 @@ export function validateQaRequest(raw: unknown): ValidationResult<ValidatedQaReq
   const record = raw as Record<string, unknown>;
   const errors: Record<string, string[]> = {};
 
+  const { provider_id, model, source_lang, target_lang, ui_lang } = parseCommonLlmFields(
+    record,
+    errors,
+    { includeUiLang: true },
+  );
+  const tone = parseToneField(record, errors);
   const source_text = asRequiredNonBlankString(
     record,
     "source_text",
@@ -229,9 +294,6 @@ export function validateQaRequest(raw: unknown): ValidationResult<ValidatedQaReq
     "Translated text is required.",
     errors,
   );
-  const source_lang = asOptionalString(record, "source_lang", { defaultValue: "auto" }, errors);
-  const target_lang = asOptionalString(record, "target_lang", { defaultValue: "en" }, errors);
-  const tone = asOptionalString(record, "tone", { defaultValue: "standard" }, errors);
   const custom_instruction = asOptionalString(
     record,
     "custom_instruction",
@@ -245,43 +307,6 @@ export function validateQaRequest(raw: unknown): ValidationResult<ValidatedQaReq
     "Please enter a question.",
     errors,
   );
-  const provider_id = asOptionalString(
-    record,
-    "provider_id",
-    {
-      allowNull: true,
-      defaultValue: "",
-      maxLength: MAX_PROVIDER_ID_CHARS,
-      forbidControlChars: true,
-    },
-    errors,
-  );
-  const model = asOptionalString(
-    record,
-    "model",
-    { defaultValue: "", maxLength: MAX_MODEL_NAME_CHARS, forbidControlChars: true },
-    errors,
-  );
-  const ui_lang = asOptionalString(
-    record,
-    "ui_lang",
-    { defaultValue: "en", maxLength: 32, forbidControlChars: true },
-    errors,
-  );
-  const trimmedUiLang = ui_lang.trim() || "en";
-  if (!errors.ui_lang && !SAFE_UI_LANG_RE.test(trimmedUiLang)) {
-    addError(errors, "ui_lang", "Invalid UI language tag.");
-  }
-
-  if (!errors.source_lang && !(source_lang in LANGUAGE_PROMPT_NAMES)) {
-    addError(errors, "source_lang", `Unsupported source language: ${source_lang}`);
-  }
-  if (!errors.target_lang && (target_lang === "auto" || !(target_lang in LANGUAGE_PROMPT_NAMES))) {
-    addError(errors, "target_lang", `Unsupported target language: ${target_lang}`);
-  }
-  if (!errors.tone && !VALID_TONES.has(tone)) {
-    addError(errors, "tone", `Unsupported tone: ${tone}`);
-  }
 
   const past_messages: QAPastMessage[] = [];
   if (record.past_messages !== undefined) {
@@ -304,6 +329,15 @@ export function validateQaRequest(raw: unknown): ValidationResult<ValidatedQaReq
           addError(errors, "past_messages", 'Message role must be "user" or "assistant".');
           break;
         }
+        const expectedRole = past_messages.length % 2 === 0 ? "user" : "assistant";
+        if (m.role !== expectedRole) {
+          addError(
+            errors,
+            "past_messages",
+            "past_messages must alternate user and assistant turns starting with user.",
+          );
+          break;
+        }
         if (typeof m.content !== "string" || !m.content.trim()) {
           addError(errors, "past_messages", "Message content cannot be empty.");
           break;
@@ -317,6 +351,13 @@ export function validateQaRequest(raw: unknown): ValidationResult<ValidatedQaReq
           break;
         }
         past_messages.push({ role: m.role, content: m.content });
+      }
+      if (!errors.past_messages && past_messages.length % 2 !== 0) {
+        addError(
+          errors,
+          "past_messages",
+          "past_messages must consist of completed user and assistant pairs.",
+        );
       }
     }
   }
@@ -350,7 +391,7 @@ export function validateQaRequest(raw: unknown): ValidationResult<ValidatedQaReq
       question: questionRaw.trim(),
       provider_id,
       model,
-      ui_lang: trimmedUiLang,
+      ui_lang,
     },
   };
 }
@@ -362,6 +403,11 @@ export function validateFormatRequest(raw: unknown): ValidationResult<ValidatedF
   const record = raw as Record<string, unknown>;
   const errors: Record<string, string[]> = {};
 
+  const { provider_id, model, source_lang, target_lang, ui_lang } = parseCommonLlmFields(
+    record,
+    errors,
+    { includeUiLang: true },
+  );
   const source_text = asOptionalString(
     record,
     "source_text",
@@ -375,51 +421,21 @@ export function validateFormatRequest(raw: unknown): ValidationResult<ValidatedF
     "Translated text is required.",
     errors,
   );
-  const source_lang = asOptionalString(record, "source_lang", { defaultValue: "auto" }, errors);
-  const target_lang = asOptionalString(record, "target_lang", { defaultValue: "en" }, errors);
-  const templateRaw = asOptionalString(record, "template", { defaultValue: "document" }, errors);
+  const templateRaw = asOptionalString(
+    record,
+    "template",
+    { defaultValue: "document", maxLength: MAX_SHORT_TOKEN_CHARS, forbidControlChars: true },
+    errors,
+  );
   const custom_instruction = asOptionalString(
     record,
     "custom_instruction",
     { defaultValue: "", maxLength: MAX_FORMAT_INSTRUCTION_CHARS },
     errors,
   );
-  const provider_id = asOptionalString(
-    record,
-    "provider_id",
-    {
-      allowNull: true,
-      defaultValue: "",
-      maxLength: MAX_PROVIDER_ID_CHARS,
-      forbidControlChars: true,
-    },
-    errors,
-  );
-  const model = asOptionalString(
-    record,
-    "model",
-    { defaultValue: "", maxLength: MAX_MODEL_NAME_CHARS, forbidControlChars: true },
-    errors,
-  );
-  const ui_lang = asOptionalString(
-    record,
-    "ui_lang",
-    { defaultValue: "en", maxLength: 32, forbidControlChars: true },
-    errors,
-  );
-  const trimmedUiLang = ui_lang.trim() || "en";
-  if (!errors.ui_lang && !SAFE_UI_LANG_RE.test(trimmedUiLang)) {
-    addError(errors, "ui_lang", "Invalid UI language tag.");
-  }
 
-  if (!errors.source_lang && !(source_lang in LANGUAGE_PROMPT_NAMES)) {
-    addError(errors, "source_lang", `Unsupported source language: ${source_lang}`);
-  }
-  if (!errors.target_lang && (target_lang === "auto" || !(target_lang in LANGUAGE_PROMPT_NAMES))) {
-    addError(errors, "target_lang", `Unsupported target language: ${target_lang}`);
-  }
   if (!errors.template && !VALID_FORMAT_TEMPLATES.has(templateRaw)) {
-    addError(errors, "template", `Unsupported format template: ${templateRaw}`);
+    addError(errors, "template", "Unsupported format template.");
   }
   if (templateRaw === "bilingual" && !source_text.trim()) {
     addError(errors, "source_text", "Source text is required for the bilingual template.");
@@ -440,7 +456,7 @@ export function validateFormatRequest(raw: unknown): ValidationResult<ValidatedF
       custom_instruction,
       provider_id,
       model,
-      ui_lang: trimmedUiLang,
+      ui_lang,
     },
   };
 }

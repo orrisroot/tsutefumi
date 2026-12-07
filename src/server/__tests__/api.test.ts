@@ -290,6 +290,104 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     expect(mockFetchModels).toHaveBeenCalledTimes(1);
   });
 
+  it("deduplicates concurrent model discovery and invalidates cache when base_url changes", async () => {
+    let releaseFetch!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+    let currentEndpointModels = [{ id: "model-v1", owned_by: "local" }];
+    const mockFetchModels = vi.fn(async (params: FetchModelsParams) => {
+      if (params.baseUrl.includes(":1234")) {
+        await gate;
+      }
+      return currentEndpointModels;
+    });
+    const mockStream = vi.fn(async function* (): AsyncGenerator<StreamEvent> {
+      yield { kind: "content", text: "OK" };
+    });
+
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), "tsutefumi-reload-"));
+    const providersPath = path.join(tmpDir, "providers.json");
+    writeFileSync(
+      providersPath,
+      JSON.stringify({
+        providers: [
+          {
+            id: "dyn",
+            name: "Dynamic",
+            base_url: "http://127.0.0.1:1234/v1",
+            default_model: "default-m",
+            discover_models: true,
+            allow_custom_model: false,
+            is_default: true,
+          },
+        ],
+      }),
+    );
+
+    try {
+      const app = createApp({
+        registry: { providersFile: providersPath },
+        fetchModels: mockFetchModels,
+        streamChatCompletion: mockStream,
+      });
+
+      const reqPayload = JSON.stringify({
+        provider_id: "dyn",
+        model: "model-v1",
+        source_text: "Hello",
+        target_lang: "ja",
+      });
+
+      // Fire two concurrent requests on cold cache -> singleflight should invoke fetchModels once
+      const p1 = app.request("/api/translate/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: reqPayload,
+      });
+      const p2 = app.request("/api/translate/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: reqPayload,
+      });
+      releaseFetch();
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(r1.status).toBe(200);
+      expect(r2.status).toBe(200);
+      await Promise.all([r1.text(), r2.text()]);
+      expect(mockFetchModels).toHaveBeenCalledTimes(1);
+
+      // Hot-reload providers.json with a new base_url -> cache key changes, triggering fresh fetch
+      currentEndpointModels = [{ id: "model-v2", owned_by: "local" }];
+      writeFileSync(
+        providersPath,
+        JSON.stringify({
+          providers: [
+            {
+              id: "dyn",
+              name: "Dynamic",
+              base_url: "http://127.0.0.1:56780/v1",
+              default_model: "default-m",
+              discover_models: true,
+              allow_custom_model: false,
+              is_default: true,
+            },
+          ],
+        }),
+      );
+
+      const staleModelRes = await app.request("/api/translate/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: reqPayload,
+      });
+      expect(staleModelRes.status).toBe(400);
+      expect(mockFetchModels).toHaveBeenCalledTimes(2);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it("returns 405 Method Not Allowed with Allow headers for unsupported methods on defined routes", async () => {
     const app = createApp({
       registry: { providers: TEST_PROVIDERS },

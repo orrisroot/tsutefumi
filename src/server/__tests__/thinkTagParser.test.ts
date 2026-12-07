@@ -118,4 +118,36 @@ describe("ThinkTagStreamParser", () => {
 
     expect(content).toBe("Detailed explanation.");
   });
+
+  it("preserves UTF-16 alignment with U+0130 and handles many repeated think blocks cleanly", () => {
+    const parser = new ThinkTagStreamParser();
+    const turkishEvents = [
+      ...parser.feed("İstanbul <THINK>düşünce</THINK>\nMerhaba"),
+      ...parser.flush(),
+    ];
+    expect(
+      turkishEvents
+        .filter((e) => e.kind === "reasoning")
+        .map((e) => e.text)
+        .join(""),
+    ).toBe("düşünce");
+    expect(
+      turkishEvents
+        .filter((e) => e.kind === "content")
+        .map((e) => e.text)
+        .join(""),
+    ).toBe("İstanbul \nMerhaba");
+
+    const repeatedParser = new ThinkTagStreamParser();
+    const manyBlocks = `${"<think>r</think>c".repeat(2000)}`;
+    const repeatedEvents = [...repeatedParser.feed(manyBlocks), ...repeatedParser.flush()];
+    const reasoningLen = repeatedEvents
+      .filter((e) => e.kind === "reasoning")
+      .reduce((sum, e) => sum + e.text.length, 0);
+    const contentLen = repeatedEvents
+      .filter((e) => e.kind === "content")
+      .reduce((sum, e) => sum + e.text.length, 0);
+    expect(reasoningLen).toBe(2000);
+    expect(contentLen).toBe(2000);
+  });
 });

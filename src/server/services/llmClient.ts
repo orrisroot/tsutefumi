@@ -11,6 +11,12 @@ const CLOSE_TAG_FOR: Record<string, string> = {
 };
 const ALL_CLOSE_TAGS = Object.values(CLOSE_TAG_FOR);
 const ALL_TAGS = [...OPEN_TAGS, ...ALL_CLOSE_TAGS];
+const MAX_TAG_LENGTH = Math.max(...ALL_TAGS.map((tag) => tag.length));
+
+function toAsciiLower(value: string): string {
+  // ASCII-only lowercasing preserves 1:1 UTF-16 index alignment (e.g. avoids U+0130 expansion).
+  return value.replace(/[A-Z]+/g, (segment) => segment.toLowerCase());
+}
 
 export type LLMErrorKind =
   | "timeout"
@@ -156,18 +162,18 @@ export class ThinkTagStreamParser {
     if (!chunk) return [];
 
     const events: StreamEvent[] = [];
-    this.buffer += chunk;
+    const buf = this.buffer + chunk;
+    const lower = toAsciiLower(buf);
+    let cursor = 0;
 
-    while (this.buffer.length > 0) {
-      const lower = this.buffer.toLowerCase();
-
+    while (cursor < buf.length) {
       if (!this.inThink) {
         let earliestIdx = -1;
         let matchedTag = "";
         let isOrphanClose = false;
 
         for (const tag of OPEN_TAGS) {
-          const idx = lower.indexOf(tag);
+          const idx = lower.indexOf(tag, cursor);
           if (idx !== -1 && (earliestIdx === -1 || idx < earliestIdx)) {
             earliestIdx = idx;
             matchedTag = tag;
@@ -176,7 +182,7 @@ export class ThinkTagStreamParser {
         }
 
         for (const closeTag of ALL_CLOSE_TAGS) {
-          const idx = lower.indexOf(closeTag);
+          const idx = lower.indexOf(closeTag, cursor);
           if (idx !== -1 && (earliestIdx === -1 || idx < earliestIdx)) {
             earliestIdx = idx;
             matchedTag = closeTag;
@@ -185,8 +191,8 @@ export class ThinkTagStreamParser {
         }
 
         if (earliestIdx !== -1) {
-          const before = this.buffer.slice(0, earliestIdx);
-          this.buffer = this.buffer.slice(earliestIdx + matchedTag.length);
+          const before = buf.slice(cursor, earliestIdx);
+          cursor = earliestIdx + matchedTag.length;
 
           if (isOrphanClose) {
             if (!this.hasClosedThink && !this.hasExternalReasoning) {
@@ -206,40 +212,42 @@ export class ThinkTagStreamParser {
           continue;
         }
 
-        const keep = longestTagPrefixSuffix(lower, ALL_TAGS);
-        const emitLen = this.buffer.length - keep;
-        if (emitLen > 0) {
-          const toEmit = this.buffer.slice(0, emitLen);
-          this.buffer = this.buffer.slice(emitLen);
+        const tailLen = Math.min(buf.length - cursor, MAX_TAG_LENGTH - 1);
+        const keep = longestTagPrefixSuffix(lower.slice(buf.length - tailLen), ALL_TAGS);
+        const emitEnd = buf.length - keep;
+        if (emitEnd > cursor) {
+          const toEmit = buf.slice(cursor, emitEnd);
           const evt = this.emitContent(toEmit);
           if (evt) events.push(evt);
         }
+        cursor = emitEnd;
         break;
       }
 
       const closeTag = this.expectedCloseTag;
-      const idx = lower.indexOf(closeTag);
+      const idx = lower.indexOf(closeTag, cursor);
       if (idx !== -1) {
-        const before = this.buffer.slice(0, idx);
+        const before = buf.slice(cursor, idx);
         if (before) {
           events.push({ kind: "reasoning", text: before });
         }
-        this.buffer = this.buffer.slice(idx + closeTag.length);
+        cursor = idx + closeTag.length;
         this.inThink = false;
         this.hasClosedThink = true;
         continue;
       }
 
-      const keep = longestTagPrefixSuffix(lower, [closeTag]);
-      const emitLen = this.buffer.length - keep;
-      if (emitLen > 0) {
-        const toEmit = this.buffer.slice(0, emitLen);
-        this.buffer = this.buffer.slice(emitLen);
-        events.push({ kind: "reasoning", text: toEmit });
+      const tailLen = Math.min(buf.length - cursor, closeTag.length - 1);
+      const keep = longestTagPrefixSuffix(lower.slice(buf.length - tailLen), [closeTag]);
+      const emitEnd = buf.length - keep;
+      if (emitEnd > cursor) {
+        events.push({ kind: "reasoning", text: buf.slice(cursor, emitEnd) });
       }
+      cursor = emitEnd;
       break;
     }
 
+    this.buffer = buf.slice(cursor);
     return events;
   }
 
@@ -284,8 +292,14 @@ const MAX_SSE_LINE_BUFFER_CHARS = 1024 * 1024;
 function sanitizeErrorText(text: string): string {
   const redacted = text
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
-    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "[REDACTED]")
-    .replace(/https?:\/\/[^\s"'<>]+/gi, "[REDACTED_URL]");
+    .replace(/\b(?:sk|gsk|hf|xai)[-_][A-Za-z0-9_-]{8,}\b/g, "[REDACTED]")
+    .replace(/\bAIza[A-Za-z0-9_-]{20,}\b/g, "[REDACTED]")
+    .replace(
+      /\b(api[_-]?key|access[_-]?token|secret|token)\s*([:=])\s*["']?[^\s"',;]+["']?/gi,
+      "$1$2[REDACTED]",
+    )
+    .replace(/https?:\/\/[^\s"'<>]+/gi, "[REDACTED_URL]")
+    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b/g, "[REDACTED_HOST]");
   const cleaned = redacted.replace(/\p{Cc}+/gu, " ").trim();
   if (cleaned.length <= MAX_ERROR_MESSAGE_CHARS) {
     return cleaned;
@@ -632,13 +646,22 @@ export async function* streamChatCompletion(
     // Non-streaming JSON fallback
     if (contentType.includes("application/json") && !contentType.includes("text/event-stream")) {
       const rawText = await readBoundedText(response, MAX_UPSTREAM_JSON_BYTES);
-      const payload = JSON.parse(rawText) as {
+      let payload: {
         choices?: Array<{
           finish_reason?: unknown;
           message?: Record<string, unknown>;
         }>;
         usage?: unknown;
       };
+      try {
+        payload = JSON.parse(rawText) as typeof payload;
+      } catch {
+        throw new LLMClientError(
+          `Received an invalid JSON response from "${providerLabel}".`,
+          response.status,
+          "parse",
+        );
+      }
       const choices = payload.choices ?? [];
       if (choices.length > 0) {
         const choice = choices[0];

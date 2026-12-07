@@ -76,6 +76,7 @@ type EmptyResponseKind = "translation" | "qa" | "format";
 type AnyStreamEvent = TranslateStreamEvent | QAStreamEvent | FormatStreamEvent;
 
 const DISCOVERED_MODELS_TTL_MS = 5 * 60 * 1000;
+const MAX_DISCOVERED_CACHE_ENTRIES = 128;
 
 export interface ApiSecurityOptions {
   maxBodyBytes?: number;
@@ -175,49 +176,59 @@ async function parseJsonBody(req: Request): Promise<{ ok: true; data: unknown } 
   }
 }
 
+const EMPTY_RESPONSE_MESSAGES: Record<
+  EmptyResponseKind,
+  {
+    lengthWithReasoning: string;
+    lengthWithoutReasoning: string;
+    reasoningOnly: string;
+    empty: string;
+  }
+> = {
+  qa: {
+    lengthWithReasoning:
+      "The model reached the token limit while reasoning before generating an answer. Increase or clear qa_max_tokens / max_tokens in providers.json, or try another model.",
+    lengthWithoutReasoning:
+      "The model reached the token limit before generating an answer. Increase or clear qa_max_tokens / max_tokens in providers.json, or try another model.",
+    reasoningOnly:
+      "The model only returned reasoning output without a final answer. Please retry or try another model.",
+    empty: "The model returned an empty response.",
+  },
+  format: {
+    lengthWithReasoning:
+      "The model reached the token limit while reasoning before generating formatted Markdown. Increase or clear max_tokens in providers.json, or try another model.",
+    lengthWithoutReasoning:
+      "The model reached the token limit before generating formatted Markdown. Increase or clear max_tokens in providers.json, or try another model.",
+    reasoningOnly:
+      "The model only returned reasoning output without formatted Markdown. Please retry or try another model.",
+    empty: "The model returned empty Markdown output. Please retry or try another model.",
+  },
+  translation: {
+    lengthWithReasoning:
+      "The model reached the token limit while reasoning before generating a translation. Increase or clear max_tokens in providers.json, or try another model.",
+    lengthWithoutReasoning:
+      "The model reached the token limit before generating a translation. Increase or clear max_tokens in providers.json, or try another model.",
+    reasoningOnly:
+      "The model only returned reasoning output without a translation. Please retry or try another model.",
+    empty:
+      "The model returned an empty translation. Please select another model or check your input.",
+  },
+};
+
 function buildEmptyResponseMessage(
   kind: EmptyResponseKind,
   finishReason: string | null,
   hasReasoning: boolean,
 ): string {
   const normalizedReason = (finishReason ?? "").trim().toLowerCase();
+  const table = EMPTY_RESPONSE_MESSAGES[kind];
   if (normalizedReason === "length" || normalizedReason === "max_tokens") {
-    if (hasReasoning) {
-      if (kind === "qa") {
-        return "The model reached the token limit while reasoning before generating an answer. Increase or clear qa_max_tokens / max_tokens in providers.json, or try another model.";
-      }
-      if (kind === "format") {
-        return "The model reached the token limit while reasoning before generating formatted Markdown. Increase or clear max_tokens in providers.json, or try another model.";
-      }
-      return "The model reached the token limit while reasoning before generating a translation. Increase or clear max_tokens in providers.json, or try another model.";
-    }
-    if (kind === "qa") {
-      return "The model reached the token limit before generating an answer. Increase or clear qa_max_tokens / max_tokens in providers.json, or try another model.";
-    }
-    if (kind === "format") {
-      return "The model reached the token limit before generating formatted Markdown. Increase or clear max_tokens in providers.json, or try another model.";
-    }
-    return "The model reached the token limit before generating a translation. Increase or clear max_tokens in providers.json, or try another model.";
+    return hasReasoning ? table.lengthWithReasoning : table.lengthWithoutReasoning;
   }
   if (normalizedReason === "content_filter") {
     return "The response was blocked by the model's content filter.";
   }
-  if (hasReasoning) {
-    if (kind === "qa") {
-      return "The model only returned reasoning output without a final answer. Please retry or try another model.";
-    }
-    if (kind === "format") {
-      return "The model only returned reasoning output without formatted Markdown. Please retry or try another model.";
-    }
-    return "The model only returned reasoning output without a translation. Please retry or try another model.";
-  }
-  if (kind === "qa") {
-    return "The model returned an empty response.";
-  }
-  if (kind === "format") {
-    return "The model returned empty Markdown output. Please retry or try another model.";
-  }
-  return "The model returned an empty translation. Please select another model or check your input.";
+  return hasReasoning ? table.reasoningOnly : table.empty;
 }
 
 function methodNotAllowed(c: ApiContext, allowHeader: string): Response {
@@ -253,26 +264,103 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
     maxPerIp: sec.concurrencyLimit?.maxPerIp ?? 3,
   });
 
-  // Short-TTL cache of discovered upstream models per provider to enforce allow_custom_model=false
+  // Short-TTL cache of discovered upstream models keyed by provider id + baseUrl
+  // so hot-reloading base_url immediately invalidates stale model lists.
   const discoveredModelsCache = new Map<string, { ids: Set<string>; expiresAt: number }>();
+  const inFlightModelFetches = new Map<string, Promise<ModelInfo[]>>();
 
-  const getCachedDiscoveredModels = (providerId: string): ReadonlySet<string> | null => {
-    const cached = discoveredModelsCache.get(providerId);
+  const modelCacheKey = (provider: ProviderConfig): string => `${provider.id}\0${provider.baseUrl}`;
+
+  const getCachedDiscoveredModels = (provider: ProviderConfig): ReadonlySet<string> | null => {
+    const key = modelCacheKey(provider);
+    const cached = discoveredModelsCache.get(key);
     if (!cached) return null;
     if (Date.now() >= cached.expiresAt) {
-      discoveredModelsCache.delete(providerId);
+      discoveredModelsCache.delete(key);
       return null;
     }
     return cached.ids;
   };
 
-  const cacheDiscoveredModels = (providerId: string, models: readonly ModelInfo[]): Set<string> => {
+  const cacheDiscoveredModels = (
+    provider: ProviderConfig,
+    models: readonly ModelInfo[],
+  ): Set<string> => {
+    const key = modelCacheKey(provider);
+    if (
+      !discoveredModelsCache.has(key) &&
+      discoveredModelsCache.size >= MAX_DISCOVERED_CACHE_ENTRIES
+    ) {
+      const oldestKey = discoveredModelsCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        discoveredModelsCache.delete(oldestKey);
+      }
+    }
     const ids = new Set(models.map((item) => item.id).filter(Boolean));
-    discoveredModelsCache.set(providerId, {
+    discoveredModelsCache.set(key, {
       ids,
       expiresAt: Date.now() + DISCOVERED_MODELS_TTL_MS,
     });
     return ids;
+  };
+
+  const discoverProviderModels = (
+    provider: ProviderConfig,
+    timeoutCapSeconds: number,
+  ): Promise<ModelInfo[]> => {
+    const key = modelCacheKey(provider);
+    const existing = inFlightModelFetches.get(key);
+    if (existing) {
+      return existing;
+    }
+
+    const discoveryStartedAt = performance.now();
+    const pending = fetchModelsFn({
+      baseUrl: provider.baseUrl,
+      apiKey: provider.apiKey,
+      extraHeaders: provider.extraHeaders,
+      timeoutSeconds: Math.min(provider.timeoutSeconds, timeoutCapSeconds),
+      providerLabel: provider.name,
+    })
+      .then((discovered) => {
+        cacheDiscoveredModels(provider, discovered);
+        const discoveryMs = Math.round((performance.now() - discoveryStartedAt) * 10) / 10;
+        telemetry.recordModelDiscovery({
+          providerId: provider.id,
+          providerName: provider.name,
+          durationMs: discoveryMs,
+          ok: true,
+        });
+        logger.info("llm.models.fetched", {
+          provider_id: provider.id,
+          model_count: discovered.length,
+          duration_ms: discoveryMs,
+        });
+        return discovered;
+      })
+      .catch((err) => {
+        const discoveryMs = Math.round((performance.now() - discoveryStartedAt) * 10) / 10;
+        const errorKind = err instanceof LLMClientError ? err.errorKind : "unexpected";
+        telemetry.recordModelDiscovery({
+          providerId: provider.id,
+          providerName: provider.name,
+          durationMs: discoveryMs,
+          ok: false,
+          errorKind,
+        });
+        logger.warn("llm.models.failed", {
+          provider_id: provider.id,
+          error_kind: errorKind,
+          duration_ms: discoveryMs,
+        });
+        throw err;
+      })
+      .finally(() => {
+        inFlightModelFetches.delete(key);
+      });
+
+    inFlightModelFetches.set(key, pending);
+    return pending;
   };
 
   // Track request latency, status distribution, and structured access logs
@@ -352,7 +440,6 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
   };
 
   const resolveStreamProviderAndModel = async (
-    c: ApiContext,
     providerId: string,
     requestedModel: string,
   ): Promise<{ provider: ProviderConfig; model: string }> => {
@@ -360,24 +447,17 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
     let discoveredIds: ReadonlySet<string> | null = null;
 
     if (candidate?.discoverModels && !candidate.allowCustomModel) {
-      discoveredIds = getCachedDiscoveredModels(candidate.id);
+      discoveredIds = getCachedDiscoveredModels(candidate);
       const trimmedModel = requestedModel.trim();
       const isStaticOrDefault =
         !trimmedModel ||
         trimmedModel === candidate.defaultModel ||
         candidate.models.includes(trimmedModel);
 
-      // Lazily populate discovered model allowlist when an unknown model is requested before /models
+      // Lazily populate discovered model allowlist with singleflight deduplication
       if (!discoveredIds && !isStaticOrDefault) {
-        const discovered = await fetchModelsFn({
-          baseUrl: candidate.baseUrl,
-          apiKey: candidate.apiKey,
-          extraHeaders: candidate.extraHeaders,
-          timeoutSeconds: Math.min(candidate.timeoutSeconds, 15),
-          providerLabel: candidate.name,
-          signal: c.req.raw.signal,
-        });
-        discoveredIds = cacheDiscoveredModels(candidate.id, discovered);
+        const discovered = await discoverProviderModels(candidate, 15);
+        discoveredIds = new Set(discovered.map((item) => item.id).filter(Boolean));
       }
     }
 
@@ -407,7 +487,6 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
       let model: string;
       try {
         ({ provider, model } = await resolveStreamProviderAndModel(
-          c,
           selection.providerId,
           selection.model,
         ));
@@ -460,17 +539,31 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
             await stream.writeSSE({ data: JSON.stringify(payload) });
           };
 
+          let outcomeRecorded = false;
+          const recordOutcomeOnce = (
+            input: Parameters<TelemetryCollector["recordStreamOutcome"]>[0],
+          ): boolean => {
+            if (outcomeRecorded) return false;
+            outcomeRecorded = true;
+            telemetry.recordStreamOutcome(input);
+            return true;
+          };
+
           const recordAborted = () => {
             const durationMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
-            telemetry.recordStreamOutcome({
-              providerId: provider.id,
-              providerName: provider.name,
-              model,
-              outcome: "aborted",
-              durationMs,
-              ttftMs,
-              reportedUsage,
-            });
+            if (
+              !recordOutcomeOnce({
+                providerId: provider.id,
+                providerName: provider.name,
+                model,
+                outcome: "aborted",
+                durationMs,
+                ttftMs,
+                reportedUsage,
+              })
+            ) {
+              return;
+            }
             logger.info("llm.stream.aborted", {
               request_id: requestId,
               kind: spec.kind,
@@ -521,7 +614,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
                 if (accumulatedChars > maxStreamOutputChars) {
                   abortController.abort();
                   const durationMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
-                  telemetry.recordStreamOutcome({
+                  recordOutcomeOnce({
                     providerId: provider.id,
                     providerName: provider.name,
                     model,
@@ -582,7 +675,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
             };
 
             if (!outputText) {
-              telemetry.recordStreamOutcome({
+              recordOutcomeOnce({
                 providerId: provider.id,
                 providerName: provider.name,
                 model,
@@ -615,7 +708,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
               return;
             }
 
-            telemetry.recordStreamOutcome({
+            recordOutcomeOnce({
               providerId: provider.id,
               providerName: provider.name,
               model,
@@ -652,21 +745,16 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
               }),
             );
           } catch (err) {
+            if (outcomeRecorded) {
+              return;
+            }
             const durationMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
             if (stream.aborted || abortController.signal.aborted) {
-              telemetry.recordStreamOutcome({
-                providerId: provider.id,
-                providerName: provider.name,
-                model,
-                outcome: "aborted",
-                durationMs,
-                ttftMs,
-                reportedUsage,
-              });
+              recordAborted();
               return;
             }
             const errorKind = err instanceof LLMClientError ? err.errorKind : "unexpected";
-            telemetry.recordStreamOutcome({
+            recordOutcomeOnce({
               providerId: provider.id,
               providerName: provider.name,
               model,
@@ -772,44 +860,9 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
     }
 
     let discovered: ModelInfo[];
-    const discoveryStartedAt = performance.now();
     try {
-      discovered = await fetchModelsFn({
-        baseUrl: provider.baseUrl,
-        apiKey: provider.apiKey,
-        extraHeaders: provider.extraHeaders,
-        timeoutSeconds: Math.min(provider.timeoutSeconds, 30),
-        providerLabel: provider.name,
-        signal: c.req.raw.signal,
-      });
-      cacheDiscoveredModels(provider.id, discovered);
-      const discoveryMs = Math.round((performance.now() - discoveryStartedAt) * 10) / 10;
-      telemetry.recordModelDiscovery({
-        providerId: provider.id,
-        providerName: provider.name,
-        durationMs: discoveryMs,
-        ok: true,
-      });
-      logger.info("llm.models.fetched", {
-        provider_id: provider.id,
-        model_count: discovered.length,
-        duration_ms: discoveryMs,
-      });
+      discovered = await discoverProviderModels(provider, 30);
     } catch (err) {
-      const discoveryMs = Math.round((performance.now() - discoveryStartedAt) * 10) / 10;
-      const errorKind = err instanceof LLMClientError ? err.errorKind : "unexpected";
-      telemetry.recordModelDiscovery({
-        providerId: provider.id,
-        providerName: provider.name,
-        durationMs: discoveryMs,
-        ok: false,
-        errorKind,
-      });
-      logger.warn("llm.models.failed", {
-        provider_id: provider.id,
-        error_kind: errorKind,
-        duration_ms: discoveryMs,
-      });
       if (err instanceof LLMClientError) {
         if (staticModels.length > 0) {
           return c.json({ models: staticModels, warning: err.message });

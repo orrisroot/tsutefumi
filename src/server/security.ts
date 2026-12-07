@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import type { Context } from "hono";
 
@@ -13,13 +14,24 @@ export interface ConcurrencyLimitOptions {
 }
 
 const MAX_TRACKED_IPS = 10_000;
+const MAX_IP_LENGTH = 64;
+
+function normalizeValidIp(raw: string | undefined): string | null {
+  if (!raw) return null;
+  let candidate = raw.trim();
+  if (!candidate || candidate.length > MAX_IP_LENGTH) return null;
+  if (candidate.startsWith("[") && candidate.endsWith("]")) {
+    candidate = candidate.slice(1, -1);
+  }
+  return isIP(candidate) !== 0 ? candidate : null;
+}
 
 export function getClientIp(c: Context, trustProxy: boolean, trustedProxyHops = 1): string {
   if (trustProxy) {
     const xff = c.req.header("x-forwarded-for");
-    if (xff) {
+    if (xff !== undefined) {
       // Pick the rightmost untrusted IP appended by the trusted proxy chain
-      // instead of the client-spoofable leftmost entry.
+      // without dropping malformed hops first (prevents index shift into spoofed entries).
       const hops = xff
         .split(",")
         .map((part) => part.trim())
@@ -29,18 +41,20 @@ export function getClientIp(c: Context, trustProxy: boolean, trustedProxyHops = 
           ? Math.max(1, Math.floor(trustedProxyHops))
           : 1;
         const idx = Math.max(0, hops.length - safeHops);
-        const candidate = hops[idx];
-        if (candidate) return candidate;
+        const validIp = normalizeValidIp(hops[idx]);
+        if (validIp) return validIp;
       }
+    } else {
+      const realIp = normalizeValidIp(c.req.header("x-real-ip"));
+      if (realIp) return realIp;
     }
-    const realIp = c.req.header("x-real-ip")?.trim();
-    if (realIp) return realIp;
   }
 
   try {
     const info = getConnInfo(c);
-    if (info.remote.address) {
-      return info.remote.address;
+    const socketIp = normalizeValidIp(info.remote.address);
+    if (socketIp) {
+      return socketIp;
     }
   } catch {
     // Non-Node test environments (e.g. app.request()) do not attach a TCP socket.
