@@ -89,7 +89,6 @@ export const MAX_QA_PAST_MESSAGES_INPUT = 50;
 export const MAX_PROVIDER_ID_CHARS = 128;
 export const MAX_MODEL_NAME_CHARS = 256;
 export const MAX_API_BODY_BYTES = 512 * 1024;
-export const DEFAULT_QA_MAX_TOKENS = 2048;
 
 export const DEFAULT_APP_META: AppMeta = {
   source_languages: SOURCE_LANGUAGES,

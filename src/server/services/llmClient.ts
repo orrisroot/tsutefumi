@@ -21,9 +21,37 @@ export class LLMClientError extends Error {
   }
 }
 
-export interface StreamEvent {
-  kind: "reasoning" | "content" | "promote_to_reasoning";
-  text: string;
+export type StreamEvent =
+  | { kind: "reasoning"; text: string }
+  | { kind: "content"; text: string }
+  | { kind: "promote_to_reasoning"; text: string }
+  | { kind: "finish"; finishReason: string };
+
+function extractText(raw: unknown): string {
+  if (typeof raw === "string") {
+    return raw;
+  }
+  if (Array.isArray(raw)) {
+    let combined = "";
+    for (const part of raw) {
+      if (typeof part === "string") {
+        combined += part;
+      } else if (part && typeof part === "object") {
+        const record = part as Record<string, unknown>;
+        if (typeof record.text === "string") {
+          combined += record.text;
+        } else if (typeof record.content === "string") {
+          combined += record.content;
+        }
+      }
+    }
+    return combined;
+  }
+  return "";
+}
+
+function extractReasoningText(container: Record<string, unknown>): string {
+  return extractText(container.reasoning_content) || extractText(container.reasoning);
 }
 
 function longestTagPrefixSuffix(bufferLower: string, tags: readonly string[]): number {
@@ -54,6 +82,13 @@ export class ThinkTagStreamParser {
   private inThink = false;
   private expectedCloseTag = "</think>";
   private hasEmittedContent = false;
+  private hasClosedThink = false;
+  private hasExternalReasoning = false;
+
+  /** Indicate that upstream already provides reasoning in a separate field. */
+  markExternalReasoning(): void {
+    this.hasExternalReasoning = true;
+  }
 
   private emitContent(text: string): StreamEvent | null {
     if (!text) return null;
@@ -103,8 +138,14 @@ export class ThinkTagStreamParser {
           this.buffer = this.buffer.slice(earliestIdx + matchedTag.length);
 
           if (isOrphanClose) {
-            events.push({ kind: "promote_to_reasoning", text: before });
-            this.hasEmittedContent = false;
+            if (!this.hasClosedThink && !this.hasExternalReasoning) {
+              events.push({ kind: "promote_to_reasoning", text: before });
+              this.hasEmittedContent = false;
+              this.hasClosedThink = true;
+            } else {
+              const evt = this.emitContent(before);
+              if (evt) events.push(evt);
+            }
           } else {
             const evt = this.emitContent(before);
             if (evt) events.push(evt);
@@ -134,6 +175,7 @@ export class ThinkTagStreamParser {
         }
         this.buffer = this.buffer.slice(idx + closeTag.length);
         this.inThink = false;
+        this.hasClosedThink = true;
         continue;
       }
 
@@ -503,26 +545,28 @@ export async function* streamChatCompletion(
       const rawText = await readBoundedText(response, MAX_UPSTREAM_JSON_BYTES);
       const payload = JSON.parse(rawText) as {
         choices?: Array<{
-          message?: {
-            reasoning_content?: unknown;
-            reasoning?: unknown;
-            content?: unknown;
-          };
+          finish_reason?: unknown;
+          message?: Record<string, unknown>;
         }>;
       };
       const choices = payload.choices ?? [];
       if (choices.length > 0) {
-        const msg = choices[0]?.message ?? {};
-        const reasoning = msg.reasoning_content ?? msg.reasoning ?? "";
+        const choice = choices[0];
+        const msg = choice?.message ?? {};
+        const reasoning = extractReasoningText(msg);
         if (reasoning) {
-          yield { kind: "reasoning", text: String(reasoning) };
+          parser.markExternalReasoning();
+          yield { kind: "reasoning", text: reasoning };
         }
-        const content = msg.content ?? "";
-        for (const evt of parser.feed(String(content))) {
+        const content = extractText(msg.content);
+        for (const evt of parser.feed(content)) {
           yield evt;
         }
         for (const evt of parser.flush()) {
           yield evt;
+        }
+        if (typeof choice?.finish_reason === "string" && choice.finish_reason) {
+          yield { kind: "finish", finishReason: choice.finish_reason };
         }
       }
       return;
@@ -535,6 +579,7 @@ export async function* streamChatCompletion(
     const reader = response.body.getReader();
     const decoder = new TextDecoder("utf-8");
     let lineBuffer = "";
+    let lastFinishReason: string | null = null;
 
     const processLine = function* (rawLine: string): Generator<StreamEvent | "DONE"> {
       const line = rawLine.trim();
@@ -576,16 +621,20 @@ export async function* streamChatCompletion(
       }
 
       const choice = choices[0] as Record<string, unknown>;
+      if (typeof choice.finish_reason === "string" && choice.finish_reason) {
+        lastFinishReason = choice.finish_reason;
+      }
       const delta = (choice.delta ?? choice.message ?? {}) as Record<string, unknown>;
 
-      const reasoningDelta = delta.reasoning_content ?? delta.reasoning;
+      const reasoningDelta = extractReasoningText(delta);
       if (reasoningDelta) {
-        yield { kind: "reasoning", text: String(reasoningDelta) };
+        parser.markExternalReasoning();
+        yield { kind: "reasoning", text: reasoningDelta };
       }
 
-      const contentDelta = delta.content;
+      const contentDelta = extractText(delta.content);
       if (contentDelta) {
-        for (const evt of parser.feed(String(contentDelta))) {
+        for (const evt of parser.feed(contentDelta)) {
           yield evt;
         }
       }
@@ -639,6 +688,9 @@ export async function* streamChatCompletion(
 
       for (const evt of parser.flush()) {
         yield evt;
+      }
+      if (lastFinishReason) {
+        yield { kind: "finish", finishReason: lastFinishReason };
       }
     } finally {
       reader.releaseLock();

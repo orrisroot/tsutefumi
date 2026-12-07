@@ -83,4 +83,39 @@ describe("ThinkTagStreamParser", () => {
     expect(reasoning).toBe("internal reasoning");
     expect(content).toBe("Final output");
   });
+
+  it("does not discard emitted content on duplicate closing tags after a think block", () => {
+    const parser = new ThinkTagStreamParser();
+    const events = [
+      ...parser.feed("<think>Initial thought</think>\nFinal answer.</think>"),
+      ...parser.flush(),
+    ];
+
+    expect(events.some((e) => e.kind === "promote_to_reasoning")).toBe(false);
+    const reasoning = events
+      .filter((e) => e.kind === "reasoning")
+      .map((e) => e.text)
+      .join("");
+    const content = events
+      .filter((e) => e.kind === "content")
+      .map((e) => e.text)
+      .join("");
+
+    expect(reasoning).toBe("Initial thought");
+    expect(content).toBe("Final answer.");
+  });
+
+  it("does not discard content on stray closing tags when external reasoning is already present", () => {
+    const parser = new ThinkTagStreamParser();
+    parser.markExternalReasoning();
+    const events = [...parser.feed("Detailed explanation.</think>"), ...parser.flush()];
+
+    expect(events.some((e) => e.kind === "promote_to_reasoning")).toBe(false);
+    const content = events
+      .filter((e) => e.kind === "content")
+      .map((e) => e.text)
+      .join("");
+
+    expect(content).toBe("Detailed explanation.");
+  });
 });

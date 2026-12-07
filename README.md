@@ -13,7 +13,7 @@ A single **Node.js 26 + Hono** server process serves the compiled frontend SPA a
   - Switch between presets (`Standard`, `Casual`, `Polite`, `Business`, `Concise`, `Native`) or supply free-form style instructions (up to 1,000 characters) to re-translate with one click.
 - **Scoped Follow-up Q&A Chat**
   - Ask follow-up questions directly below the translation while preserving context (source text, translated output, selected tone, and up to the latest 12 context messages).
-  - Enforces a translation-only scope policy and prompt-injection defense in the system prompt, plus input and output limits (`1,000`-character questions, `8,000`-character past messages, and a default `2048`-token completion cap configurable per provider via `qa_max_tokens`).
+  - Enforces a translation-only scope policy and prompt-injection defense in the system prompt, plus input limits (`1,000`-character questions, `8,000`-character past messages) and optional per-provider completion caps (`qa_max_tokens`, falling back to `max_tokens`).
   - Supports Markdown formatting (including tables) and streaming responses.
 - **Reasoning Model Support**
   - Separates `reasoning_content` / `reasoning` deltas as well as `<think>...</think>` / `<thought>...</thought>` blocks (including prefilled templates emitting only a closing tag) from the output text and renders them in a collapsible disclosure panel.
@@ -85,7 +85,7 @@ Configuration notes:
 - Leave `models` empty with `"discover_models": true` to fetch models dynamically from the provider's `/v1/models` endpoint.
 - Specify an explicit `models` list with `"discover_models": false` to restrict frontend users to an approved set of models.
 - `temperature` is clamped to `0.0`–`2.0` (default `0.3`); `timeout_seconds` is clamped to `5`–`600` (default `120`).
-- `qa_max_tokens` overrides the Q&A completion token limit for that provider. When omitted or `null`, Q&A defaults to `min(max_tokens, 2048)` (or `2048` if `max_tokens` is unset).
+- `qa_max_tokens` overrides the Q&A completion token limit for that provider. When omitted or `null`, Q&A falls back to `max_tokens` (or leaves `max_tokens` unset when both are `null`, which is recommended for reasoning models so thinking tokens are not truncated before the final answer).
 - Set `"enabled": false` to hide a provider entry temporarily.
 - Override the config file path via `LLM_PROVIDERS_FILE` or pass a JSON array directly via `LLM_PROVIDERS_JSON`.
 

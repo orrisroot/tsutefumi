@@ -275,7 +275,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     expect(done.reasoning_text).toBe("Draft thought before close tag final thought");
   });
 
-  it("streams Q&A, trims past_messages to 12, applies Q&A max_tokens cap, and reports upstream errors", async () => {
+  it("streams Q&A, trims past_messages to 12, preserves unset max_tokens, and reports upstream errors", async () => {
     const pastMessages = Array.from({ length: 16 }, (_, i) => ({
       role: i % 2 === 0 ? "user" : "assistant",
       content: `msg-${i}`,
@@ -327,7 +327,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
 
     const sentCall = mockStream.mock.calls[0]?.[0];
     const sentMessages = sentCall?.messages ?? [];
-    expect(sentCall?.maxTokens).toBe(2048);
+    expect(sentCall?.maxTokens).toBeNull();
     expect(sentMessages).toHaveLength(1 + 12 + 1);
     expect(sentMessages[0]?.role).toBe("system");
     expect(sentMessages[0]?.content).toContain("勝手なお願いですが");
@@ -435,6 +435,206 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     expect(events).toEqual([
       { kind: "reasoning", text: "check tone" },
       { kind: "content", text: "Hello!" },
+    ]);
+  });
+
+  it("applies provider qa_max_tokens override and max_tokens fallback for Q&A", async () => {
+    const mockStream = vi.fn(async function* (
+      _params: StreamChatCompletionParams,
+    ): AsyncGenerator<StreamEvent> {
+      yield { kind: "content", text: "Answer" };
+    });
+
+    const app = createApp({
+      registry: {
+        providers: [
+          {
+            id: "with-max",
+            name: "With Max Tokens",
+            base_url: "http://127.0.0.1:1234/v1",
+            default_model: "model-a",
+            max_tokens: 4096,
+          },
+          {
+            id: "with-qa-max",
+            name: "With QA Max Tokens",
+            base_url: "http://127.0.0.1:1234/v1",
+            default_model: "model-b",
+            max_tokens: 4096,
+            qa_max_tokens: 8192,
+          },
+        ],
+      },
+      streamChatCompletion: mockStream,
+    });
+
+    const basePayload = {
+      source_text: "Hello",
+      translated_text: "こんにちは",
+      question: "語彙について教えてください。",
+    };
+
+    const res1 = await app.request("/api/qa/stream/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...basePayload, provider_id: "with-max" }),
+    });
+    expect(res1.status).toBe(200);
+    await parseSseResponse(res1);
+    expect(mockStream.mock.calls[0]?.[0]?.maxTokens).toBe(4096);
+
+    const res2 = await app.request("/api/qa/stream/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...basePayload, provider_id: "with-qa-max" }),
+    });
+    expect(res2.status).toBe(200);
+    await parseSseResponse(res2);
+    expect(mockStream.mock.calls[1]?.[0]?.maxTokens).toBe(8192);
+  });
+
+  it("reports specific error messages when response content is empty", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const qaPayload = {
+        source_text: "Hello",
+        translated_text: "こんにちは",
+        question: "重要な語彙や文法・慣用表現について詳しく教えてください。",
+      };
+
+      const runQaCase = async (streamFn: () => AsyncGenerator<StreamEvent>) => {
+        const app = createApp({
+          registry: { providers: TEST_PROVIDERS },
+          streamChatCompletion: streamFn,
+        });
+        const res = await app.request("/api/qa/stream/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(qaPayload),
+        });
+        expect(res.status).toBe(200);
+        return parseSseResponse(res);
+      };
+
+      const lengthEvents = await runQaCase(async function* () {
+        yield { kind: "reasoning", text: "Long reasoning that hits max_tokens..." };
+        yield { kind: "finish", finishReason: "length" };
+      });
+      expect(lengthEvents.at(-1)?.type).toBe("error");
+      expect(String(lengthEvents.at(-1)?.message)).toContain("token limit while reasoning");
+
+      const filterEvents = await runQaCase(async function* () {
+        yield { kind: "finish", finishReason: "content_filter" };
+      });
+      expect(filterEvents.at(-1)?.type).toBe("error");
+      expect(String(filterEvents.at(-1)?.message)).toContain("content filter");
+
+      const reasoningOnlyEvents = await runQaCase(async function* () {
+        yield { kind: "reasoning", text: "Finished reasoning without outputting content." };
+        yield { kind: "finish", finishReason: "stop" };
+      });
+      expect(reasoningOnlyEvents.at(-1)?.type).toBe("error");
+      expect(String(reasoningOnlyEvents.at(-1)?.message)).toContain("only returned reasoning");
+
+      const trulyEmptyEvents = await runQaCase(async function* () {
+        // yields nothing
+      });
+      expect(trulyEmptyEvents.at(-1)).toEqual({
+        type: "error",
+        message: "The model returned an empty response.",
+      });
+
+      const translateApp = createApp({
+        registry: { providers: TEST_PROVIDERS },
+        streamChatCompletion: async function* () {
+          yield { kind: "reasoning", text: "Thinking about translation..." };
+          yield { kind: "finish", finishReason: "length" };
+        },
+      });
+      const translateRes = await translateApp.request("/api/translate/stream/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source_text: "Hello", target_lang: "ja" }),
+      });
+      const translateEvents = await parseSseResponse(translateRes);
+      expect(translateEvents.at(-1)?.type).toBe("error");
+      expect(String(translateEvents.at(-1)?.message)).toContain(
+        "token limit while reasoning before generating a translation",
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("extracts finish_reason, reasoning fallback, and multipart content from SSE and JSON responses", async () => {
+    const encoder = new TextEncoder();
+    const sseChunks = [
+      'data: {"choices":[{"delta":{"reasoning_content":"","reasoning":"step 1"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":[{"type":"text","text":"Hi there"}]},"finish_reason":"length"}]}\n\n',
+      "data: [DONE]\n\n",
+    ];
+    const mockSseFetch: typeof fetch = vi.fn(async () => {
+      const stream = new ReadableStream({
+        start(controller) {
+          for (const chunk of sseChunks) {
+            controller.enqueue(encoder.encode(chunk));
+          }
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream; charset=utf-8" },
+      });
+    });
+
+    const sseEvents: StreamEvent[] = [];
+    for await (const evt of streamChatCompletion(
+      {
+        baseUrl: "http://127.0.0.1:1234/v1",
+        model: "qwen3",
+        messages: [{ role: "user", content: "Hi" }],
+      },
+      mockSseFetch,
+    )) {
+      sseEvents.push(evt);
+    }
+
+    expect(sseEvents).toEqual([
+      { kind: "reasoning", text: "step 1" },
+      { kind: "content", text: "Hi there" },
+      { kind: "finish", finishReason: "length" },
+    ]);
+
+    const mockJsonFetch: typeof fetch = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: "length",
+              message: { reasoning_content: "", reasoning: "json thought", content: "" },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    const jsonEvents: StreamEvent[] = [];
+    for await (const evt of streamChatCompletion(
+      {
+        baseUrl: "http://127.0.0.1:1234/v1",
+        model: "qwen3",
+        messages: [{ role: "user", content: "Hi" }],
+      },
+      mockJsonFetch,
+    )) {
+      jsonEvents.push(evt);
+    }
+
+    expect(jsonEvents).toEqual([
+      { kind: "reasoning", text: "json thought" },
+      { kind: "finish", finishReason: "length" },
     ]);
   });
 });

@@ -3,7 +3,6 @@ import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import {
   DEFAULT_APP_META,
-  DEFAULT_QA_MAX_TOKENS,
   MAX_API_BODY_BYTES,
   MAX_QA_CONTEXT_MESSAGES,
 } from "../../shared/constants.ts";
@@ -59,6 +58,35 @@ async function parseJsonBody(req: Request): Promise<{ ok: true; data: unknown } 
   } catch {
     return { ok: false };
   }
+}
+
+function buildEmptyResponseMessage(
+  kind: "translation" | "qa",
+  finishReason: string | null,
+  hasReasoning: boolean,
+): string {
+  const normalizedReason = (finishReason ?? "").trim().toLowerCase();
+  if (normalizedReason === "length" || normalizedReason === "max_tokens") {
+    if (hasReasoning) {
+      return kind === "qa"
+        ? "The model reached the token limit while reasoning before generating an answer. Increase or clear qa_max_tokens / max_tokens in providers.json, or try another model."
+        : "The model reached the token limit while reasoning before generating a translation. Increase or clear max_tokens in providers.json, or try another model.";
+    }
+    return kind === "qa"
+      ? "The model reached the token limit before generating an answer. Increase or clear qa_max_tokens / max_tokens in providers.json, or try another model."
+      : "The model reached the token limit before generating a translation. Increase or clear max_tokens in providers.json, or try another model.";
+  }
+  if (normalizedReason === "content_filter") {
+    return "The response was blocked by the model's content filter.";
+  }
+  if (hasReasoning) {
+    return kind === "qa"
+      ? "The model only returned reasoning output without a final answer. Please retry or try another model."
+      : "The model only returned reasoning output without a translation. Please retry or try another model.";
+  }
+  return kind === "qa"
+    ? "The model returned an empty response."
+    : "The model returned an empty translation. Please select another model or check your input.";
 }
 
 export function createApiRoutes(deps: ApiDeps): Hono {
@@ -249,6 +277,7 @@ export function createApiRoutes(deps: ApiDeps): Hono {
 
           const contentParts: string[] = [];
           const reasoningParts: string[] = [];
+          let finishReason: string | null = null;
 
           for await (const evt of streamChatFn({
             baseUrl: provider.baseUrl,
@@ -265,7 +294,9 @@ export function createApiRoutes(deps: ApiDeps): Hono {
             if (stream.aborted || abortController.signal.aborted) {
               return;
             }
-            if (evt.kind === "reasoning") {
+            if (evt.kind === "finish") {
+              finishReason = evt.finishReason;
+            } else if (evt.kind === "reasoning") {
               reasoningParts.push(evt.text);
               await sendEvent({ type: "reasoning", delta: evt.text });
             } else if (evt.kind === "promote_to_reasoning") {
@@ -291,10 +322,16 @@ export function createApiRoutes(deps: ApiDeps): Hono {
           const reasoningText = reasoningParts.join("").trim();
 
           if (!translatedText) {
+            console.warn(
+              `Empty translation response from provider=${provider.id} model=${model} finish_reason=${finishReason ?? "unknown"} reasoning_chars=${reasoningText.length} max_tokens=${provider.maxTokens ?? "unset"}`,
+            );
             await sendEvent({
               type: "error",
-              message:
-                "The model returned an empty translation. Please select another model or check your input.",
+              message: buildEmptyResponseMessage(
+                "translation",
+                finishReason,
+                Boolean(reasoningText),
+              ),
             });
             return;
           }
@@ -409,12 +446,9 @@ export function createApiRoutes(deps: ApiDeps): Hono {
 
           const contentParts: string[] = [];
           const reasoningParts: string[] = [];
+          let finishReason: string | null = null;
 
-          const qaMaxTokens =
-            provider.qaMaxTokens ??
-            (provider.maxTokens !== null
-              ? Math.min(provider.maxTokens, DEFAULT_QA_MAX_TOKENS)
-              : DEFAULT_QA_MAX_TOKENS);
+          const qaMaxTokens = provider.qaMaxTokens ?? provider.maxTokens;
 
           for await (const evt of streamChatFn({
             baseUrl: provider.baseUrl,
@@ -431,7 +465,9 @@ export function createApiRoutes(deps: ApiDeps): Hono {
             if (stream.aborted || abortController.signal.aborted) {
               return;
             }
-            if (evt.kind === "reasoning") {
+            if (evt.kind === "finish") {
+              finishReason = evt.finishReason;
+            } else if (evt.kind === "reasoning") {
               reasoningParts.push(evt.text);
               await sendEvent({ type: "reasoning", delta: evt.text });
             } else if (evt.kind === "promote_to_reasoning") {
@@ -457,9 +493,12 @@ export function createApiRoutes(deps: ApiDeps): Hono {
           const reasoningText = reasoningParts.join("").trim();
 
           if (!answerText) {
+            console.warn(
+              `Empty Q&A response from provider=${provider.id} model=${model} finish_reason=${finishReason ?? "unknown"} reasoning_chars=${reasoningText.length} max_tokens=${qaMaxTokens ?? "unset"}`,
+            );
             await sendEvent({
               type: "error",
-              message: "The model returned an empty response.",
+              message: buildEmptyResponseMessage("qa", finishReason, Boolean(reasoningText)),
             });
             return;
           }
