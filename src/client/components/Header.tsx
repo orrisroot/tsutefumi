@@ -1,4 +1,4 @@
-import { Cpu, Globe, History, Languages, Moon, RefreshCw, Server, Sun } from "lucide-react";
+import { Cpu, Globe, History, Moon, RefreshCw, Server, Sun } from "lucide-react";
 import { type Locale, SUPPORTED_LOCALES, useI18n } from "../i18n";
 import type { LLMProvider, ModelInfo } from "../types";
 
@@ -59,9 +59,14 @@ export function Header({
           </button>
 
           <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-600 to-green-500 text-white shadow-xs">
-              <Languages className="h-4 w-4" />
-            </div>
+            <img
+              src="/favicon.svg"
+              alt=""
+              aria-hidden="true"
+              width={32}
+              height={32}
+              className="h-8 w-8 shrink-0 rounded-[7px] shadow-xs"
+            />
             <div className="leading-tight">
               <h1 className="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-50">
                 TsuteFumi
