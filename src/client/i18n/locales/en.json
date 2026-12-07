@@ -117,6 +117,12 @@
     "confirmClearMessage": "Delete all non-favorite history records?",
     "confirmDelete": "Delete",
     "cancel": "Cancel",
+    "exportButton": "Export",
+    "exportTitle": "Export displayed history ({count})",
+    "exportFormatJson": "JSON",
+    "exportFormatCsv": "CSV",
+    "exportFormatMarkdown": "Markdown",
+    "exportDone": "Exported {format}",
     "justNow": "Just now",
     "minutesAgo": "{count}m ago",
     "hoursAgo": "{count}h ago"

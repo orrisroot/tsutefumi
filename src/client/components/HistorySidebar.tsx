@@ -1,7 +1,12 @@
-import { MessageSquare, Plus, Search, Star, Trash2, X } from "lucide-react";
-import { useState } from "react";
+import { Check, Download, MessageSquare, Plus, Search, Star, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { interpolate, useI18n } from "../i18n";
 import type { LanguageOption, TonePreset, TranslationHistoryRecord } from "../types";
+import {
+  buildHistoryExport,
+  type HistoryExportFormat,
+  triggerFileDownload,
+} from "../utils/historyExport";
 
 interface HistorySidebarProps {
   open: boolean;
@@ -43,9 +48,41 @@ export function HistorySidebar({
   onClearHistories,
 }: HistorySidebarProps) {
   const [confirmClear, setConfirmClear] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exportedLabel, setExportedLabel] = useState<string | null>(null);
+  const exportTimerRef = useRef<number | null>(null);
   const { messages, formatNumber, formatRelativeTime, localizeLanguageShort, localizeToneLabel } =
     useI18n();
   const hs = messages.history;
+
+  useEffect(() => {
+    return () => {
+      if (exportTimerRef.current !== null) {
+        window.clearTimeout(exportTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleExport = (format: HistoryExportFormat) => {
+    if (histories.length === 0) return;
+    const payload = buildHistoryExport(histories, format, { favoritesOnly: onlyFavorites });
+    triggerFileDownload(payload);
+    setExportMenuOpen(false);
+    const label =
+      format === "json"
+        ? hs.exportFormatJson
+        : format === "csv"
+          ? hs.exportFormatCsv
+          : hs.exportFormatMarkdown;
+    setExportedLabel(label);
+    if (exportTimerRef.current !== null) {
+      window.clearTimeout(exportTimerRef.current);
+    }
+    exportTimerRef.current = window.setTimeout(() => {
+      setExportedLabel(null);
+      exportTimerRef.current = null;
+    }, 2000);
+  };
 
   const langLabel = (code: string) =>
     localizeLanguageShort(code, languages.find((l) => l.code === code)?.label);
@@ -240,18 +277,84 @@ export function HistorySidebar({
           )}
         </div>
 
-        {/* Footer clear action */}
+        {/* Footer export & clear actions */}
         {histories.length > 0 && (
-          <div className="border-t border-slate-200/80 p-2.5 dark:border-slate-800">
+          <div className="space-y-2 border-t border-slate-200/80 p-2.5 dark:border-slate-800">
+            {exportMenuOpen && (
+              <div className="space-y-1.5 rounded-lg border border-slate-200/80 bg-slate-50/90 p-2 dark:border-slate-700/80 dark:bg-slate-800/75">
+                <p className="text-center text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                  {interpolate(hs.exportTitle, { count: formatNumber(histories.length) })}
+                </p>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleExport("json")}
+                    className="rounded-md border border-slate-200 bg-white py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-emerald-300 hover:bg-emerald-50/70 hover:text-emerald-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-emerald-600 dark:hover:bg-emerald-950/50 dark:hover:text-emerald-300"
+                  >
+                    {hs.exportFormatJson}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExport("csv")}
+                    className="rounded-md border border-slate-200 bg-white py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-emerald-300 hover:bg-emerald-50/70 hover:text-emerald-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-emerald-600 dark:hover:bg-emerald-950/50 dark:hover:text-emerald-300"
+                  >
+                    {hs.exportFormatCsv}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExport("markdown")}
+                    className="rounded-md border border-slate-200 bg-white py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-emerald-300 hover:bg-emerald-50/70 hover:text-emerald-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-emerald-600 dark:hover:bg-emerald-950/50 dark:hover:text-emerald-300"
+                  >
+                    {hs.exportFormatMarkdown}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {!confirmClear ? (
-              <button
-                type="button"
-                onClick={() => setConfirmClear(true)}
-                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 py-1.5 text-xs text-slate-500 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 dark:border-slate-800 dark:text-slate-400 dark:hover:border-rose-900 dark:hover:bg-rose-950/30 dark:hover:text-rose-400"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                <span>{hs.cleanUpButton}</span>
-              </button>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmClear(false);
+                    setExportMenuOpen((prev) => !prev);
+                  }}
+                  title={interpolate(hs.exportTitle, { count: formatNumber(histories.length) })}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg border py-1.5 text-xs transition-colors ${
+                    exportedLabel
+                      ? "border-teal-200 bg-teal-50/80 text-teal-700 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-300"
+                      : exportMenuOpen
+                        ? "border-emerald-300 bg-emerald-50/80 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                        : "border-slate-200 text-slate-600 hover:border-emerald-200 hover:bg-emerald-50/60 hover:text-emerald-700 dark:border-slate-800 dark:text-slate-300 dark:hover:border-emerald-800 dark:hover:bg-emerald-950/30 dark:hover:text-emerald-300"
+                  }`}
+                >
+                  {exportedLabel ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">
+                        {interpolate(hs.exportDone, { format: exportedLabel })}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Download className="h-3.5 w-3.5 shrink-0" />
+                      <span>{hs.exportButton}</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    setConfirmClear(true);
+                  }}
+                  className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 py-1.5 text-xs text-slate-500 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 dark:border-slate-800 dark:text-slate-400 dark:hover:border-rose-900 dark:hover:bg-rose-950/30 dark:hover:text-rose-400"
+                >
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                  <span>{hs.cleanUpButton}</span>
+                </button>
+              </div>
             ) : (
               <div className="space-y-1.5 rounded-lg bg-rose-50/80 p-2 dark:bg-rose-950/30">
                 <p className="text-center text-[11px] font-medium text-rose-700 dark:text-rose-300">

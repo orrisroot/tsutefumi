@@ -117,6 +117,12 @@
     "confirmClearMessage": "お気に入り以外の履歴を削除しますか？",
     "confirmDelete": "削除する",
     "cancel": "キャンセル",
+    "exportButton": "エクスポート",
+    "exportTitle": "表示中の履歴をエクスポート ({count}件)",
+    "exportFormatJson": "JSON",
+    "exportFormatCsv": "CSV",
+    "exportFormatMarkdown": "Markdown",
+    "exportDone": "{format} を保存しました",
     "justNow": "たった今",
     "minutesAgo": "{count}分前",
     "hoursAgo": "{count}時間前"
