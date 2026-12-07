@@ -43,6 +43,8 @@ interface TranslatorWorkspaceProps {
   selectedTone: string;
   customInstruction: string;
   isStreaming: boolean;
+  autoTranslate: boolean;
+  isAutoTranslatePending: boolean;
   isFavorite: boolean;
   hasHistory: boolean;
   activeModelLabel: string;
@@ -61,6 +63,8 @@ interface TranslatorWorkspaceProps {
   onTranslate: () => void;
   onStopTranslate: () => void;
   onRetranslate: () => void;
+  onToggleAutoTranslate: () => void;
+  onSourceCompositionChange: (composing: boolean) => void;
   onSelectTone: (toneId: string) => void;
   onCustomInstructionChange: (val: string) => void;
   onApplyCustomInstruction: () => void;
@@ -91,6 +95,8 @@ export function TranslatorWorkspace({
   selectedTone,
   customInstruction,
   isStreaming,
+  autoTranslate,
+  isAutoTranslatePending,
   isFavorite,
   hasHistory,
   activeModelLabel,
@@ -109,6 +115,8 @@ export function TranslatorWorkspace({
   onTranslate,
   onStopTranslate,
   onRetranslate,
+  onToggleAutoTranslate,
+  onSourceCompositionChange,
   onSelectTone,
   onCustomInstructionChange,
   onApplyCustomInstruction,
@@ -449,6 +457,8 @@ export function TranslatorWorkspace({
             <textarea
               value={sourceText}
               onChange={(e) => onSourceTextChange(e.target.value.slice(0, MAX_SOURCE_CHARS))}
+              onCompositionStart={() => onSourceCompositionChange(true)}
+              onCompositionEnd={() => onSourceCompositionChange(false)}
               onKeyDown={(e) => {
                 if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                   e.preventDefault();
@@ -517,8 +527,39 @@ export function TranslatorWorkspace({
               ) : null}
             </div>
 
-            <div className="flex items-center gap-2">
-              <span className="hidden text-[11px] text-slate-400 sm:inline">Ctrl / ⌘ + Enter</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoTranslate}
+                onClick={onToggleAutoTranslate}
+                title={w.autoTranslateTitle}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                  autoTranslate
+                    ? "border-emerald-300 bg-emerald-50/90 text-emerald-700 dark:border-emerald-700/80 dark:bg-emerald-950/60 dark:text-emerald-300"
+                    : "border-slate-200 bg-white/80 text-slate-500 hover:bg-slate-50 hover:text-slate-800 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-full transition-colors ${
+                    autoTranslate
+                      ? "bg-emerald-500 dark:bg-emerald-500"
+                      : "bg-slate-300 dark:bg-slate-600"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-2.5 w-2.5 rounded-full bg-white shadow-2xs transition-transform ${
+                      autoTranslate ? "translate-x-3" : "translate-x-0.5"
+                    } ${isAutoTranslatePending ? "animate-pulse" : ""}`}
+                  />
+                </span>
+                <span>{w.autoTranslate}</span>
+              </button>
+
+              <span className="hidden text-[11px] text-slate-400 sm:inline">
+                {isAutoTranslatePending ? w.autoTranslatePending : "Ctrl / ⌘ + Enter"}
+              </span>
               {isStreaming ? (
                 <button
                   type="button"

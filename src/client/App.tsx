@@ -18,6 +18,13 @@ import type {
   TranslateStreamResult,
   TranslationHistoryRecord,
 } from "./types";
+import {
+  AUTO_TRANSLATE_DEBOUNCE_MS,
+  buildAutoTranslateSignature,
+  loadAutoTranslatePreference,
+  saveAutoTranslatePreference,
+  shouldScheduleAutoTranslate,
+} from "./utils/autoTranslate";
 import { resolveBackTranslationTargetLang } from "./utils/languageDetect";
 
 const STORAGE_PROVIDER_KEY = "translate_selected_provider_id";
@@ -70,6 +77,9 @@ export function App() {
   const [customInstruction, setCustomInstruction] = useState("");
   const [isTranslating, setIsTranslating] = useState(false);
   const [translateError, setTranslateError] = useState<string | null>(null);
+  const [autoTranslate, setAutoTranslate] = useState<boolean>(() => loadAutoTranslatePreference());
+  const [isSourceComposing, setIsSourceComposing] = useState(false);
+  const [isAutoTranslatePending, setIsAutoTranslatePending] = useState(false);
 
   // Auxiliary back-translation verification state (not saved to history)
   const [backTranslateOpen, setBackTranslateOpen] = useState(false);
@@ -101,6 +111,7 @@ export function App() {
   const qaInputRef = useRef<HTMLTextAreaElement | null>(null);
   const modelFetchSeqRef = useRef(0);
   const currentHistoryIdRef = useRef<string | null>(null);
+  const lastAutoTranslatedSigRef = useRef("");
 
   useEffect(() => {
     currentHistoryIdRef.current = currentHistory?.id ?? null;
@@ -290,6 +301,13 @@ export function App() {
       const toneToUse = options?.tone ?? selectedTone;
       const instructionToUse = options?.customInstruction ?? customInstruction;
       const prevTranslation = options?.usePreviousTranslation ? translatedText : "";
+
+      lastAutoTranslatedSigRef.current = buildAutoTranslateSignature({
+        sourceLang,
+        targetLang,
+        sourceText,
+      });
+      setIsAutoTranslatePending(false);
 
       translateAbortRef.current?.abort();
       backTranslateAbortRef.current?.abort();
@@ -569,9 +587,68 @@ export function App() {
     }
   };
 
+  const handleToggleAutoTranslate = () => {
+    setAutoTranslate((prev) => {
+      const next = !prev;
+      saveAutoTranslatePreference(next);
+      if (!next) {
+        setIsAutoTranslatePending(false);
+      }
+      return next;
+    });
+  };
+
+  const handleStopTranslate = () => {
+    lastAutoTranslatedSigRef.current = buildAutoTranslateSignature({
+      sourceLang,
+      targetLang,
+      sourceText,
+    });
+    setIsAutoTranslatePending(false);
+    translateAbortRef.current?.abort();
+  };
+
+  // Optional debounced auto-translation mode (opt-in, pauses during IME composition)
+  useEffect(() => {
+    if (
+      !shouldScheduleAutoTranslate({
+        enabled: autoTranslate,
+        isComposing: isSourceComposing,
+        hasProvider: Boolean(activeProvider),
+        sourceLang,
+        targetLang,
+        sourceText,
+        lastCompletedSignature: lastAutoTranslatedSigRef.current,
+      })
+    ) {
+      setIsAutoTranslatePending(false);
+      return;
+    }
+
+    setIsAutoTranslatePending(true);
+    const timer = window.setTimeout(() => {
+      setIsAutoTranslatePending(false);
+      void executeTranslation({ usePreviousTranslation: false });
+    }, AUTO_TRANSLATE_DEBOUNCE_MS);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    autoTranslate,
+    isSourceComposing,
+    activeProvider,
+    sourceLang,
+    targetLang,
+    sourceText,
+    executeTranslation,
+  ]);
+
   const handleSwapLanguages = () => {
     if (isTranslating) return;
     resetBackTranslation();
+    lastAutoTranslatedSigRef.current = "";
+    setIsAutoTranslatePending(false);
     const prevSource = sourceLang;
     const prevTarget = targetLang;
     const nextSource = prevTarget;
@@ -594,6 +671,8 @@ export function App() {
     translateAbortRef.current?.abort();
     qaAbortRef.current?.abort();
     resetBackTranslation();
+    lastAutoTranslatedSigRef.current = "";
+    setIsAutoTranslatePending(false);
     setSourceText("");
     setTranslatedText("");
     setReasoningText("");
@@ -618,6 +697,12 @@ export function App() {
         void loadHistories();
         return;
       }
+      lastAutoTranslatedSigRef.current = buildAutoTranslateSignature({
+        sourceLang: detail.source_lang,
+        targetLang: detail.target_lang,
+        sourceText: detail.source_text,
+      });
+      setIsAutoTranslatePending(false);
       setCurrentHistory(detail);
       setSourceLang(detail.source_lang);
       setTargetLang(detail.target_lang);
@@ -1047,6 +1132,8 @@ export function App() {
                 selectedTone={selectedTone}
                 customInstruction={customInstruction}
                 isStreaming={isTranslating}
+                autoTranslate={autoTranslate}
+                isAutoTranslatePending={isAutoTranslatePending}
                 isFavorite={Boolean(currentHistory?.is_favorite)}
                 hasHistory={currentHistory !== null}
                 activeModelLabel={activeModelLabel}
@@ -1063,8 +1150,10 @@ export function App() {
                 onSourceTextChange={setSourceText}
                 onClearSource={handleNewTranslation}
                 onTranslate={() => void executeTranslation({ usePreviousTranslation: false })}
-                onStopTranslate={() => translateAbortRef.current?.abort()}
+                onStopTranslate={handleStopTranslate}
                 onRetranslate={() => void executeTranslation({ usePreviousTranslation: false })}
+                onToggleAutoTranslate={handleToggleAutoTranslate}
+                onSourceCompositionChange={setIsSourceComposing}
                 onSelectTone={handleSelectTone}
                 onCustomInstructionChange={setCustomInstruction}
                 onApplyCustomInstruction={handleApplyCustomInstruction}
