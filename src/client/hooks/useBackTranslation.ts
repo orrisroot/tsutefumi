@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { MAX_SOURCE_TEXT_CHARS } from "../../shared/constants.ts";
 import { api } from "../api/client";
 import { useI18n } from "../i18n";
@@ -35,6 +35,13 @@ export function useBackTranslation({
   const [backTranslateError, setBackTranslateError] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
 
   const resetBackTranslation = useCallback(() => {
     abortRef.current?.abort();
@@ -97,6 +104,7 @@ export function useBackTranslation({
             previous_translation: "",
           },
           (event) => {
+            if (controller.signal.aborted) return;
             switch (event.type) {
               case "reasoning":
               case "promote_to_reasoning":
@@ -123,7 +131,10 @@ export function useBackTranslation({
           controller.signal,
         );
       } catch (err) {
-        if (!(err instanceof DOMException && err.name === "AbortError")) {
+        if (
+          !controller.signal.aborted &&
+          !(err instanceof DOMException && err.name === "AbortError")
+        ) {
           setBackTranslateError(
             err instanceof Error
               ? err.message
@@ -131,9 +142,9 @@ export function useBackTranslation({
           );
         }
       } finally {
-        setIsBackTranslating(false);
         if (abortRef.current === controller) {
           abortRef.current = null;
+          setIsBackTranslating(false);
         }
       }
     },

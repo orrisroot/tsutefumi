@@ -293,6 +293,27 @@ describe("DOCX OOXML ZIP & XML preservation", () => {
     const corrupted = new Uint8Array(validZip);
     corrupted[30 + "word/document.xml".length] ^= 0xff;
     await expect(readZipEntries(corrupted)).rejects.toThrow("checksum");
+
+    // Reject duplicate archive entries (including case-colliding names)
+    const duplicateZip = await writeZipEntries([
+      { name: "word/document.xml", data: encoder.encode("<w:p>1</w:p>"), compressionMethod: 0 },
+      { name: "word/DOCUMENT.xml", data: encoder.encode("<w:p>2</w:p>"), compressionMethod: 0 },
+    ]);
+    await expect(readZipEntries(duplicateZip)).rejects.toThrow("duplicate");
+
+    // Reject header uncompressedSize mismatch
+    const sizeTampered = new Uint8Array(validZip);
+    const cdOffset = new DataView(
+      sizeTampered.buffer,
+      sizeTampered.byteOffset,
+      sizeTampered.byteLength,
+    ).getUint32(sizeTampered.byteLength - 6, true);
+    new DataView(sizeTampered.buffer, sizeTampered.byteOffset, sizeTampered.byteLength).setUint32(
+      cdOffset + 24,
+      99,
+      true,
+    );
+    await expect(readZipEntries(sizeTampered)).rejects.toThrow("size");
   });
 
   it("handles out-of-range XML entities safely and strips XML 1.0 illegal control chars", () => {

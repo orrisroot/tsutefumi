@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { sanitizeMarkdownUrl } from "../components/MarkdownPreview";
+import { buildValidPastMessages } from "../hooks/useQaChat";
+import type { QAMessage } from "../types";
 import { createStreamAccumulator } from "./streamAccumulator";
 
 describe("sanitizeMarkdownUrl", () => {
@@ -48,5 +50,32 @@ describe("createStreamAccumulator", () => {
       content: "Cleaned answer",
       reasoning: "Cleaned reasoning",
     });
+  });
+});
+
+describe("buildValidPastMessages", () => {
+  const makeMsg = (role: "user" | "assistant", content: string, idx: number): QAMessage => ({
+    id: `m-${idx}`,
+    role,
+    content,
+    reasoning_text: "",
+    model_name: "qwen3",
+    created_at: "2026-01-01T00:00:00Z",
+  });
+
+  it("normalizes irregular history into alternating completed (user, assistant) pairs", () => {
+    const raw: QAMessage[] = [
+      makeMsg("assistant", "stray leading assistant", 0),
+      makeMsg("user", "q1", 1),
+      makeMsg("user", "q2 replaces unpaired q1", 2),
+      makeMsg("assistant", "a2", 3),
+      makeMsg("assistant", "stray extra assistant", 4),
+      makeMsg("user", "trailing unpaired user", 5),
+    ];
+
+    expect(buildValidPastMessages(raw)).toEqual([
+      { role: "user", content: "q2 replaces unpaired q1" },
+      { role: "assistant", content: "a2" },
+    ]);
   });
 });

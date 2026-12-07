@@ -26,4 +26,9 @@ describe("SseBufferParser", () => {
     expect(parser.feed('data: {"type":"done"}')).toEqual([]);
     expect(parser.flush()).toEqual([{ type: "done" }]);
   });
+
+  it("throws when buffered stream exceeds configured maximum size", () => {
+    const parser = new SseBufferParser<{ type: string }>(1024);
+    expect(() => parser.feed("a".repeat(2048))).toThrow(/buffer size/i);
+  });
 });

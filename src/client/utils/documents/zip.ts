@@ -145,6 +145,7 @@ export async function readZipEntries(zipBytes: Uint8Array): Promise<ZipEntry[]> 
 
   const decoder = new TextDecoder("utf-8");
   const entries: ZipEntry[] = [];
+  const seenNames = new Set<string>();
   let cursor = centralDirOffset;
   let totalUncompressed = 0;
 
@@ -182,6 +183,12 @@ export async function readZipEntries(zipBytes: Uint8Array): Promise<ZipEntry[]> 
       continue;
     }
 
+    const normalizedNameKey = name.toLowerCase();
+    if (seenNames.has(normalizedNameKey)) {
+      throw new Error("Archive contains duplicate file entries.");
+    }
+    seenNames.add(normalizedNameKey);
+
     if (localHeaderOffset + 30 > zipBytes.byteLength) {
       throw new Error("Invalid ZIP local header offset.");
     }
@@ -212,6 +219,9 @@ export async function readZipEntries(zipBytes: Uint8Array): Promise<ZipEntry[]> 
       throw new Error(`Unsupported ZIP compression method: ${compressionMethod}`);
     }
 
+    if (data.byteLength !== uncompressedSize) {
+      throw new Error("ZIP entry size does not match header metadata.");
+    }
     totalUncompressed += data.byteLength;
     if (totalUncompressed > MAX_ZIP_UNCOMPRESSED_BYTES) {
       throw new Error("Archive exceeded maximum allowed uncompressed size.");

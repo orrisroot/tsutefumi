@@ -1,0 +1,324 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "../api/client";
+import type { WorkspaceMode } from "../components/TranslatorWorkspace";
+import { useI18n } from "../i18n";
+import { historyStore } from "../storage/historyStore";
+import type {
+  LLMProvider,
+  QAMessage,
+  TranslateStreamResult,
+  TranslationHistoryRecord,
+} from "../types";
+import {
+  AUTO_TRANSLATE_DEBOUNCE_MS,
+  buildAutoTranslateSignature,
+  loadAutoTranslatePreference,
+  saveAutoTranslatePreference,
+  shouldScheduleAutoTranslate,
+} from "../utils/autoTranslate";
+import { createStreamAccumulator } from "../utils/streamAccumulator";
+
+export interface UseTextTranslationParams {
+  workspaceMode: WorkspaceMode;
+  activeProvider: LLMProvider | null;
+  selectedModel: string;
+  sourceLang: string;
+  targetLang: string;
+  sourceText: string;
+  translatedText: string;
+  selectedTone: string;
+  customInstruction: string;
+  currentHistory: TranslationHistoryRecord | null;
+  onSetTranslatedText: (text: string) => void;
+  onSetReasoningText: (text: string) => void;
+  onSetCurrentHistory: (record: TranslationHistoryRecord | null) => void;
+  onSetQaMessages: (messages: QAMessage[]) => void;
+  onResetBackTranslation: () => void;
+  onResetQaState: (nextMessages?: QAMessage[]) => void;
+  onRefreshHistories: () => void;
+}
+
+export interface ExecuteTranslationOptions {
+  tone?: string;
+  customInstruction?: string;
+  usePreviousTranslation?: boolean;
+  saveAsNew?: boolean;
+}
+
+export function useTextTranslation({
+  workspaceMode,
+  activeProvider,
+  selectedModel,
+  sourceLang,
+  targetLang,
+  sourceText,
+  translatedText,
+  selectedTone,
+  customInstruction,
+  currentHistory,
+  onSetTranslatedText,
+  onSetReasoningText,
+  onSetCurrentHistory,
+  onSetQaMessages,
+  onResetBackTranslation,
+  onResetQaState,
+  onRefreshHistories,
+}: UseTextTranslationParams) {
+  const { messages } = useI18n();
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+
+  const [isTranslating, setIsTranslating] = useState(false);
+  const [translateError, setTranslateError] = useState<string | null>(null);
+  const [autoTranslate, setAutoTranslate] = useState<boolean>(() => loadAutoTranslatePreference());
+  const [isSourceComposing, setIsSourceComposing] = useState(false);
+  const [isAutoTranslatePending, setIsAutoTranslatePending] = useState(false);
+
+  const translateAbortRef = useRef<AbortController | null>(null);
+  const lastAutoTranslatedSigRef = useRef("");
+
+  useEffect(() => {
+    return () => {
+      translateAbortRef.current?.abort();
+      translateAbortRef.current = null;
+    };
+  }, []);
+
+  const abortTranslation = useCallback(() => {
+    translateAbortRef.current?.abort();
+    translateAbortRef.current = null;
+    setIsTranslating(false);
+    setIsAutoTranslatePending(false);
+  }, []);
+
+  const markAutoTranslated = useCallback(
+    (params?: { sourceLang: string; targetLang: string; sourceText: string }) => {
+      lastAutoTranslatedSigRef.current = params ? buildAutoTranslateSignature(params) : "";
+      setIsAutoTranslatePending(false);
+    },
+    [],
+  );
+
+  const executeTranslation = useCallback(
+    async (options?: ExecuteTranslationOptions) => {
+      const trimmedSource = sourceText.trim();
+      if (!trimmedSource) return;
+
+      if (!activeProvider) {
+        setTranslateError(messagesRef.current.app.noProvidersTranslateError);
+        return;
+      }
+
+      const toneToUse = options?.tone ?? selectedTone;
+      const instructionToUse = options?.customInstruction ?? customInstruction;
+      const prevTranslation = options?.usePreviousTranslation ? translatedText : "";
+
+      lastAutoTranslatedSigRef.current = buildAutoTranslateSignature({
+        sourceLang,
+        targetLang,
+        sourceText,
+      });
+      setIsAutoTranslatePending(false);
+
+      translateAbortRef.current?.abort();
+      onResetBackTranslation();
+      const controller = new AbortController();
+      translateAbortRef.current = controller;
+
+      setIsTranslating(true);
+      setTranslateError(null);
+      onSetTranslatedText("");
+      onSetReasoningText("");
+
+      const shouldReuseHistory =
+        !options?.saveAsNew &&
+        currentHistory !== null &&
+        currentHistory.source_text === sourceText &&
+        currentHistory.source_lang === sourceLang &&
+        currentHistory.target_lang === targetLang;
+      const reuseHistoryId = shouldReuseHistory ? currentHistory.id : null;
+
+      if (!shouldReuseHistory) {
+        onSetCurrentHistory(null);
+        onResetQaState([]);
+      }
+
+      const accumulator = createStreamAccumulator();
+      let completedResult: TranslateStreamResult | null = null;
+
+      try {
+        await api.streamTranslate(
+          {
+            provider_id: activeProvider.id,
+            model: selectedModel || activeProvider.default_model,
+            source_text: sourceText,
+            source_lang: sourceLang,
+            target_lang: targetLang,
+            tone: toneToUse,
+            custom_instruction: instructionToUse,
+            previous_translation: prevTranslation,
+          },
+          (event) => {
+            if (controller.signal.aborted) return;
+            switch (event.type) {
+              case "reasoning":
+              case "promote_to_reasoning":
+              case "content": {
+                const next = accumulator.applyDelta(event);
+                onSetReasoningText(next.reasoning);
+                onSetTranslatedText(next.content);
+                break;
+              }
+              case "done": {
+                completedResult = event.result;
+                const next = accumulator.setFinal(
+                  event.result.translated_text,
+                  event.result.reasoning_text,
+                );
+                onSetTranslatedText(next.content);
+                onSetReasoningText(next.reasoning);
+                break;
+              }
+              case "error":
+                setTranslateError(event.message);
+                break;
+            }
+          },
+          controller.signal,
+        );
+
+        if (completedResult && !controller.signal.aborted) {
+          const result: TranslateStreamResult = completedResult;
+          onSetTranslatedText(result.translated_text);
+          onSetReasoningText(result.reasoning_text);
+          try {
+            const saved = await historyStore.upsertTranslation({
+              existingId: reuseHistoryId,
+              saveAsNew: options?.saveAsNew ?? false,
+              provider_id: result.provider_id,
+              provider_name: result.provider_name,
+              model_name: result.model_name,
+              source_lang: sourceLang,
+              target_lang: targetLang,
+              source_text: sourceText,
+              translated_text: result.translated_text,
+              reasoning_text: result.reasoning_text,
+              tone: toneToUse,
+              custom_instruction: instructionToUse,
+            });
+            if (controller.signal.aborted) return;
+            onSetCurrentHistory(saved);
+            onSetQaMessages(saved.qa_messages);
+            onRefreshHistories();
+          } catch {
+            // Do not overwrite a completed translation with an IndexedDB storage error
+          }
+        }
+      } catch (err) {
+        if (
+          !controller.signal.aborted &&
+          !(err instanceof DOMException && err.name === "AbortError")
+        ) {
+          setTranslateError(
+            err instanceof Error ? err.message : messagesRef.current.app.translateErrorFallback,
+          );
+        }
+      } finally {
+        if (translateAbortRef.current === controller) {
+          translateAbortRef.current = null;
+          setIsTranslating(false);
+        }
+      }
+    },
+    [
+      sourceText,
+      activeProvider,
+      selectedTone,
+      customInstruction,
+      translatedText,
+      currentHistory,
+      sourceLang,
+      targetLang,
+      selectedModel,
+      onSetTranslatedText,
+      onSetReasoningText,
+      onSetCurrentHistory,
+      onSetQaMessages,
+      onResetBackTranslation,
+      onResetQaState,
+      onRefreshHistories,
+    ],
+  );
+
+  const toggleAutoTranslate = useCallback(() => {
+    setAutoTranslate((prev) => {
+      const next = !prev;
+      saveAutoTranslatePreference(next);
+      if (!next) {
+        setIsAutoTranslatePending(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const stopTranslate = useCallback(() => {
+    lastAutoTranslatedSigRef.current = buildAutoTranslateSignature({
+      sourceLang,
+      targetLang,
+      sourceText,
+    });
+    setIsAutoTranslatePending(false);
+    translateAbortRef.current?.abort();
+  }, [sourceLang, targetLang, sourceText]);
+
+  // Optional debounced auto-translation mode (opt-in, pauses during IME composition)
+  useEffect(() => {
+    if (
+      !shouldScheduleAutoTranslate({
+        enabled: autoTranslate && workspaceMode === "text",
+        isComposing: isSourceComposing,
+        hasProvider: Boolean(activeProvider),
+        sourceLang,
+        targetLang,
+        sourceText,
+        lastCompletedSignature: lastAutoTranslatedSigRef.current,
+      })
+    ) {
+      setIsAutoTranslatePending(false);
+      return;
+    }
+
+    setIsAutoTranslatePending(true);
+    const timer = window.setTimeout(() => {
+      setIsAutoTranslatePending(false);
+      void executeTranslation({ usePreviousTranslation: false });
+    }, AUTO_TRANSLATE_DEBOUNCE_MS);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    autoTranslate,
+    workspaceMode,
+    isSourceComposing,
+    activeProvider,
+    sourceLang,
+    targetLang,
+    sourceText,
+    executeTranslation,
+  ]);
+
+  return {
+    isTranslating,
+    translateError,
+    setTranslateError,
+    autoTranslate,
+    isAutoTranslatePending,
+    setIsSourceComposing,
+    executeTranslation,
+    stopTranslate,
+    abortTranslation,
+    toggleAutoTranslate,
+    markAutoTranslated,
+  };
+}

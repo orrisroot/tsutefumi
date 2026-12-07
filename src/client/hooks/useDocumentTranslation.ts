@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { MAX_CUSTOM_INSTRUCTION_CHARS } from "../../shared/constants.ts";
 import { api } from "../api/client";
 import { useI18n } from "../i18n";
@@ -64,9 +64,20 @@ export function useDocumentTranslation({
   const [docError, setDocError] = useState<string | null>(null);
 
   const docAbortRef = useRef<AbortController | null>(null);
+  const parseSeqRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      docAbortRef.current?.abort();
+      docAbortRef.current = null;
+    };
+  }, []);
 
   const selectDocumentFile = useCallback(async (file: File) => {
+    const seq = ++parseSeqRef.current;
     docAbortRef.current?.abort();
+    docAbortRef.current = null;
+    setIsTranslatingDoc(false);
     setIsParsingDoc(true);
     setDocParseError(null);
     setDocError(null);
@@ -75,20 +86,27 @@ export function useDocumentTranslation({
 
     try {
       const parsed = await parseDocumentFile(file);
+      if (seq !== parseSeqRef.current) return;
       setParsedDoc(parsed);
     } catch (err) {
+      if (seq !== parseSeqRef.current) return;
       setParsedDoc(null);
       setDocParseError(
         err instanceof Error ? err.message : messagesRef.current.document.parseErrorFallback,
       );
     } finally {
-      setIsParsingDoc(false);
+      if (seq === parseSeqRef.current) {
+        setIsParsingDoc(false);
+      }
     }
   }, []);
 
   const clearDocument = useCallback(() => {
+    parseSeqRef.current += 1;
     docAbortRef.current?.abort();
+    docAbortRef.current = null;
     setParsedDoc(null);
+    setIsParsingDoc(false);
     setDocParseError(null);
     setDocError(null);
     setDocOutput(null);
@@ -151,6 +169,7 @@ export function useDocumentTranslation({
                 previous_translation: "",
               },
               (event) => {
+                if (signal?.aborted) return;
                 switch (event.type) {
                   case "promote_to_reasoning":
                     localContent = "";
@@ -182,7 +201,10 @@ export function useDocumentTranslation({
           setDocOutput(result);
         }
       } catch (err) {
-        if (!(err instanceof DOMException && err.name === "AbortError")) {
+        if (
+          !controller.signal.aborted &&
+          !(err instanceof DOMException && err.name === "AbortError")
+        ) {
           setDocError(
             err instanceof Error
               ? err.message
@@ -190,9 +212,9 @@ export function useDocumentTranslation({
           );
         }
       } finally {
-        setIsTranslatingDoc(false);
         if (docAbortRef.current === controller) {
           docAbortRef.current = null;
+          setIsTranslatingDoc(false);
         }
       }
     },

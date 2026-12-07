@@ -1,7 +1,6 @@
 import { AlertCircle, Server } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MAX_SOURCE_TEXT_CHARS } from "../shared/constants.ts";
-import { api } from "./api/client";
 import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { HistorySidebar } from "./components/HistorySidebar";
@@ -14,18 +13,11 @@ import { useDocumentTranslation } from "./hooks/useDocumentTranslation";
 import { useHistoryManager } from "./hooks/useHistoryManager";
 import { useProviders } from "./hooks/useProviders";
 import { useQaChat } from "./hooks/useQaChat";
+import { useTextTranslation } from "./hooks/useTextTranslation";
 import { useI18n } from "./i18n";
 import { historyStore } from "./storage/historyStore";
-import type { TranslateStreamResult, TranslationHistoryRecord } from "./types";
-import {
-  AUTO_TRANSLATE_DEBOUNCE_MS,
-  buildAutoTranslateSignature,
-  loadAutoTranslatePreference,
-  saveAutoTranslatePreference,
-  shouldScheduleAutoTranslate,
-} from "./utils/autoTranslate";
+import type { TranslationHistoryRecord } from "./types";
 import { safeGetStorageItem, safeSetStorageItem } from "./utils/safeStorage";
-import { createStreamAccumulator } from "./utils/streamAccumulator";
 
 export function App() {
   const { messages, localizeLanguage, localizeTone } = useI18n();
@@ -67,7 +59,7 @@ export function App() {
     loadHistories,
   } = useHistoryManager();
 
-  // Core translation workspace state
+  // Shared workspace state read across text, back-translation, document, and Q&A hooks
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("text");
   const [sourceLang, setSourceLang] = useState("auto");
   const [targetLang, setTargetLang] = useState("en");
@@ -76,18 +68,11 @@ export function App() {
   const [reasoningText, setReasoningText] = useState("");
   const [selectedTone, setSelectedTone] = useState("standard");
   const [customInstruction, setCustomInstruction] = useState("");
-  const [isTranslating, setIsTranslating] = useState(false);
-  const [translateError, setTranslateError] = useState<string | null>(null);
-  const [autoTranslate, setAutoTranslate] = useState<boolean>(() => loadAutoTranslatePreference());
-  const [isSourceComposing, setIsSourceComposing] = useState(false);
-  const [isAutoTranslatePending, setIsAutoTranslatePending] = useState(false);
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [currentHistory, setCurrentHistory] = useState<TranslationHistoryRecord | null>(null);
 
-  const translateAbortRef = useRef<AbortController | null>(null);
   const qaInputRef = useRef<HTMLTextAreaElement | null>(null);
   const currentHistoryIdRef = useRef<string | null>(null);
-  const lastAutoTranslatedSigRef = useRef("");
 
   useEffect(() => {
     currentHistoryIdRef.current = currentHistory?.id ?? null;
@@ -177,153 +162,38 @@ export function App() {
     onRefreshHistories: refreshHistoriesSync,
   });
 
-  const executeTranslation = useCallback(
-    async (options?: {
-      tone?: string;
-      customInstruction?: string;
-      usePreviousTranslation?: boolean;
-      saveAsNew?: boolean;
-    }) => {
-      const trimmedSource = sourceText.trim();
-      if (!trimmedSource) return;
-
-      if (!activeProvider) {
-        setTranslateError(messagesRef.current.app.noProvidersTranslateError);
-        return;
-      }
-
-      const toneToUse = options?.tone ?? selectedTone;
-      const instructionToUse = options?.customInstruction ?? customInstruction;
-      const prevTranslation = options?.usePreviousTranslation ? translatedText : "";
-
-      lastAutoTranslatedSigRef.current = buildAutoTranslateSignature({
-        sourceLang,
-        targetLang,
-        sourceText,
-      });
-      setIsAutoTranslatePending(false);
-
-      translateAbortRef.current?.abort();
-      resetBackTranslation();
-      const controller = new AbortController();
-      translateAbortRef.current = controller;
-
-      setIsTranslating(true);
-      setTranslateError(null);
-      setTranslatedText("");
-      setReasoningText("");
-
-      const shouldReuseHistory =
-        !options?.saveAsNew &&
-        currentHistory !== null &&
-        currentHistory.source_text === sourceText &&
-        currentHistory.source_lang === sourceLang &&
-        currentHistory.target_lang === targetLang;
-      const reuseHistoryId = shouldReuseHistory ? currentHistory.id : null;
-
-      if (!shouldReuseHistory) {
-        setCurrentHistory(null);
-        resetQaState([]);
-      }
-
-      const accumulator = createStreamAccumulator();
-      let completedResult: TranslateStreamResult | null = null;
-
-      try {
-        await api.streamTranslate(
-          {
-            provider_id: activeProvider.id,
-            model: selectedModel || activeProvider.default_model,
-            source_text: sourceText,
-            source_lang: sourceLang,
-            target_lang: targetLang,
-            tone: toneToUse,
-            custom_instruction: instructionToUse,
-            previous_translation: prevTranslation,
-          },
-          (event) => {
-            switch (event.type) {
-              case "reasoning":
-              case "promote_to_reasoning":
-              case "content": {
-                const next = accumulator.applyDelta(event);
-                setReasoningText(next.reasoning);
-                setTranslatedText(next.content);
-                break;
-              }
-              case "done": {
-                completedResult = event.result;
-                const next = accumulator.setFinal(
-                  event.result.translated_text,
-                  event.result.reasoning_text,
-                );
-                setTranslatedText(next.content);
-                setReasoningText(next.reasoning);
-                break;
-              }
-              case "error":
-                setTranslateError(event.message);
-                break;
-            }
-          },
-          controller.signal,
-        );
-
-        if (completedResult && !controller.signal.aborted) {
-          const result: TranslateStreamResult = completedResult;
-          setTranslatedText(result.translated_text);
-          setReasoningText(result.reasoning_text);
-          try {
-            const saved = await historyStore.upsertTranslation({
-              existingId: reuseHistoryId,
-              saveAsNew: options?.saveAsNew ?? false,
-              provider_id: result.provider_id,
-              provider_name: result.provider_name,
-              model_name: result.model_name,
-              source_lang: sourceLang,
-              target_lang: targetLang,
-              source_text: sourceText,
-              translated_text: result.translated_text,
-              reasoning_text: result.reasoning_text,
-              tone: toneToUse,
-              custom_instruction: instructionToUse,
-            });
-            setCurrentHistory(saved);
-            setQaMessages(saved.qa_messages);
-            void loadHistories();
-          } catch {
-            // Do not overwrite a completed translation with an IndexedDB storage error
-          }
-        }
-      } catch (err) {
-        if (!(err instanceof DOMException && err.name === "AbortError")) {
-          setTranslateError(
-            err instanceof Error ? err.message : messagesRef.current.app.translateErrorFallback,
-          );
-        }
-      } finally {
-        setIsTranslating(false);
-        if (translateAbortRef.current === controller) {
-          translateAbortRef.current = null;
-        }
-      }
-    },
-    [
-      sourceText,
-      activeProvider,
-      selectedTone,
-      customInstruction,
-      translatedText,
-      currentHistory,
-      sourceLang,
-      targetLang,
-      selectedModel,
-      loadHistories,
-      resetBackTranslation,
-      resetQaState,
-      setQaMessages,
-    ],
-  );
+  // Primary text translation streaming & debounced auto-translate
+  const {
+    isTranslating,
+    translateError,
+    setTranslateError,
+    autoTranslate,
+    isAutoTranslatePending,
+    setIsSourceComposing,
+    executeTranslation,
+    stopTranslate,
+    abortTranslation,
+    toggleAutoTranslate,
+    markAutoTranslated,
+  } = useTextTranslation({
+    workspaceMode,
+    activeProvider,
+    selectedModel,
+    sourceLang,
+    targetLang,
+    sourceText,
+    translatedText,
+    selectedTone,
+    customInstruction,
+    currentHistory,
+    onSetTranslatedText: setTranslatedText,
+    onSetReasoningText: setReasoningText,
+    onSetCurrentHistory: setCurrentHistory,
+    onSetQaMessages: setQaMessages,
+    onResetBackTranslation: resetBackTranslation,
+    onResetQaState: resetQaState,
+    onRefreshHistories: refreshHistoriesSync,
+  });
 
   const handleSelectTone = (toneId: string) => {
     setSelectedTone(toneId);
@@ -366,7 +236,7 @@ export function App() {
     resetBackTranslation();
     const nextSource = parsedDoc.sourcePreview.slice(0, MAX_SOURCE_TEXT_CHARS);
     const nextTranslated = docOutput.previewText;
-    lastAutoTranslatedSigRef.current = buildAutoTranslateSignature({
+    markAutoTranslated({
       sourceLang,
       targetLang,
       sourceText: nextSource,
@@ -405,69 +275,10 @@ export function App() {
     }, 180);
   };
 
-  const handleToggleAutoTranslate = () => {
-    setAutoTranslate((prev) => {
-      const next = !prev;
-      saveAutoTranslatePreference(next);
-      if (!next) {
-        setIsAutoTranslatePending(false);
-      }
-      return next;
-    });
-  };
-
-  const handleStopTranslate = () => {
-    lastAutoTranslatedSigRef.current = buildAutoTranslateSignature({
-      sourceLang,
-      targetLang,
-      sourceText,
-    });
-    setIsAutoTranslatePending(false);
-    translateAbortRef.current?.abort();
-  };
-
-  // Optional debounced auto-translation mode (opt-in, pauses during IME composition)
-  useEffect(() => {
-    if (
-      !shouldScheduleAutoTranslate({
-        enabled: autoTranslate && workspaceMode === "text",
-        isComposing: isSourceComposing,
-        hasProvider: Boolean(activeProvider),
-        sourceLang,
-        targetLang,
-        sourceText,
-        lastCompletedSignature: lastAutoTranslatedSigRef.current,
-      })
-    ) {
-      setIsAutoTranslatePending(false);
-      return;
-    }
-
-    setIsAutoTranslatePending(true);
-    const timer = window.setTimeout(() => {
-      setIsAutoTranslatePending(false);
-      void executeTranslation({ usePreviousTranslation: false });
-    }, AUTO_TRANSLATE_DEBOUNCE_MS);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [
-    autoTranslate,
-    workspaceMode,
-    isSourceComposing,
-    activeProvider,
-    sourceLang,
-    targetLang,
-    sourceText,
-    executeTranslation,
-  ]);
-
   const handleSwapLanguages = () => {
     if (isTranslating) return;
     resetBackTranslation();
-    lastAutoTranslatedSigRef.current = "";
-    setIsAutoTranslatePending(false);
+    markAutoTranslated();
     const prevSource = sourceLang;
     const prevTarget = targetLang;
     const nextSource = prevTarget;
@@ -486,10 +297,9 @@ export function App() {
   };
 
   const handleNewTranslation = () => {
-    translateAbortRef.current?.abort();
+    abortTranslation();
     resetBackTranslation();
-    lastAutoTranslatedSigRef.current = "";
-    setIsAutoTranslatePending(false);
+    markAutoTranslated();
     setSourceText("");
     setTranslatedText("");
     setReasoningText("");
@@ -501,7 +311,7 @@ export function App() {
   };
 
   const handleSelectHistory = async (id: string) => {
-    translateAbortRef.current?.abort();
+    abortTranslation();
     resetBackTranslation();
     setTranslateError(null);
     setQaError(null);
@@ -512,12 +322,11 @@ export function App() {
         void loadHistories();
         return;
       }
-      lastAutoTranslatedSigRef.current = buildAutoTranslateSignature({
+      markAutoTranslated({
         sourceLang: detail.source_lang,
         targetLang: detail.target_lang,
         sourceText: detail.source_text,
       });
-      setIsAutoTranslatePending(false);
       setCurrentHistory(detail);
       setWorkspaceMode("text");
       setSourceLang(detail.source_lang);
@@ -733,69 +542,79 @@ export function App() {
               {/* Main Translation Card (Translate + Document + Tone Adjustment) */}
               <TranslatorWorkspace
                 workspaceMode={workspaceMode}
-                sourceLanguages={localizedSourceLanguages}
-                targetLanguages={localizedTargetLanguages}
-                tones={localizedTones}
-                sourceLang={sourceLang}
-                targetLang={targetLang}
-                sourceText={sourceText}
-                translatedText={translatedText}
-                reasoningText={reasoningText}
-                selectedTone={selectedTone}
-                customInstruction={customInstruction}
-                isStreaming={isTranslating}
-                autoTranslate={autoTranslate}
-                isAutoTranslatePending={isAutoTranslatePending}
-                isFavorite={Boolean(currentHistory?.is_favorite)}
-                hasHistory={currentHistory !== null}
-                activeModelLabel={activeModelLabel}
-                error={translateError}
-                backTranslateOpen={backTranslateOpen}
-                backTranslateLang={backTranslateLang}
-                backTranslatedText={backTranslatedText}
-                backTranslateReasoning={backTranslateReasoning}
-                isBackTranslating={isBackTranslating}
-                backTranslateError={backTranslateError}
-                parsedDoc={parsedDoc}
-                isParsingDoc={isParsingDoc}
-                docParseError={docParseError}
-                isTranslatingDoc={isTranslatingDoc}
-                docProgress={docProgress}
-                docOutput={docOutput}
-                docError={docError}
                 onWorkspaceModeChange={setWorkspaceMode}
-                onSourceLangChange={setSourceLang}
-                onTargetLangChange={setTargetLang}
-                onSwapLanguages={handleSwapLanguages}
-                onSourceTextChange={setSourceText}
-                onClearSource={handleNewTranslation}
-                onTranslate={() => void executeTranslation({ usePreviousTranslation: false })}
-                onStopTranslate={handleStopTranslate}
-                onRetranslate={() => void executeTranslation({ usePreviousTranslation: false })}
-                onToggleAutoTranslate={handleToggleAutoTranslate}
-                onSourceCompositionChange={setIsSourceComposing}
-                onSelectTone={handleSelectTone}
-                onCustomInstructionChange={setCustomInstruction}
-                onApplyCustomInstruction={handleApplyCustomInstruction}
-                onToggleFavorite={() => {
-                  if (currentHistory) {
-                    void handleToggleFavorite(currentHistory.id, !currentHistory.is_favorite);
-                  }
+                languages={{
+                  sourceOptions: localizedSourceLanguages,
+                  targetOptions: localizedTargetLanguages,
+                  sourceLang,
+                  targetLang,
+                  onSourceChange: setSourceLang,
+                  onTargetChange: setTargetLang,
+                  onSwap: handleSwapLanguages,
                 }}
-                onFocusQA={handleFocusQA}
-                onOpenSaveModal={() => setSaveModalOpen(true)}
-                onAskSelection={handleAskSelection}
-                onPrefillSelectionQA={prefillDraftQuestion}
-                onToggleBackTranslate={toggleBackTranslate}
-                onBackTranslateLangChange={changeBackTranslateLang}
-                onRunBackTranslate={() => void executeBackTranslation(backTranslateLang)}
-                onStopBackTranslate={stopBackTranslation}
-                onCloseBackTranslate={resetBackTranslation}
-                onSelectDocumentFile={(file) => void selectDocumentFile(file)}
-                onClearDocument={clearDocument}
-                onTranslateDocument={() => void translateDocument()}
-                onStopDocumentTranslate={stopDocumentTranslate}
-                onSendDocumentToTextWorkspace={() => void handleSendDocumentToTextWorkspace()}
+                translation={{
+                  sourceText,
+                  translatedText,
+                  reasoningText,
+                  isStreaming: isTranslating,
+                  autoTranslate,
+                  isAutoTranslatePending,
+                  isFavorite: Boolean(currentHistory?.is_favorite),
+                  hasHistory: currentHistory !== null,
+                  activeModelLabel,
+                  error: translateError,
+                  onSourceTextChange: setSourceText,
+                  onClearSource: handleNewTranslation,
+                  onTranslate: () => void executeTranslation({ usePreviousTranslation: false }),
+                  onStopTranslate: stopTranslate,
+                  onRetranslate: () => void executeTranslation({ usePreviousTranslation: false }),
+                  onToggleAutoTranslate: toggleAutoTranslate,
+                  onSourceCompositionChange: setIsSourceComposing,
+                  onToggleFavorite: () => {
+                    if (currentHistory) {
+                      void handleToggleFavorite(currentHistory.id, !currentHistory.is_favorite);
+                    }
+                  },
+                  onFocusQA: handleFocusQA,
+                  onOpenSaveModal: () => setSaveModalOpen(true),
+                  onAskSelection: handleAskSelection,
+                  onPrefillSelectionQA: prefillDraftQuestion,
+                }}
+                style={{
+                  tones: localizedTones,
+                  selectedTone,
+                  customInstruction,
+                  onSelectTone: handleSelectTone,
+                  onCustomInstructionChange: setCustomInstruction,
+                  onApplyCustomInstruction: handleApplyCustomInstruction,
+                }}
+                backTranslation={{
+                  open: backTranslateOpen,
+                  lang: backTranslateLang,
+                  text: backTranslatedText,
+                  reasoning: backTranslateReasoning,
+                  isStreaming: isBackTranslating,
+                  error: backTranslateError,
+                  onToggle: toggleBackTranslate,
+                  onChangeLang: changeBackTranslateLang,
+                  onRun: () => void executeBackTranslation(backTranslateLang),
+                  onStop: stopBackTranslation,
+                  onClose: resetBackTranslation,
+                }}
+                document={{
+                  parsedDoc,
+                  isParsing: isParsingDoc,
+                  parseError: docParseError,
+                  isTranslating: isTranslatingDoc,
+                  progress: docProgress,
+                  output: docOutput,
+                  error: docError,
+                  onSelectFile: (file) => void selectDocumentFile(file),
+                  onClear: clearDocument,
+                  onTranslate: () => void translateDocument(),
+                  onStop: stopDocumentTranslate,
+                  onSendToTextWorkspace: () => void handleSendDocumentToTextWorkspace(),
+                }}
               />
 
               {/* Follow-up Q&A Panel */}

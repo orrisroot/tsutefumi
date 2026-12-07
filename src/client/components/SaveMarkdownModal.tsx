@@ -227,6 +227,7 @@ export function SaveMarkdownModal({
             ui_lang: locale,
           },
           (event) => {
+            if (controller.signal.aborted) return;
             switch (event.type) {
               case "reasoning":
               case "promote_to_reasoning":
@@ -254,13 +255,16 @@ export function SaveMarkdownModal({
           controller.signal,
         );
       } catch (err) {
-        if (!(err instanceof DOMException && err.name === "AbortError")) {
+        if (
+          !controller.signal.aborted &&
+          !(err instanceof DOMException && err.name === "AbortError")
+        ) {
           setFormatError(err instanceof Error ? err.message : s.formatErrorFallback);
         }
       } finally {
-        setIsFormatting(false);
         if (abortRef.current === controller) {
           abortRef.current = null;
+          setIsFormatting(false);
         }
       }
     },

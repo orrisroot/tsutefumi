@@ -104,6 +104,7 @@ function createMockIDBFactory(): IDBFactory {
                 throw new Error(`Missing store ${targetName}`);
               }
               return {
+                count: () => makeRequest(() => data.size),
                 getAll: () =>
                   makeRequest(() => Array.from(data.values(), (v) => structuredClone(v))),
                 get: (key: string) =>

@@ -356,13 +356,16 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
       const record = buildNextRecord(existing);
       store.put(record);
       if (maxNonFavoriteRecords > 0) {
-        const all = await requestToPromise<TranslationHistoryRecord[]>(store.getAll());
-        const nonFavorites = all
-          .map(normalizeRecord)
-          .filter((item) => !item.is_favorite)
-          .sort(compareRecordsDesc);
-        for (const stale of nonFavorites.slice(maxNonFavoriteRecords)) {
-          store.delete(stale.id);
+        const totalCount = await requestToPromise<number>(store.count());
+        if (totalCount > maxNonFavoriteRecords) {
+          const all = await requestToPromise<TranslationHistoryRecord[]>(store.getAll());
+          const nonFavorites = all
+            .map(normalizeRecord)
+            .filter((item) => !item.is_favorite)
+            .sort(compareRecordsDesc);
+          for (const stale of nonFavorites.slice(maxNonFavoriteRecords)) {
+            store.delete(stale.id);
+          }
         }
       }
       await done;

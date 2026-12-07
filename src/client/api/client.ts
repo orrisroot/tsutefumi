@@ -112,19 +112,23 @@ async function streamPost<TEvent>(
   try {
     while (true) {
       const { value, done } = await reader.read();
-      if (done) break;
+      if (done || signal?.aborted) break;
       const chunk = decoder.decode(value, { stream: true });
       for (const evt of parser.feed(chunk)) {
+        if (signal?.aborted) return;
         onEvent(evt);
       }
     }
+    if (signal?.aborted) return;
     const tail = decoder.decode();
     if (tail) {
       for (const evt of parser.feed(tail)) {
+        if (signal?.aborted) return;
         onEvent(evt);
       }
     }
     for (const evt of parser.flush()) {
+      if (signal?.aborted) return;
       onEvent(evt);
     }
   } finally {
@@ -142,9 +146,13 @@ export const api = {
     return requestJson<LLMProvider[]>("/providers");
   },
 
-  getProviderModels(providerId: string): Promise<{ models: ModelInfo[]; warning?: string }> {
+  getProviderModels(
+    providerId: string,
+    signal?: AbortSignal,
+  ): Promise<{ models: ModelInfo[]; warning?: string }> {
     return requestJson<{ models: ModelInfo[]; warning?: string }>(
       `/providers/${encodeURIComponent(providerId)}/models`,
+      signal ? { signal } : undefined,
     );
   },
 

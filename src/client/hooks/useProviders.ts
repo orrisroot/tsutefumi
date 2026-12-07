@@ -35,6 +35,14 @@ export function useProviders() {
   const [modelNotice, setModelNotice] = useState<string | null>(null);
 
   const modelFetchSeqRef = useRef(0);
+  const modelAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      modelAbortRef.current?.abort();
+      modelAbortRef.current = null;
+    };
+  }, []);
 
   const activeProvider = useMemo(
     () => providers.find((p) => p.id === selectedProviderId) || providers[0] || null,
@@ -43,11 +51,14 @@ export function useProviders() {
 
   const loadModelsForProvider = useCallback(async (provider: LLMProvider | null) => {
     const seq = ++modelFetchSeqRef.current;
+    modelAbortRef.current?.abort();
+    modelAbortRef.current = null;
     setModelNotice(null);
 
     if (!provider) {
       setAvailableModels([]);
       setSelectedModel("");
+      setLoadingModels(false);
       return;
     }
 
@@ -70,13 +81,16 @@ export function useProviders() {
     setSelectedModel(pickModel(staticModels));
 
     if (!provider.discover_models) {
+      setLoadingModels(false);
       return;
     }
 
+    const controller = new AbortController();
+    modelAbortRef.current = controller;
     setLoadingModels(true);
     try {
-      const res = await api.getProviderModels(provider.id);
-      if (seq !== modelFetchSeqRef.current) return;
+      const res = await api.getProviderModels(provider.id, controller.signal);
+      if (seq !== modelFetchSeqRef.current || controller.signal.aborted) return;
       setAvailableModels(res.models);
       const chosen = pickModel(res.models);
       setSelectedModel(chosen);
@@ -87,10 +101,19 @@ export function useProviders() {
         setModelNotice(res.warning);
       }
     } catch (err) {
-      if (seq !== modelFetchSeqRef.current) return;
+      if (
+        seq !== modelFetchSeqRef.current ||
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === "AbortError")
+      ) {
+        return;
+      }
       setModelNotice(err instanceof Error ? err.message : messagesRef.current.app.modelFetchFailed);
     } finally {
       if (seq === modelFetchSeqRef.current) {
+        if (modelAbortRef.current === controller) {
+          modelAbortRef.current = null;
+        }
         setLoadingModels(false);
       }
     }

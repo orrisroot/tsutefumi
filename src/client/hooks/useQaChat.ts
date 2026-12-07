@@ -1,10 +1,43 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { MAX_QA_CONTEXT_MESSAGES } from "../../shared/constants.ts";
 import { api } from "../api/client";
 import { useI18n } from "../i18n";
 import { generateHistoryId, historyStore } from "../storage/historyStore";
-import type { LLMProvider, QAMessage, QAStreamResult, TranslationHistoryRecord } from "../types";
+import type {
+  LLMProvider,
+  QAMessage,
+  QAPastMessage,
+  QAStreamResult,
+  TranslationHistoryRecord,
+} from "../types";
 import { createStreamAccumulator } from "../utils/streamAccumulator";
+
+/**
+ * Extract valid alternating (user, assistant) history pairs capped to MAX_QA_CONTEXT_MESSAGES.
+ * Keeps requests valid even if imported legacy history contains incomplete turns.
+ */
+export function buildValidPastMessages(messages: readonly QAMessage[]): QAPastMessage[] {
+  const pairs: QAPastMessage[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    const current = messages[i];
+    if (!current?.content.trim()) continue;
+    if (pairs.length % 2 === 0) {
+      if (current.role === "user") {
+        pairs.push({ role: "user", content: current.content });
+      }
+    } else if (current.role === "assistant") {
+      pairs.push({ role: "assistant", content: current.content });
+    } else if (current.role === "user") {
+      // Replace an unpaired trailing user message with the latest user turn
+      pairs[pairs.length - 1] = { role: "user", content: current.content };
+    }
+  }
+  if (pairs.length % 2 !== 0) {
+    pairs.pop();
+  }
+  const maxPairs = Math.floor(MAX_QA_CONTEXT_MESSAGES / 2) * 2;
+  return pairs.slice(-maxPairs);
+}
 
 export interface UseQaChatParams {
   currentHistory: TranslationHistoryRecord | null;
@@ -36,12 +69,23 @@ export function useQaChat({
 
   const qaAbortRef = useRef<AbortController | null>(null);
 
+  useEffect(() => {
+    return () => {
+      qaAbortRef.current?.abort();
+      qaAbortRef.current = null;
+    };
+  }, []);
+
   const stopQaStreaming = useCallback(() => {
     qaAbortRef.current?.abort();
   }, []);
 
   const resetQaState = useCallback((nextMessages: QAMessage[] = []) => {
     qaAbortRef.current?.abort();
+    qaAbortRef.current = null;
+    setIsQaStreaming(false);
+    setQaStreamingAnswer("");
+    setQaStreamingReasoning("");
     setQaMessages(nextMessages);
     setQaError(null);
   }, []);
@@ -51,9 +95,7 @@ export function useQaChat({
       if (!currentHistory || isQaStreaming) return;
 
       const targetHistory = currentHistory;
-      const pastMessages = qaMessages
-        .slice(-MAX_QA_CONTEXT_MESSAGES)
-        .map((m) => ({ role: m.role, content: m.content }));
+      const pastMessages = buildValidPastMessages(qaMessages);
 
       qaAbortRef.current?.abort();
       const controller = new AbortController();
@@ -91,6 +133,7 @@ export function useQaChat({
             ui_lang: locale,
           },
           (event) => {
+            if (controller.signal.aborted) return;
             switch (event.type) {
               case "start": {
                 const userMessage: QAMessage = {
@@ -143,7 +186,7 @@ export function useQaChat({
               userMessage,
               assistantMessage,
             );
-            if (currentHistoryIdRef.current === targetHistory.id) {
+            if (!controller.signal.aborted && currentHistoryIdRef.current === targetHistory.id) {
               if (updatedHistory) {
                 onUpdateCurrentHistory(updatedHistory);
                 setQaMessages(updatedHistory.qa_messages);
@@ -154,7 +197,7 @@ export function useQaChat({
             onRefreshHistories();
           } catch {
             // Keep the Q&A reply visible in UI even if browser storage persistence fails
-            if (currentHistoryIdRef.current === targetHistory.id) {
+            if (!controller.signal.aborted && currentHistoryIdRef.current === targetHistory.id) {
               setQaMessages((prev) => [...prev, assistantMessage]);
             }
           }
@@ -163,15 +206,18 @@ export function useQaChat({
         }
       } catch (err) {
         rollbackPendingUserMessage();
-        if (!(err instanceof DOMException && err.name === "AbortError")) {
+        if (
+          !controller.signal.aborted &&
+          !(err instanceof DOMException && err.name === "AbortError")
+        ) {
           setQaError(err instanceof Error ? err.message : messagesRef.current.app.qaErrorFallback);
         }
       } finally {
-        setIsQaStreaming(false);
-        setQaStreamingAnswer("");
-        setQaStreamingReasoning("");
         if (qaAbortRef.current === controller) {
           qaAbortRef.current = null;
+          setIsQaStreaming(false);
+          setQaStreamingAnswer("");
+          setQaStreamingReasoning("");
         }
       }
     },
