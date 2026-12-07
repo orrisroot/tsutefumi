@@ -116,9 +116,9 @@ export function TranslatorWorkspace({
   };
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+    <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white/84 shadow-sm backdrop-blur-md dark:border-slate-800/85 dark:bg-slate-900/80">
       {/* Language Selector Bar */}
-      <div className="flex flex-col gap-2 border-b border-slate-200/80 bg-slate-50/50 px-3 py-2.5 md:flex-row md:items-center md:justify-between dark:border-slate-800 dark:bg-slate-900/80">
+      <div className="flex flex-col gap-2 border-b border-slate-200/80 bg-slate-50/60 px-3 py-2.5 md:flex-row md:items-center md:justify-between dark:border-slate-800 dark:bg-slate-900/60">
         {/* Source language */}
         <div className="flex flex-1 flex-wrap items-center gap-1">
           {quickSourceLangs.map((lang) => (
@@ -294,7 +294,7 @@ export function TranslatorWorkspace({
         </div>
 
         {/* Right: Target Translation Pane */}
-        <div className="flex min-h-[300px] flex-col bg-slate-50/35 p-4 md:min-h-[340px] dark:bg-slate-950/25">
+        <div className="flex min-h-[300px] flex-col bg-slate-50/45 p-4 md:min-h-[340px] dark:bg-slate-950/35">
           <div className="flex-1">
             {/* Thinking model reasoning disclosure (cleanly separated from translation body) */}
             <ThinkingDisclosure

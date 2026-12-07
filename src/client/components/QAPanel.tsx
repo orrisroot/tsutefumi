@@ -96,7 +96,7 @@ export function QAPanel({
   const exchangeCount = Math.ceil(messages.length / 2);
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+    <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white/84 shadow-sm backdrop-blur-md dark:border-slate-800/85 dark:bg-slate-900/80">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-slate-200/80 px-4 py-3 dark:border-slate-800">
         <button

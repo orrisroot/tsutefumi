@@ -29,7 +29,7 @@ export function Footer({ className = "" }: FooterProps) {
 
   return (
     <footer
-      className={`border-t border-slate-200/80 pt-4 text-xs text-slate-500 dark:border-slate-800/80 dark:text-slate-400 ${className}`}
+      className={`border-t border-slate-200/75 pt-4 text-xs text-slate-600 dark:border-slate-800/80 dark:text-slate-400 ${className}`}
     >
       <div className="flex flex-col items-center justify-between gap-2.5 sm:flex-row">
         <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 sm:justify-start">
@@ -38,7 +38,7 @@ export function Footer({ className = "" }: FooterProps) {
           </span>
           <span
             title={interpolate(f.versionTitle, { version: APP_VERSION })}
-            className="rounded-full border border-slate-200/90 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
+            className="rounded-full border border-slate-200/85 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums backdrop-blur-xs dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-300"
           >
             v{APP_VERSION}
           </span>

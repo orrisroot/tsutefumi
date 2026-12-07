@@ -18,6 +18,72 @@
   }
 }
 
+/* Washi & emerald watercolor backdrop (light and dark variants) */
+.app-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background-color: #f9faf7;
+  background-image: url("./assets/bg-washi-light.webp");
+  background-repeat: repeat;
+  background-size: 512px 512px;
+}
+
+.dark .app-backdrop {
+  background-color: #080e17;
+  background-image: url("./assets/bg-washi-dark.webp");
+}
+
+.app-backdrop::before,
+.app-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-repeat: no-repeat;
+  background-size: auto 100%;
+  opacity: 0.92;
+}
+
+.app-backdrop::before {
+  background-image: url("./assets/bg-accent-left-light.webp");
+  background-position: left top;
+}
+
+.app-backdrop::after {
+  background-image: url("./assets/bg-accent-right-light.webp");
+  background-position: right bottom;
+}
+
+.dark .app-backdrop::before {
+  background-image: url("./assets/bg-accent-left-dark.webp");
+  opacity: 0.95;
+}
+
+.dark .app-backdrop::after {
+  background-image: url("./assets/bg-accent-right-dark.webp");
+  opacity: 0.95;
+}
+
+@media (max-width: 640px) and (orientation: portrait) {
+  .app-backdrop::before,
+  .app-backdrop::after {
+    opacity: 0.72;
+  }
+
+  .dark .app-backdrop::before,
+  .dark .app-backdrop::after {
+    opacity: 0.78;
+  }
+}
+
+@media print {
+  .app-backdrop {
+    display: none;
+  }
+}
+
 /* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

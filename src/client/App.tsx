@@ -708,226 +708,231 @@ export function App() {
       : availableModels;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      <Header
-        providers={providers}
-        activeProvider={activeProvider}
-        selectedModel={selectedModel}
-        availableModels={availableModels}
-        loadingModels={loadingModels}
-        sidebarOpen={sidebarOpen}
-        darkMode={darkMode}
-        onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
-        onToggleDarkMode={() => setDarkMode((prev) => !prev)}
-        onSelectProvider={handleSelectProvider}
-        onSelectModel={handleSelectModel}
-        onRefreshModels={() => void loadModelsForProvider(activeProvider)}
-      />
-
-      <div className="mx-auto flex max-w-[1440px]">
-        <HistorySidebar
-          open={sidebarOpen}
-          histories={histories}
-          total={historyTotal}
-          loading={loadingHistories}
-          selectedHistoryId={currentHistory?.id ?? null}
-          searchQuery={searchQuery}
-          onlyFavorites={onlyFavorites}
-          languages={localizedSourceLanguages}
-          tones={localizedTones}
-          onClose={() => setSidebarOpen(false)}
-          onSearchChange={setSearchQuery}
-          onOnlyFavoritesChange={setOnlyFavorites}
-          onSelectHistory={(id) => void handleSelectHistory(id)}
-          onNewTranslation={handleNewTranslation}
-          onToggleFavorite={(id, val) => void handleToggleFavorite(id, val)}
-          onDeleteHistory={(id) => void handleDeleteHistory(id)}
-          onClearHistories={(keepFav) => void handleClearHistories(keepFav)}
+    <div className="relative min-h-screen text-slate-900 dark:text-slate-100">
+      <div aria-hidden="true" className="app-backdrop" />
+      <div className="relative z-10">
+        <Header
+          providers={providers}
+          activeProvider={activeProvider}
+          selectedModel={selectedModel}
+          availableModels={availableModels}
+          loadingModels={loadingModels}
+          sidebarOpen={sidebarOpen}
+          darkMode={darkMode}
+          onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
+          onToggleDarkMode={() => setDarkMode((prev) => !prev)}
+          onSelectProvider={handleSelectProvider}
+          onSelectModel={handleSelectModel}
+          onRefreshModels={() => void loadModelsForProvider(activeProvider)}
         />
 
-        <main
-          className={`flex min-h-[calc(100vh-3.5rem)] min-w-0 flex-1 flex-col pt-5 pb-4 ${
-            sidebarOpen ? "px-4 sm:px-6" : "px-4"
-          }`}
-        >
-          <div className={`mx-auto w-full flex-1 space-y-5 ${sidebarOpen ? "max-w-5xl" : ""}`}>
-            {/* Backend connection error banner */}
-            {backendError && (
-              <div className="flex items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <div>
-                  <p className="font-semibold">{messages.app.backendErrorTitle}</p>
-                  <p className="mt-0.5">{backendError}</p>
+        <div className="mx-auto flex max-w-[1440px]">
+          <HistorySidebar
+            open={sidebarOpen}
+            histories={histories}
+            total={historyTotal}
+            loading={loadingHistories}
+            selectedHistoryId={currentHistory?.id ?? null}
+            searchQuery={searchQuery}
+            onlyFavorites={onlyFavorites}
+            languages={localizedSourceLanguages}
+            tones={localizedTones}
+            onClose={() => setSidebarOpen(false)}
+            onSearchChange={setSearchQuery}
+            onOnlyFavoritesChange={setOnlyFavorites}
+            onSelectHistory={(id) => void handleSelectHistory(id)}
+            onNewTranslation={handleNewTranslation}
+            onToggleFavorite={(id, val) => void handleToggleFavorite(id, val)}
+            onDeleteHistory={(id) => void handleDeleteHistory(id)}
+            onClearHistories={(keepFav) => void handleClearHistories(keepFav)}
+          />
+
+          <main
+            className={`flex min-h-[calc(100vh-3.5rem)] min-w-0 flex-1 flex-col pt-5 pb-4 ${
+              sidebarOpen ? "px-4 sm:px-6" : "px-4"
+            }`}
+          >
+            <div className={`mx-auto w-full flex-1 space-y-5 ${sidebarOpen ? "max-w-5xl" : ""}`}>
+              {/* Backend connection error banner */}
+              {backendError && (
+                <div className="flex items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div>
+                    <p className="font-semibold">{messages.app.backendErrorTitle}</p>
+                    <p className="mt-0.5">{backendError}</p>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {/* Empty providers notice (managed on backend) */}
-            {initialized && !backendError && providers.length === 0 && (
-              <div className="flex items-start gap-3 rounded-2xl border border-amber-200/80 bg-amber-50/80 px-4 py-3.5 dark:border-amber-900/60 dark:bg-amber-950/30">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">
-                  <Server className="h-4 w-4" />
+              {/* Empty providers notice (managed on backend) */}
+              {initialized && !backendError && providers.length === 0 && (
+                <div className="flex items-start gap-3 rounded-2xl border border-amber-200/80 bg-amber-50/80 px-4 py-3.5 dark:border-amber-900/60 dark:bg-amber-950/30">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">
+                    <Server className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-amber-950 dark:text-amber-200">
+                      {messages.app.noProvidersTitle}
+                    </p>
+                    <p className="mt-0.5 text-xs text-amber-800 dark:text-amber-300/90">
+                      {messages.app.noProvidersBodyBeforeFile}
+                      <code className="rounded bg-amber-200/60 px-1 py-0.5 dark:bg-amber-900/60">
+                        providers.json
+                      </code>
+                      {messages.app.noProvidersBodyBetween}
+                      <code className="rounded bg-amber-200/60 px-1 py-0.5 dark:bg-amber-900/60">
+                        LLM_PROVIDERS_JSON
+                      </code>
+                      {messages.app.noProvidersBodyAfterEnv}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <p className="text-sm font-semibold text-amber-950 dark:text-amber-200">
-                    {messages.app.noProvidersTitle}
-                  </p>
-                  <p className="mt-0.5 text-xs text-amber-800 dark:text-amber-300/90">
-                    {messages.app.noProvidersBodyBeforeFile}
-                    <code className="rounded bg-amber-200/60 px-1 py-0.5 dark:bg-amber-900/60">
-                      providers.json
-                    </code>
-                    {messages.app.noProvidersBodyBetween}
-                    <code className="rounded bg-amber-200/60 px-1 py-0.5 dark:bg-amber-900/60">
-                      LLM_PROVIDERS_JSON
-                    </code>
-                    {messages.app.noProvidersBodyAfterEnv}
-                  </p>
-                </div>
-              </div>
-            )}
+              )}
 
-            {/* Subtle warning when model discovery fails for selected provider */}
-            {modelNotice && (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300">
-                <span className="flex items-center gap-2">
-                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                  <span>{modelNotice}</span>
-                </span>
-                {activeProvider?.discover_models && (
-                  <button
-                    type="button"
-                    onClick={() => void loadModelsForProvider(activeProvider)}
-                    className="shrink-0 font-semibold underline-offset-2 hover:underline"
-                  >
-                    {messages.app.retry}
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* Mobile provider & model selector */}
-            {providers.length > 0 && activeProvider && (
-              <div className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-3 text-xs md:hidden dark:border-slate-800 dark:bg-slate-900">
-                <div className="flex items-center gap-2">
-                  <Server className="h-3.5 w-3.5 shrink-0 text-teal-600 dark:text-teal-400" />
-                  <select
-                    aria-label={messages.app.mobileSelectProviderAria}
-                    value={activeProvider.id}
-                    onChange={(e) => handleSelectProvider(e.target.value)}
-                    className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-                  >
-                    {providers.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <Cpu className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                  {mobileModelOptions.length > 0 ? (
-                    <select
-                      aria-label={messages.app.mobileSelectModelAria}
-                      value={selectedModel}
-                      onChange={(e) => handleSelectModel(e.target.value)}
-                      className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                    >
-                      {!selectedModel && (
-                        <option value="">{messages.header.selectModelPlaceholder}</option>
-                      )}
-                      {mobileModelOptions.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.id}
-                        </option>
-                      ))}
-                    </select>
-                  ) : activeProvider.allow_custom_model ? (
-                    <input
-                      type="text"
-                      value={selectedModel}
-                      onChange={(e) => handleSelectModel(e.target.value)}
-                      placeholder={messages.header.customModelPlaceholder}
-                      className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
-                    />
-                  ) : (
-                    <span className="flex-1 text-slate-400">
-                      {loadingModels
-                        ? messages.header.loadingModels
-                        : messages.app.noAvailableModels}
-                    </span>
-                  )}
-
-                  {activeProvider.discover_models && (
+              {/* Subtle warning when model discovery fails for selected provider */}
+              {modelNotice && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300">
+                  <span className="flex items-center gap-2">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{modelNotice}</span>
+                  </span>
+                  {activeProvider?.discover_models && (
                     <button
                       type="button"
                       onClick={() => void loadModelsForProvider(activeProvider)}
-                      disabled={loadingModels}
-                      title={messages.header.refreshModelsTitle}
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-300"
+                      className="shrink-0 font-semibold underline-offset-2 hover:underline"
                     >
-                      <RefreshCw className={`h-3.5 w-3.5 ${loadingModels ? "animate-spin" : ""}`} />
+                      {messages.app.retry}
                     </button>
                   )}
                 </div>
-              </div>
-            )}
+              )}
 
-            {/* Main Translation Card (Translate + Tone Adjustment) */}
-            <TranslatorWorkspace
-              sourceLanguages={localizedSourceLanguages}
-              targetLanguages={localizedTargetLanguages}
-              tones={localizedTones}
-              sourceLang={sourceLang}
-              targetLang={targetLang}
-              sourceText={sourceText}
-              translatedText={translatedText}
-              reasoningText={reasoningText}
-              selectedTone={selectedTone}
-              customInstruction={customInstruction}
-              isStreaming={isTranslating}
-              isFavorite={Boolean(currentHistory?.is_favorite)}
-              hasHistory={currentHistory !== null}
-              activeModelLabel={activeModelLabel}
-              error={translateError}
-              onSourceLangChange={setSourceLang}
-              onTargetLangChange={setTargetLang}
-              onSwapLanguages={handleSwapLanguages}
-              onSourceTextChange={setSourceText}
-              onClearSource={handleNewTranslation}
-              onTranslate={() => void executeTranslation({ usePreviousTranslation: false })}
-              onStopTranslate={() => translateAbortRef.current?.abort()}
-              onRetranslate={() => void executeTranslation({ usePreviousTranslation: false })}
-              onSelectTone={handleSelectTone}
-              onCustomInstructionChange={setCustomInstruction}
-              onApplyCustomInstruction={handleApplyCustomInstruction}
-              onToggleFavorite={() => {
-                if (currentHistory) {
-                  void handleToggleFavorite(currentHistory.id, !currentHistory.is_favorite);
-                }
-              }}
-              onFocusQA={handleFocusQA}
-            />
+              {/* Mobile provider & model selector */}
+              {providers.length > 0 && activeProvider && (
+                <div className="flex flex-col gap-2 rounded-xl border border-slate-200/80 bg-white/85 p-3 text-xs backdrop-blur-md md:hidden dark:border-slate-800/85 dark:bg-slate-900/82">
+                  <div className="flex items-center gap-2">
+                    <Server className="h-3.5 w-3.5 shrink-0 text-teal-600 dark:text-teal-400" />
+                    <select
+                      aria-label={messages.app.mobileSelectProviderAria}
+                      value={activeProvider.id}
+                      onChange={(e) => handleSelectProvider(e.target.value)}
+                      className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    >
+                      {providers.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-            {/* Follow-up Q&A Panel */}
-            <QAPanel
-              historyId={currentHistory?.id ?? null}
-              messages={qaMessages}
-              suggestions={localizedQaSuggestions}
-              isStreaming={isQaStreaming}
-              streamingAnswer={qaStreamingAnswer}
-              streamingReasoning={qaStreamingReasoning}
-              error={qaError}
-              onSendQuestion={(q) => void handleSendQuestion(q)}
-              onStopStreaming={() => qaAbortRef.current?.abort()}
-              onClearQA={() => void handleClearQA()}
-              inputRef={qaInputRef}
-            />
-          </div>
+                  <div className="flex items-center gap-2">
+                    <Cpu className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    {mobileModelOptions.length > 0 ? (
+                      <select
+                        aria-label={messages.app.mobileSelectModelAria}
+                        value={selectedModel}
+                        onChange={(e) => handleSelectModel(e.target.value)}
+                        className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      >
+                        {!selectedModel && (
+                          <option value="">{messages.header.selectModelPlaceholder}</option>
+                        )}
+                        {mobileModelOptions.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.id}
+                          </option>
+                        ))}
+                      </select>
+                    ) : activeProvider.allow_custom_model ? (
+                      <input
+                        type="text"
+                        value={selectedModel}
+                        onChange={(e) => handleSelectModel(e.target.value)}
+                        placeholder={messages.header.customModelPlaceholder}
+                        className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                      />
+                    ) : (
+                      <span className="flex-1 text-slate-400">
+                        {loadingModels
+                          ? messages.header.loadingModels
+                          : messages.app.noAvailableModels}
+                      </span>
+                    )}
 
-          <Footer className={`mx-auto mt-8 w-full ${sidebarOpen ? "max-w-5xl" : ""}`} />
-        </main>
+                    {activeProvider.discover_models && (
+                      <button
+                        type="button"
+                        onClick={() => void loadModelsForProvider(activeProvider)}
+                        disabled={loadingModels}
+                        title={messages.header.refreshModelsTitle}
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-300"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${loadingModels ? "animate-spin" : ""}`}
+                        />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Main Translation Card (Translate + Tone Adjustment) */}
+              <TranslatorWorkspace
+                sourceLanguages={localizedSourceLanguages}
+                targetLanguages={localizedTargetLanguages}
+                tones={localizedTones}
+                sourceLang={sourceLang}
+                targetLang={targetLang}
+                sourceText={sourceText}
+                translatedText={translatedText}
+                reasoningText={reasoningText}
+                selectedTone={selectedTone}
+                customInstruction={customInstruction}
+                isStreaming={isTranslating}
+                isFavorite={Boolean(currentHistory?.is_favorite)}
+                hasHistory={currentHistory !== null}
+                activeModelLabel={activeModelLabel}
+                error={translateError}
+                onSourceLangChange={setSourceLang}
+                onTargetLangChange={setTargetLang}
+                onSwapLanguages={handleSwapLanguages}
+                onSourceTextChange={setSourceText}
+                onClearSource={handleNewTranslation}
+                onTranslate={() => void executeTranslation({ usePreviousTranslation: false })}
+                onStopTranslate={() => translateAbortRef.current?.abort()}
+                onRetranslate={() => void executeTranslation({ usePreviousTranslation: false })}
+                onSelectTone={handleSelectTone}
+                onCustomInstructionChange={setCustomInstruction}
+                onApplyCustomInstruction={handleApplyCustomInstruction}
+                onToggleFavorite={() => {
+                  if (currentHistory) {
+                    void handleToggleFavorite(currentHistory.id, !currentHistory.is_favorite);
+                  }
+                }}
+                onFocusQA={handleFocusQA}
+              />
+
+              {/* Follow-up Q&A Panel */}
+              <QAPanel
+                historyId={currentHistory?.id ?? null}
+                messages={qaMessages}
+                suggestions={localizedQaSuggestions}
+                isStreaming={isQaStreaming}
+                streamingAnswer={qaStreamingAnswer}
+                streamingReasoning={qaStreamingReasoning}
+                error={qaError}
+                onSendQuestion={(q) => void handleSendQuestion(q)}
+                onStopStreaming={() => qaAbortRef.current?.abort()}
+                onClearQA={() => void handleClearQA()}
+                inputRef={qaInputRef}
+              />
+            </div>
+
+            <Footer className={`mx-auto mt-8 w-full ${sidebarOpen ? "max-w-5xl" : ""}`} />
+          </main>
+        </div>
       </div>
     </div>
   );

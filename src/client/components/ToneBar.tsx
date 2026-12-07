@@ -28,7 +28,7 @@ export function ToneBar({
   const activeToneMeta = tones.find((t) => t.id === selectedTone);
 
   return (
-    <div className="border-t border-slate-200/80 bg-slate-50/70 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-900/60">
+    <div className="border-t border-slate-200/80 bg-slate-50/65 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-900/55">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="mr-1 inline-flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-slate-400">

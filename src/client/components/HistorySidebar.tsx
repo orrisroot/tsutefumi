@@ -65,7 +65,7 @@ export function HistorySidebar({
         onClick={onClose}
       />
 
-      <aside className="fixed inset-y-0 left-0 z-40 flex w-80 max-w-[85vw] flex-col border-r border-slate-200 bg-white shadow-xl lg:static lg:z-auto lg:h-[calc(100vh-3.5rem)] lg:w-76 lg:shrink-0 lg:shadow-none dark:border-slate-800 dark:bg-slate-900">
+      <aside className="fixed inset-y-0 left-0 z-40 flex w-80 max-w-[85vw] flex-col border-r border-slate-200/70 bg-white/92 shadow-xl backdrop-blur-md lg:static lg:z-auto lg:h-[calc(100vh-3.5rem)] lg:w-76 lg:shrink-0 lg:bg-white/72 lg:shadow-none dark:border-slate-800/80 dark:bg-slate-900/92 dark:lg:bg-slate-900/72">
         {/* Top bar */}
         <div className="flex items-center justify-between border-b border-slate-200/80 px-3.5 py-3 dark:border-slate-800">
           <div>
@@ -166,8 +166,8 @@ export function HistorySidebar({
                     <div
                       className={`group relative rounded-xl border transition-all ${
                         isSelected
-                          ? "border-emerald-400 bg-emerald-50/70 shadow-xs dark:border-emerald-500/80 dark:bg-emerald-950/35"
-                          : "border-slate-200/80 bg-white hover:border-slate-300 hover:bg-slate-50/70 dark:border-slate-800 dark:bg-slate-900/50 dark:hover:border-slate-700 dark:hover:bg-slate-800/60"
+                          ? "border-emerald-400 bg-emerald-50/75 shadow-xs dark:border-emerald-500/80 dark:bg-emerald-950/45"
+                          : "border-slate-200/80 bg-white/80 hover:border-slate-300 hover:bg-white/95 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:border-slate-700 dark:hover:bg-slate-800/75"
                       }`}
                     >
                       <button

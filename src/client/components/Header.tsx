@@ -41,7 +41,7 @@ export function Header({
       : availableModels;
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/85 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/85">
+    <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/75 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/75">
       <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-3 px-4">
         {/* Left: Sidebar toggle & brand */}
         <div className="flex items-center gap-2.5">
