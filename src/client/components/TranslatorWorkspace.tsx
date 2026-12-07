@@ -11,10 +11,13 @@ import {
   Sparkles,
   Square,
   Star,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MAX_SOURCE_TEXT_CHARS } from "../../shared/constants.ts";
+import { useSpeechSynthesis } from "../hooks/useSpeechSynthesis";
 import { interpolate, useI18n } from "../i18n";
 import type { LanguageOption, TonePreset } from "../types";
 import { buildSelectionPrompt, normalizeSelectedExcerpt } from "../utils/inlineSelection";
@@ -124,7 +127,13 @@ export function TranslatorWorkspace({
   const [selectionToolbar, setSelectionToolbar] = useState<SelectionToolbarState | null>(null);
   const translatedAreaRef = useRef<HTMLDivElement | null>(null);
   const translatedTextRef = useRef<HTMLDivElement | null>(null);
-  const { messages, formatNumber, localizeLanguageShort } = useI18n();
+  const { locale, messages, formatNumber, localizeLanguageShort } = useI18n();
+  const {
+    isSupported: ttsSupported,
+    speakingKey,
+    speak,
+    stop: stopSpeaking,
+  } = useSpeechSynthesis();
   const w = messages.workspace;
 
   const quickSourceLangs = sourceLanguages.filter((l) => QUICK_SOURCE_CODES.includes(l.code));
@@ -132,6 +141,28 @@ export function TranslatorWorkspace({
 
   const quickTargetLangs = targetLanguages.filter((l) => QUICK_TARGET_CODES.includes(l.code));
   const extraTargetLangs = targetLanguages.filter((l) => !QUICK_TARGET_CODES.includes(l.code));
+
+  // Stop speech automatically when the spoken content changes or streaming restarts
+  useEffect(() => {
+    if (speakingKey === "source" && !sourceText.trim()) {
+      stopSpeaking();
+    }
+  }, [sourceText, speakingKey, stopSpeaking]);
+
+  useEffect(() => {
+    if (speakingKey === "target" && (isStreaming || !translatedText.trim())) {
+      stopSpeaking();
+    }
+  }, [translatedText, isStreaming, speakingKey, stopSpeaking]);
+
+  useEffect(() => {
+    if (
+      speakingKey === "backTranslation" &&
+      (!backTranslateOpen || isBackTranslating || !backTranslatedText.trim())
+    ) {
+      stopSpeaking();
+    }
+  }, [backTranslateOpen, backTranslatedText, isBackTranslating, speakingKey, stopSpeaking]);
 
   // Inline selection detection inside the translated text container
   const updateSelectionToolbar = useCallback(() => {
@@ -450,7 +481,7 @@ export function TranslatorWorkspace({
                   max: formatNumber(MAX_SOURCE_CHARS),
                 })}
               </span>
-              {!sourceText && (
+              {!sourceText ? (
                 <button
                   type="button"
                   onClick={handlePaste}
@@ -459,7 +490,31 @@ export function TranslatorWorkspace({
                   <ClipboardPaste className="h-3 w-3" />
                   <span>{w.paste}</span>
                 </button>
-              )}
+              ) : ttsSupported ? (
+                <button
+                  type="button"
+                  onClick={() => speak("source", sourceText, sourceLang, locale)}
+                  title={speakingKey === "source" ? w.stopSpeakingTitle : w.speakSourceTitle}
+                  aria-label={speakingKey === "source" ? w.stopSpeakingTitle : w.speakSourceTitle}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
+                    speakingKey === "source"
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                      : "border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-slate-800 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                  }`}
+                >
+                  {speakingKey === "source" ? (
+                    <>
+                      <VolumeX className="h-3 w-3" />
+                      <span>{w.speaking}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="h-3 w-3" />
+                      <span>{w.speak}</span>
+                    </>
+                  )}
+                </button>
+              ) : null}
             </div>
 
             <div className="flex items-center gap-2">
@@ -610,6 +665,36 @@ export function TranslatorWorkspace({
 
               {translatedText && !isStreaming && (
                 <>
+                  {ttsSupported && (
+                    <button
+                      type="button"
+                      onClick={() => speak("target", translatedText, targetLang, locale)}
+                      title={
+                        speakingKey === "target" ? w.stopSpeakingTitle : w.speakTranslationTitle
+                      }
+                      aria-label={
+                        speakingKey === "target" ? w.stopSpeakingTitle : w.speakTranslationTitle
+                      }
+                      className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                        speakingKey === "target"
+                          ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                          : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                      }`}
+                    >
+                      {speakingKey === "target" ? (
+                        <>
+                          <VolumeX className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">{w.speaking}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Volume2 className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">{w.speak}</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={onToggleBackTranslate}
@@ -713,6 +798,36 @@ export function TranslatorWorkspace({
                 </button>
               ) : (
                 <>
+                  {ttsSupported && backTranslatedText && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        speak("backTranslation", backTranslatedText, backTranslateLang, locale)
+                      }
+                      title={
+                        speakingKey === "backTranslation"
+                          ? w.stopSpeakingTitle
+                          : w.speakBackTranslationTitle
+                      }
+                      aria-label={
+                        speakingKey === "backTranslation"
+                          ? w.stopSpeakingTitle
+                          : w.speakBackTranslationTitle
+                      }
+                      className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors ${
+                        speakingKey === "backTranslation"
+                          ? "border-emerald-300 bg-emerald-100/80 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                          : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                      }`}
+                    >
+                      {speakingKey === "backTranslation" ? (
+                        <VolumeX className="h-3.5 w-3.5" />
+                      ) : (
+                        <Volume2 className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={onRunBackTranslate}
