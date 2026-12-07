@@ -13,6 +13,7 @@
     "max_tokens": null,
     "qa_max_tokens": null,
     "timeout_seconds": 120,
+    "rate_limit_cooldown_seconds": 60,
     "extra_headers": {},
     "is_default": true
   },
@@ -30,6 +31,7 @@
     "max_tokens": null,
     "qa_max_tokens": null,
     "timeout_seconds": 120,
+    "rate_limit_cooldown_seconds": 60,
     "extra_headers": {},
     "is_default": false
   },
@@ -47,6 +49,7 @@
     "max_tokens": 4096,
     "qa_max_tokens": 2048,
     "timeout_seconds": 120,
+    "rate_limit_cooldown_seconds": 60,
     "extra_headers": {},
     "is_default": false,
     "enabled": false

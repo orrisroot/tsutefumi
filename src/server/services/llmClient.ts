@@ -27,19 +27,47 @@ export type LLMErrorKind =
   | "stream"
   | "unknown";
 
+/**
+ * Parse an HTTP `Retry-After` header value (delta seconds or HTTP date) into
+ * whole seconds. Returns null when the value is missing or malformed.
+ */
+export function parseRetryAfterSeconds(value: string | null, nowMs = Date.now()): number | null {
+  if (!value) {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number.parseInt(trimmed, 10);
+    return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
+  }
+
+  const dateMs = Date.parse(trimmed);
+  if (!Number.isFinite(dateMs)) {
+    return null;
+  }
+  return Math.max(0, Math.ceil((dateMs - nowMs) / 1000));
+}
+
 export class LLMClientError extends Error {
   readonly statusCode: number | null;
   readonly errorKind: LLMErrorKind;
+  readonly retryAfterSeconds: number | null;
 
   constructor(
     message: string,
     statusCode: number | null = null,
     errorKind: LLMErrorKind = "unknown",
+    retryAfterSeconds: number | null = null,
   ) {
     super(message);
     this.name = "LLMClientError";
     this.statusCode = statusCode;
     this.errorKind = errorKind;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -476,11 +504,13 @@ export async function fetchModels(
   }
 
   if (response.status >= 400) {
+    const retryAfterSeconds = parseRetryAfterSeconds(response.headers.get("retry-after"));
     const detail = await extractErrorMessage(response);
     throw new LLMClientError(
       `Failed to fetch models from "${providerLabel}" (${response.status}): ${detail}`,
       response.status,
       "upstream_http",
+      retryAfterSeconds,
     );
   }
 
@@ -633,11 +663,13 @@ export async function* streamChatCompletion(
     });
 
     if (response.status >= 400) {
+      const retryAfterSeconds = parseRetryAfterSeconds(response.headers.get("retry-after"));
       const detail = await extractErrorMessage(response);
       throw new LLMClientError(
         `Error from "${providerLabel}" (${response.status}): ${detail}`,
         response.status,
         "upstream_http",
+        retryAfterSeconds,
       );
     }
 

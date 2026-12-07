@@ -11,6 +11,7 @@ import {
   type StreamEvent,
   streamChatCompletion,
 } from "../services/llmClient.ts";
+import { ProviderRateLimitGuard } from "../services/providerRateLimitGuard.ts";
 
 const TEST_PROVIDERS = [
   {
@@ -223,6 +224,62 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
       translated_text: "Thank you for sending the quotation.",
       reasoning_text: "Considering polite business Japanese.",
     });
+  });
+
+  it("cools down a provider after an upstream 429 and skips it until Retry-After expires", async () => {
+    let now = 1_000_000;
+    const guard = new ProviderRateLimitGuard({ now: () => now });
+    // biome-ignore lint/correctness/useYield: the mock always throws to simulate an upstream 429.
+    const mockStream = vi.fn(async function* (): AsyncGenerator<StreamEvent> {
+      throw new LLMClientError("Error from provider (429): rate limited", 429, "upstream_http", 30);
+    });
+
+    const app = createApp({
+      registry: { providers: TEST_PROVIDERS },
+      streamChatCompletion: mockStream,
+      rateLimitGuard: guard,
+    });
+
+    const payload = JSON.stringify({
+      provider_id: "local-lm",
+      source_text: "こんにちは",
+      source_lang: "ja",
+      target_lang: "en",
+      tone: "standard",
+    });
+
+    const first = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: payload,
+    });
+    expect(first.status).toBe(200);
+    const events = await parseSseResponse(first);
+    const errorEvent = events.at(-1);
+    expect(errorEvent?.type).toBe("error");
+    expect(String(errorEvent?.message)).toContain("temporarily rate-limited");
+    expect(mockStream).toHaveBeenCalledTimes(1);
+
+    const second = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: payload,
+    });
+    expect(second.status).toBe(429);
+    expect(second.headers.get("retry-after")).toBe("30");
+    const secondBody = (await second.json()) as { detail: string };
+    expect(secondBody.detail).toContain("temporarily rate-limited");
+    expect(mockStream).toHaveBeenCalledTimes(1);
+
+    now += 31_000;
+    const third = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: payload,
+    });
+    expect(third.status).toBe(200);
+    await third.text();
+    expect(mockStream).toHaveBeenCalledTimes(2);
   });
 
   it("rejects disallowed model on curated and discover-only providers", async () => {

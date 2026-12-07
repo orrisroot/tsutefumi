@@ -23,6 +23,8 @@ export interface ProviderConfig {
   readonly maxTokens: number | null;
   readonly qaMaxTokens: number | null;
   readonly timeoutSeconds: number;
+  /** Cooldown applied when the upstream returns HTTP 429. 0 disables blocking. */
+  readonly rateLimitCooldownSeconds: number;
   readonly extraHeaders: Readonly<Record<string, string>>;
   readonly isDefault: boolean;
 }
@@ -225,6 +227,19 @@ export function parseProviderEntries(rawData: unknown): ProviderConfig[] {
     }
     timeoutSeconds = Math.max(5, Math.min(600, timeoutSeconds));
 
+    let rateLimitCooldownSeconds = 60;
+    if (
+      entry.rate_limit_cooldown_seconds !== undefined &&
+      entry.rate_limit_cooldown_seconds !== null &&
+      entry.rate_limit_cooldown_seconds !== ""
+    ) {
+      const parsedCooldown = Number.parseInt(String(entry.rate_limit_cooldown_seconds), 10);
+      if (Number.isFinite(parsedCooldown)) {
+        rateLimitCooldownSeconds = parsedCooldown;
+      }
+    }
+    rateLimitCooldownSeconds = Math.max(0, Math.min(3600, rateLimitCooldownSeconds));
+
     seenIds.add(id);
     providers.push({
       id,
@@ -240,6 +255,7 @@ export function parseProviderEntries(rawData: unknown): ProviderConfig[] {
       maxTokens,
       qaMaxTokens,
       timeoutSeconds,
+      rateLimitCooldownSeconds,
       extraHeaders: parseHeaders(entry.extra_headers),
       isDefault: Boolean(entry.is_default ?? false),
     });

@@ -34,6 +34,7 @@ A single **Node.js 26 + Hono** server process serves the compiled frontend SPA a
 - **Backend-Managed OpenAI-Compatible Providers**
   - Provider endpoints (`base_url`), API keys, and custom HTTP headers are configured exclusively on the backend via `providers.json` (or `LLM_PROVIDERS_FILE` / `LLM_PROVIDERS_JSON`) and are never exposed to frontend clients.
   - Changes to `providers.json` hot-reload automatically without restarting the server.
+  - Upstream HTTP `429` responses trigger a per-provider cooldown (honouring `Retry-After` when present) so a rate-limited free-tier provider is skipped temporarily instead of being hammered by every request.
 - **Usage Telemetry & Structured Logging**
   - Emits structured NDJSON (or `pretty`) logs with `X-Request-Id` correlation, request latency, time-to-first-token (TTFT), provider health events, and token counts while redacting secrets and omitting user text.
   - Exposes optional in-memory metrics at `GET /api/metrics` (JSON or Prometheus exposition format via `?format=prometheus`) when `METRICS_ENABLED=true`, with optional Bearer token protection (`METRICS_AUTH_TOKEN`).
@@ -75,6 +76,7 @@ cp providers.example.json providers.json
     "max_tokens": null,
     "qa_max_tokens": null,
     "timeout_seconds": 120,
+    "rate_limit_cooldown_seconds": 60,
     "extra_headers": {},
     "is_default": true
   },
@@ -92,6 +94,7 @@ cp providers.example.json providers.json
     "max_tokens": 4096,
     "qa_max_tokens": 2048,
     "timeout_seconds": 120,
+    "rate_limit_cooldown_seconds": 60,
     "extra_headers": {},
     "is_default": false
   }
@@ -103,6 +106,7 @@ Configuration notes:
 - Leave `models` empty with `"discover_models": true` to fetch models dynamically from the provider's `/v1/models` endpoint.
 - Specify an explicit `models` list with `"discover_models": false` to restrict frontend users to an approved set of models.
 - `temperature` is clamped to `0.0`–`2.0` (default `0.3`); `timeout_seconds` is clamped to `5`–`600` (default `120`).
+- `rate_limit_cooldown_seconds` controls how long a provider is skipped after an upstream `429` response (default `60`, clamped to `0`–`3600`; `0` disables the cooldown). An upstream `Retry-After` header takes precedence when present, and a provider's cooldown is cleared automatically when it expires.
 - `qa_max_tokens` overrides the Q&A completion token limit for that provider. When omitted or `null`, Q&A falls back to `max_tokens` (or leaves `max_tokens` unset when both are `null`, which is recommended for reasoning models so thinking tokens are not truncated before the final answer).
 - Set `"enabled": false` to hide a provider entry temporarily.
 - Override the config file path via `LLM_PROVIDERS_FILE` or pass a JSON array directly via `LLM_PROVIDERS_JSON`.

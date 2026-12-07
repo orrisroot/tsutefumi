@@ -1,0 +1,135 @@
+/**
+ * In-memory per-provider cooldown guard for upstream HTTP 429 responses.
+ *
+ * When an OpenAI-compatible provider rejects a request with `429 Too Many
+ * Requests`, the same provider is skipped for a short period instead of being
+ * hammered on every subsequent request. The cooldown honours the upstream
+ * `Retry-After` header when present and otherwise falls back to the provider's
+ * configured `rate_limit_cooldown_seconds`.
+ */
+
+import type { ProviderConfig } from "./providerRegistry.ts";
+
+export interface RateLimitBlock {
+  /** Whole seconds remaining before the provider may be tried again. */
+  readonly retryAfterSeconds: number;
+  readonly reason: string;
+}
+
+export interface ProviderRateLimitGuardOptions {
+  /** Injectable clock (milliseconds since epoch) for tests. */
+  now?: () => number;
+  /** Upper bound for any cooldown to avoid a malformed header blocking a provider indefinitely. */
+  maxCooldownSeconds?: number;
+}
+
+interface BlockState {
+  untilMs: number;
+  reason: string;
+}
+
+const DEFAULT_MAX_COOLDOWN_SECONDS = 3600;
+const DEFAULT_REASON = "upstream_rate_limited";
+
+function providerKey(provider: ProviderConfig): string {
+  // Include baseUrl so editing providers.json invalidates a stale cooldown.
+  return `${provider.id}\0${provider.baseUrl}`;
+}
+
+function normalizeCooldownSeconds(seconds: number, maxSeconds: number): number {
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    return 0;
+  }
+  return Math.min(Math.ceil(seconds), maxSeconds);
+}
+
+function remainingSeconds(untilMs: number, nowMs: number): number {
+  return Math.max(1, Math.ceil((untilMs - nowMs) / 1000));
+}
+
+export class ProviderRateLimitGuard {
+  private readonly now: () => number;
+  private readonly maxCooldownSeconds: number;
+  private readonly blocks = new Map<string, BlockState>();
+
+  constructor(options?: ProviderRateLimitGuardOptions) {
+    this.now = options?.now ?? (() => Date.now());
+    this.maxCooldownSeconds = Math.max(
+      1,
+      options?.maxCooldownSeconds ?? DEFAULT_MAX_COOLDOWN_SECONDS,
+    );
+  }
+
+  /** Return the active block for a provider, or null when it may be used. */
+  check(provider: ProviderConfig): RateLimitBlock | null {
+    const key = providerKey(provider);
+    const block = this.blocks.get(key);
+    if (!block) {
+      return null;
+    }
+
+    const nowMs = this.now();
+    if (nowMs >= block.untilMs) {
+      this.blocks.delete(key);
+      return null;
+    }
+
+    return {
+      retryAfterSeconds: remainingSeconds(block.untilMs, nowMs),
+      reason: block.reason,
+    };
+  }
+
+  /**
+   * Record an upstream 429 for a provider.
+   *
+   * `retryAfterSeconds` takes precedence over the provider default when it is
+   * a positive number. A cooldown of 0 disables blocking entirely.
+   */
+  record(
+    provider: ProviderConfig,
+    retryAfterSeconds?: number | null,
+    reason = DEFAULT_REASON,
+  ): RateLimitBlock | null {
+    const requested =
+      typeof retryAfterSeconds === "number" && retryAfterSeconds > 0
+        ? retryAfterSeconds
+        : provider.rateLimitCooldownSeconds;
+    const cooldownSeconds = normalizeCooldownSeconds(requested, this.maxCooldownSeconds);
+    if (cooldownSeconds <= 0) {
+      return null;
+    }
+
+    const key = providerKey(provider);
+    const nowMs = this.now();
+    const untilMs = nowMs + cooldownSeconds * 1000;
+    const existing = this.blocks.get(key);
+
+    // Never shorten an active cooldown because a later probe returned a
+    // smaller Retry-After value.
+    if (existing && existing.untilMs >= untilMs) {
+      return {
+        retryAfterSeconds: remainingSeconds(existing.untilMs, nowMs),
+        reason: existing.reason,
+      };
+    }
+
+    this.blocks.set(key, { untilMs, reason });
+    return { retryAfterSeconds: cooldownSeconds, reason };
+  }
+
+  /** Clear a provider's cooldown (useful for tests or administrative resets). */
+  clear(provider: ProviderConfig): void {
+    this.blocks.delete(providerKey(provider));
+  }
+
+  /** Drop expired entries so the map does not grow without bound. */
+  prune(): void {
+    const nowMs = this.now();
+    for (const [key, block] of this.blocks) {
+      if (nowMs >= block.untilMs) {
+        this.blocks.delete(key);
+      }
+    }
+  }
+}

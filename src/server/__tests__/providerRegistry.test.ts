@@ -66,6 +66,38 @@ describe("providerRegistry", () => {
     expect(providers[1]?.isDefault).toBe(true);
   });
 
+  it("parses and clamps rate_limit_cooldown_seconds", () => {
+    const providers = parseProviderEntries([
+      { id: "default", name: "Default", base_url: "https://llm.example/v1" },
+      {
+        id: "zero",
+        name: "Zero",
+        base_url: "https://llm.example/v1",
+        rate_limit_cooldown_seconds: 0,
+      },
+      {
+        id: "high",
+        name: "High",
+        base_url: "https://llm.example/v1",
+        rate_limit_cooldown_seconds: 9999,
+      },
+      {
+        id: "low",
+        name: "Low",
+        base_url: "https://llm.example/v1",
+        rate_limit_cooldown_seconds: -5,
+      },
+      {
+        id: "bad",
+        name: "Bad",
+        base_url: "https://llm.example/v1",
+        rate_limit_cooldown_seconds: "abc",
+      },
+    ]);
+
+    expect(providers.map((p) => p.rateLimitCooldownSeconds)).toEqual([60, 0, 3600, 0, 60]);
+  });
+
   it("hot-reloads providers.json when modified on disk", () => {
     const tmpDir = mkdtempSync(path.join(os.tmpdir(), "tsutefumi-reg-"));
     try {

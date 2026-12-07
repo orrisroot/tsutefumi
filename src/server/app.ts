@@ -60,6 +60,7 @@ export function createApp(options: CreateAppOptions): Hono {
     logger: options.logger,
     telemetry: options.telemetry,
     metrics: options.metrics,
+    rateLimitGuard: options.rateLimitGuard,
     security: {
       ...options.security,
       corsAllowedOrigins: options.security?.corsAllowedOrigins ?? allowedOrigins,

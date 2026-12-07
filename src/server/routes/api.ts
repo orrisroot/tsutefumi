@@ -39,6 +39,7 @@ import {
   buildTranslationMessages,
   type ChatMessage,
 } from "../services/prompts.ts";
+import { ProviderRateLimitGuard, type RateLimitBlock } from "../services/providerRateLimitGuard.ts";
 import {
   getProvider,
   loadProviders,
@@ -102,6 +103,8 @@ export interface ApiDeps {
   logger?: StructuredLogger;
   telemetry?: TelemetryCollector;
   metrics?: ApiMetricsOptions;
+  /** Optional injectable guard for tests; a process-local guard is created by default. */
+  rateLimitGuard?: ProviderRateLimitGuard;
 }
 
 interface StreamEndpointSpec<TData, TEvent extends AnyStreamEvent> {
@@ -231,6 +234,10 @@ function buildEmptyResponseMessage(
   return hasReasoning ? table.reasoningOnly : table.empty;
 }
 
+function buildRateLimitMessage(provider: ProviderConfig, block: RateLimitBlock): string {
+  return `Provider "${provider.name}" is temporarily rate-limited. Please try again in ${block.retryAfterSeconds} seconds.`;
+}
+
 function methodNotAllowed(c: ApiContext, allowHeader: string): Response {
   c.header("Allow", allowHeader);
   return c.json({ detail: "Method Not Allowed" }, 405);
@@ -242,6 +249,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
   const streamChatFn = deps.streamChatCompletion ?? defaultStreamChatCompletion;
   const logger = deps.logger ?? createLogger({ level: "warn" });
   const telemetry = deps.telemetry ?? new TelemetryCollector();
+  const rateLimitGuard = deps.rateLimitGuard ?? new ProviderRateLimitGuard();
   const metricsEnabled = deps.metrics?.enabled ?? false;
   const metricsAuthToken = (deps.metrics?.authToken ?? "").trim();
 
@@ -341,6 +349,18 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
       .catch((err) => {
         const discoveryMs = Math.round((performance.now() - discoveryStartedAt) * 10) / 10;
         const errorKind = err instanceof LLMClientError ? err.errorKind : "unexpected";
+        if (err instanceof LLMClientError && err.statusCode === 429) {
+          const block = rateLimitGuard.record(provider, err.retryAfterSeconds);
+          if (block) {
+            logger.warn("llm.provider.rate_limited", {
+              provider_id: provider.id,
+              provider_name: provider.name,
+              retry_after_seconds: block.retryAfterSeconds,
+              reason: block.reason,
+              source: "models",
+            });
+          }
+        }
         telemetry.recordModelDiscovery({
           providerId: provider.id,
           providerName: provider.name,
@@ -498,6 +518,20 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
           return c.json({ detail: err.message }, 502);
         }
         throw err;
+      }
+
+      const blocked = rateLimitGuard.check(provider);
+      if (blocked) {
+        logger.warn("llm.provider.rate_limited", {
+          request_id: c.get("requestId") ?? "",
+          provider_id: provider.id,
+          provider_name: provider.name,
+          retry_after_seconds: blocked.retryAfterSeconds,
+          reason: blocked.reason,
+          source: "stream",
+        });
+        c.header("Retry-After", String(blocked.retryAfterSeconds));
+        return c.json({ detail: buildRateLimitMessage(provider, blocked) }, 429);
       }
 
       const clientIp = getClientIp(c, trustProxy, trustedProxyHops);
@@ -765,6 +799,21 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
               reportedUsage,
             });
             if (err instanceof LLMClientError) {
+              let message = err.message;
+              if (err.statusCode === 429) {
+                const block = rateLimitGuard.record(provider, err.retryAfterSeconds);
+                if (block) {
+                  message = buildRateLimitMessage(provider, block);
+                  logger.warn("llm.provider.rate_limited", {
+                    request_id: requestId,
+                    provider_id: provider.id,
+                    provider_name: provider.name,
+                    retry_after_seconds: block.retryAfterSeconds,
+                    reason: block.reason,
+                    source: "stream",
+                  });
+                }
+              }
               logger.warn("llm.stream.error", {
                 request_id: requestId,
                 kind: spec.kind,
@@ -772,9 +821,10 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
                 model,
                 error_kind: errorKind,
                 status_code: err.statusCode ?? undefined,
+                retry_after_seconds: err.retryAfterSeconds ?? undefined,
                 duration_ms: durationMs,
               });
-              await sendEvent({ type: "error", message: err.message });
+              await sendEvent({ type: "error", message });
             } else {
               logger.error("llm.stream.error", {
                 request_id: requestId,
@@ -857,6 +907,15 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
     const staticModels: ModelInfo[] = provider.models.map((id) => ({ id, owned_by: "" }));
     if (!provider.discoverModels) {
       return c.json({ models: staticModels });
+    }
+
+    const blocked = rateLimitGuard.check(provider);
+    if (blocked) {
+      if (staticModels.length > 0) {
+        return c.json({ models: staticModels, warning: buildRateLimitMessage(provider, blocked) });
+      }
+      c.header("Retry-After", String(blocked.retryAfterSeconds));
+      return c.json({ detail: buildRateLimitMessage(provider, blocked) }, 429);
     }
 
     let discovered: ModelInfo[];
