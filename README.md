@@ -8,6 +8,7 @@ A single **Node.js 26 + Hono** server process serves the compiled frontend SPA a
 
 - **Bidirectional Streaming Translation (Two-Pane UI)**
   - Supports automatic source language detection and bidirectional translation across Japanese, English, Simplified Chinese, Traditional Chinese, Korean, French, German, and Spanish (up to 20,000 characters per request).
+  - Supports both manual triggering (`Ctrl / Cmd + Enter`) and an opt-in debounced **Auto-translate** toggle (persisted in `localStorage`, paused during IME composition).
   - Uses context-aware prompts with XML delimiter separation (`<source_text>`, `<previous_translation>`) to preserve tone, politeness, interpersonal distance, and cultural nuance while resisting embedded prompt-injection instructions.
 - **Back-Translation Verification**
   - Streams an auxiliary translation of the generated output back into the original language directly inside the translation card without modifying saved history.
@@ -26,6 +27,9 @@ A single **Node.js 26 + Hono** server process serves the compiled frontend SPA a
 - **Backend-Managed OpenAI-Compatible Providers**
   - Provider endpoints (`base_url`), API keys, and custom HTTP headers are configured exclusively on the backend via `providers.json` (or `LLM_PROVIDERS_FILE` / `LLM_PROVIDERS_JSON`) and are never exposed to frontend clients.
   - Changes to `providers.json` hot-reload automatically without restarting the server.
+- **Usage Telemetry & Structured Logging**
+  - Emits structured NDJSON (or `pretty`) logs with `X-Request-Id` correlation, request latency, time-to-first-token (TTFT), provider health events, and token counts while redacting secrets and omitting user text.
+  - Exposes optional in-memory metrics at `GET /api/metrics` (JSON or Prometheus exposition format via `?format=prometheus`) when `METRICS_ENABLED=true`, with optional Bearer token protection (`METRICS_AUTH_TOKEN`).
 - **Browser-Persisted History (IndexedDB) & Export**
   - Translation records, reasoning output, favorites, and attached Q&A conversations are stored locally in the browser via IndexedDB (synced across tabs), with a collapsible history sidebar (closed by default), search, favorite filtering, restoration, and cleanup actions. The backend is stateless and requires no database.
   - Export currently displayed history records (including attached Q&A transcripts) as `JSON`, `CSV` (UTF-8 BOM with spreadsheet formula-injection neutralization), or `Markdown`.
@@ -114,6 +118,10 @@ Copy `.env.example` to `.env` if needed (`.env` is loaded automatically at serve
 | `RATE_LIMIT_MAX_REQUESTS`       | `60`                       | Maximum `/api/*` upstream requests per IP per window (`0` disables)                             |
 | `MAX_CONCURRENT_STREAMS`        | `10`                       | Maximum active SSE streams across all clients (`0` disables)                                    |
 | `MAX_CONCURRENT_STREAMS_PER_IP` | `3`                        | Maximum active SSE streams per client IP (`0` disables)                                         |
+| `LOG_LEVEL`                     | `info`                     | Structured log verbosity (`debug`, `info`, `warn`, `error`, `silent`)                           |
+| `LOG_FORMAT`                    | `json`                     | Structured log output format (`json` NDJSON or human-readable `pretty`)                         |
+| `METRICS_ENABLED`               | `false`                    | Set `true` to expose `GET /api/metrics` (JSON and Prometheus formats)                           |
+| `METRICS_AUTH_TOKEN`            | _(empty)_                  | Optional Bearer token required for `GET /api/metrics` when `METRICS_ENABLED=true`               |
 | `VITE_BACKEND_ORIGIN`           | `http://127.0.0.1:${PORT}` | Development-only Vite proxy target for `/api/*`                                                 |
 
 ## API Overview
@@ -123,6 +131,7 @@ All API endpoints are mounted under `/api` (both with and without trailing slash
 | Method & Path                           | Description                                                                                         |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | `GET /api/health`                       | Health check (`{"status": "ok"}`)                                                                   |
+| `GET /api/metrics`                      | Telemetry metrics in JSON or Prometheus (`?format=prometheus`) format when `METRICS_ENABLED=true`   |
 | `GET /api/meta`                         | Supported languages, tone presets, and default English Q&A suggestions                              |
 | `GET /api/providers`                    | Read-only public provider metadata (`base_url`, `api_key`, and `extra_headers` are never exposed)   |
 | `GET /api/providers/:providerId/models` | Static and/or upstream-discovered models for a provider                                             |

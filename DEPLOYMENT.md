@@ -149,5 +149,7 @@ Enable `mod_proxy`, `mod_proxy_http`, `mod_headers`, `mod_ssl`, and `mod_setenvi
 ## Verification & Operations
 
 - **Health Check**: Verify the running server with `curl http://127.0.0.1:8000/api/health` (expected response: `{"status":"ok"}`).
+- **Structured Logging**: The server writes NDJSON logs to stdout/stderr by default (`LOG_FORMAT=json`, `LOG_LEVEL=info`), recording request latency, TTFT, provider status, and token counts without logging secrets or user text. Use `LOG_FORMAT=pretty` for human-readable terminal logs.
+- **Metrics Endpoint**: Set `METRICS_ENABLED=true` (and optionally `METRICS_AUTH_TOKEN=<secret>`) to enable `GET /api/metrics` for JSON snapshots or `GET /api/metrics?format=prometheus` for Prometheus scraping (`Authorization: Bearer <secret>` when protected).
 - **Hot-Reloading Providers**: Edits to `providers.json` (or `LLM_PROVIDERS_FILE`) reload automatically without restarting the server.
 - **Rate & Stream Limits**: Tune `RATE_LIMIT_WINDOW_SECONDS`, `RATE_LIMIT_MAX_REQUESTS`, `MAX_CONCURRENT_STREAMS`, and `MAX_CONCURRENT_STREAMS_PER_IP` as documented in [README.md](./README.md#environment-variables).
