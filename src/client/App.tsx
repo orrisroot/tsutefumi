@@ -44,10 +44,7 @@ export function App() {
     if (typeof window === "undefined") return false;
     return localStorage.getItem("translate_theme") === "dark";
   });
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
-    if (typeof window === "undefined") return true;
-    return window.innerWidth >= 1024;
-  });
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   // Metadata & backend health
   const [meta, setMeta] = useState<AppMeta>(DEFAULT_APP_META);
