@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   clearProviderCache,
   loadProviders,
@@ -91,6 +91,19 @@ describe("providerRegistry", () => {
 
       const reloaded = loadProviders({ providersFile: filePath });
       expect(reloaded.map((p) => p.id)).toEqual(["first", "second"]);
+
+      // Keep last-known-good providers across transient JSON syntax errors during non-atomic saves
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        writeFileSync(filePath, "{ invalid-json");
+        const later = new Date(Date.now() + 10000);
+        utimesSync(filePath, later, later);
+
+        const fallback = loadProviders({ providersFile: filePath });
+        expect(fallback.map((p) => p.id)).toEqual(["first", "second"]);
+      } finally {
+        errorSpy.mockRestore();
+      }
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }

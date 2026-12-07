@@ -225,8 +225,19 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     });
   });
 
-  it("rejects disallowed model on curated provider", async () => {
-    const app = createApp({ registry: { providers: TEST_PROVIDERS } });
+  it("rejects disallowed model on curated and discover-only providers", async () => {
+    const mockFetchModels = vi.fn(async () => [
+      { id: "qwen3-translate", owned_by: "local" },
+      { id: "gemma-3-local", owned_by: "local" },
+    ]);
+    const mockStream = vi.fn(async function* (): AsyncGenerator<StreamEvent> {
+      yield { kind: "content", text: "Hello" };
+    });
+    const app = createApp({
+      registry: { providers: TEST_PROVIDERS },
+      fetchModels: mockFetchModels,
+      streamChatCompletion: mockStream,
+    });
 
     const res = await app.request("/api/translate/stream/", {
       method: "POST",
@@ -244,6 +255,70 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     expect(res.status).toBe(400);
     const body = (await res.json()) as { detail: string };
     expect(body.detail).toContain("not allowed");
+
+    // Discover-enabled provider with allow_custom_model=false lazily validates non-default models
+    const disallowedDiscovered = await app.request("/api/translate/stream/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "local-lm",
+        model: "unlisted-expensive-model",
+        source_text: "こんにちは",
+        source_lang: "ja",
+        target_lang: "en",
+        tone: "standard",
+      }),
+    });
+    expect(disallowedDiscovered.status).toBe(400);
+    expect(mockFetchModels).toHaveBeenCalledTimes(1);
+
+    // Discovered model is allowed using cached discovery list without re-fetching
+    const allowedDiscovered = await app.request("/api/translate/stream/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "local-lm",
+        model: "gemma-3-local",
+        source_text: "こんにちは",
+        source_lang: "ja",
+        target_lang: "en",
+        tone: "standard",
+      }),
+    });
+    expect(allowedDiscovered.status).toBe(200);
+    await allowedDiscovered.text();
+    expect(mockFetchModels).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns 405 Method Not Allowed with Allow headers for unsupported methods on defined routes", async () => {
+    const app = createApp({
+      registry: { providers: TEST_PROVIDERS },
+      metrics: { enabled: false },
+    });
+
+    const badHealth = await app.request("/api/health", { method: "POST" });
+    expect(badHealth.status).toBe(405);
+    expect(badHealth.headers.get("allow")).toBe("GET, HEAD");
+
+    const badTranslate = await app.request("/api/translate/stream", { method: "GET" });
+    expect(badTranslate.status).toBe(405);
+    expect(badTranslate.headers.get("allow")).toBe("POST");
+
+    const badFormat = await app.request("/api/format/stream", { method: "DELETE" });
+    expect(badFormat.status).toBe(405);
+    expect(badFormat.headers.get("allow")).toBe("POST");
+
+    // Disabled /api/metrics stays hidden (404) even on unsupported methods
+    const disabledMetrics = await app.request("/api/metrics", { method: "POST" });
+    expect(disabledMetrics.status).toBe(404);
+
+    const enabledApp = createApp({
+      registry: { providers: TEST_PROVIDERS },
+      metrics: { enabled: true },
+    });
+    const badMetrics = await enabledApp.request("/api/metrics", { method: "POST" });
+    expect(badMetrics.status).toBe(405);
+    expect(badMetrics.headers.get("allow")).toBe("GET, HEAD");
   });
 
   it("handles promote_to_reasoning events", async () => {
@@ -774,6 +849,10 @@ describe("Single-server static frontend & SPA fallback", () => {
       const traversal2 = await app.request("/%2e%2e/providers.json");
       expect(traversal2.status).toBe(404);
       expect(await traversal2.text()).not.toContain("do-not-leak");
+
+      const traversal3 = await app.request("/%5c..%5cproviders.json");
+      expect(traversal3.status).toBe(400);
+      expect(await traversal3.text()).not.toContain("do-not-leak");
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }

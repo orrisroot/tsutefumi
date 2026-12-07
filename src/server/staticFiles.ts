@@ -69,6 +69,7 @@ async function serveFile(c: Context, filePath: string, cacheControl: string): Pr
   }
 
   const body = await readFile(filePath);
+  headers["Content-Length"] = String(body.byteLength);
   return new Response(body, { status: 200, headers });
 }
 
@@ -101,8 +102,8 @@ export function createStaticSpaHandler(staticDir: string) {
       return c.text("Bad Request", 400);
     }
 
-    // Reject null bytes or raw parent-directory traversal attempts explicitly
-    if (decodedPath.includes("\0")) {
+    // Reject null bytes, Windows backslashes, or raw parent-directory traversal attempts explicitly
+    if (decodedPath.includes("\0") || decodedPath.includes("\\")) {
       return c.text("Bad Request", 400);
     }
 

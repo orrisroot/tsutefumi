@@ -121,6 +121,7 @@ Copy `.env.example` to `.env` if needed (`.env` is loaded automatically at serve
 | `CORS_ALLOWED_ORIGINS`          | _(empty)_                  | Comma-separated allowed origins for `/api/*` when serving the frontend from a different origin  |
 | `CORS_ALLOW_ALL_ORIGINS`        | `false`                    | Set `true` to allow all CORS origins on `/api/*`                                                |
 | `TRUST_PROXY`                   | `false`                    | Set `true` behind a trusted reverse proxy so per-IP limits read `X-Forwarded-For` / `X-Real-IP` |
+| `TRUST_PROXY_HOPS`              | `1`                        | Number of trusted reverse proxies in front of TsuteFumi (selects rightmost untrusted XFF IP)    |
 | `RATE_LIMIT_WINDOW_SECONDS`     | `60`                       | Fixed window duration in seconds for per-IP API rate limiting                                   |
 | `RATE_LIMIT_MAX_REQUESTS`       | `60`                       | Maximum `/api/*` upstream requests per IP per window (`0` disables)                             |
 | `MAX_CONCURRENT_STREAMS`        | `10`                       | Maximum active SSE streams across all clients (`0` disables)                                    |

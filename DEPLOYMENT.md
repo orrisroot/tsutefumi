@@ -89,7 +89,9 @@ Container configuration notes:
 
 ## HTTPS Reverse Proxy
 
-Because `/api/translate/stream`, `/api/qa/stream`, and `/api/format/stream` use Server-Sent Events (SSE), disable proxy response buffering and set a generous upstream read timeout (`600s`) so streamed tokens flush immediately. Also set `TRUST_PROXY=true` on the TsuteFumi server when running behind a trusted reverse proxy.
+Because `/api/translate/stream`, `/api/qa/stream`, and `/api/format/stream` use Server-Sent Events (SSE), disable proxy response buffering and set a generous upstream read timeout (`600s`) so streamed tokens flush immediately. Also set `TRUST_PROXY=true` on the TsuteFumi server when running behind a trusted reverse proxy, preserve the incoming `Host` header, and set `TRUST_PROXY_HOPS` if more than one trusted proxy sits in front of TsuteFumi.
+
+> **Access Control Note:** TsuteFumi does not include built-in user authentication. Before exposing an instance on the public internet, enforce authentication at the reverse proxy or network layer (for example Basic Auth, OAuth2 Proxy, Tailscale, or Cloudflare Access) so unauthorized visitors cannot consume backend LLM capacity or API keys configured in `providers.json`.
 
 ### Caddy
 
@@ -108,6 +110,8 @@ server {
 
     ssl_certificate     /etc/ssl/certs/translate.example.com.crt;
     ssl_certificate_key /etc/ssl/private/translate.example.com.key;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
 
     location / {
         proxy_pass http://127.0.0.1:8000;
@@ -136,6 +140,7 @@ Enable `mod_proxy`, `mod_proxy_http`, `mod_headers`, `mod_ssl`, and `mod_setenvi
     SSLCertificateKeyFile /etc/ssl/private/translate.example.com.key
 
     ProxyPreserveHost On
+    Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
     RequestHeader set X-Forwarded-Proto "https"
 
     # Prevent output compression buffering on SSE streaming endpoints

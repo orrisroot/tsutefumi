@@ -257,25 +257,20 @@ export function parseProviderEntries(rawData: unknown): ProviderConfig[] {
   return providers;
 }
 
-interface FileCache {
-  path: string | null;
-  mtimeMs: number | null;
-  size: number | null;
-  providers: ProviderConfig[] | null;
+interface FileCacheEntry {
+  mtimeMs: number;
+  size: number;
+  providers: ProviderConfig[];
 }
 
-const fileCache: FileCache = {
-  path: null,
-  mtimeMs: null,
-  size: null,
-  providers: null,
-};
+const fileCaches = new Map<string, FileCacheEntry>();
 
-export function clearProviderCache(): void {
-  fileCache.path = null;
-  fileCache.mtimeMs = null;
-  fileCache.size = null;
-  fileCache.providers = null;
+export function clearProviderCache(filePath?: string): void {
+  if (filePath) {
+    fileCaches.delete(filePath);
+    return;
+  }
+  fileCaches.clear();
 }
 
 /**
@@ -313,19 +308,13 @@ export function loadProviders(options: ProviderRegistryOptions): ProviderConfig[
     mtimeMs = stat.mtimeMs;
     size = stat.size;
   } catch {
-    if (fileCache.path === filePath) {
-      clearProviderCache();
-    }
+    fileCaches.delete(filePath);
     return [];
   }
 
-  if (
-    fileCache.path === filePath &&
-    fileCache.mtimeMs === mtimeMs &&
-    fileCache.size === size &&
-    fileCache.providers !== null
-  ) {
-    return [...fileCache.providers];
+  const cached = fileCaches.get(filePath);
+  if (cached && cached.mtimeMs === mtimeMs && cached.size === size) {
+    return [...cached.providers];
   }
 
   let raw: unknown;
@@ -333,14 +322,15 @@ export function loadProviders(options: ProviderRegistryOptions): ProviderConfig[
     raw = JSON.parse(readFileSync(filePath, "utf-8"));
   } catch (err) {
     console.error(`Failed to read LLM providers file ${filePath}:`, err);
+    // Keep last-known-good providers across transient non-atomic editor saves.
+    if (cached) {
+      return [...cached.providers];
+    }
     return [];
   }
 
   const parsed = parseProviderEntries(raw);
-  fileCache.path = filePath;
-  fileCache.mtimeMs = mtimeMs;
-  fileCache.size = size;
-  fileCache.providers = parsed;
+  fileCaches.set(filePath, { mtimeMs, size, providers: parsed });
   return [...parsed];
 }
 
@@ -363,6 +353,7 @@ export function resolveProviderAndModel(
   options: ProviderRegistryOptions,
   providerId?: string | null,
   requestedModel = "",
+  discoveredModels?: ReadonlySet<string> | null,
 ): { provider: ProviderConfig; model: string } {
   const pid = (providerId ?? "").trim() || null;
   const provider = getProvider(options, pid);
@@ -386,15 +377,25 @@ export function resolveProviderAndModel(
     );
   }
 
-  if (
-    provider.models.length > 0 &&
-    !provider.discoverModels &&
-    !provider.allowCustomModel &&
-    !provider.models.includes(model)
-  ) {
-    throw new ProviderResolutionError(
-      `Model "${model}" is not allowed for provider "${provider.name}".`,
-    );
+  if (!provider.allowCustomModel) {
+    const allowedModels = new Set<string>(provider.models);
+    if (provider.defaultModel) {
+      allowedModels.add(provider.defaultModel);
+    }
+    if (discoveredModels) {
+      for (const id of discoveredModels) {
+        allowedModels.add(id);
+      }
+    }
+
+    const shouldEnforceStatic = !provider.discoverModels && provider.models.length > 0;
+    const shouldEnforceDiscovered = provider.discoverModels && discoveredModels != null;
+
+    if ((shouldEnforceStatic || shouldEnforceDiscovered) && !allowedModels.has(model)) {
+      throw new ProviderResolutionError(
+        `Model "${model}" is not allowed for provider "${provider.name}".`,
+      );
+    }
   }
 
   return { provider, model };
