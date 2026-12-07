@@ -1,6 +1,6 @@
 # TsuteFumi
 
-**TsuteFumi** is a web-based contextual translation workspace powered by **backend-managed, OpenAI-compatible LLM providers**. It provides bidirectional streaming translation, tone and style customization, scoped follow-up Q&A chat, reasoning-model output separation, frontend UI internationalization, and browser-persisted translation history (IndexedDB).
+**TsuteFumi** is a web-based contextual translation workspace powered by **backend-managed, OpenAI-compatible LLM providers**. It provides bidirectional streaming translation, auxiliary back-translation, tone and style customization, scoped follow-up Q&A with inline selection actions, browser text-to-speech, reasoning-model output separation, frontend UI internationalization, and browser-persisted translation history (IndexedDB) with export support.
 
 A single **Node.js 26 + Hono** server process serves the compiled frontend SPA at `/` and the backend API at `/api/*` on the same hostname and port. Both the frontend (`dist/client/`) and backend (`dist/server/index.mjs`) are bundled at build time, so production deployments need only `dist/` and `providers.json`.
 
@@ -9,21 +9,28 @@ A single **Node.js 26 + Hono** server process serves the compiled frontend SPA a
 - **Bidirectional Streaming Translation (Two-Pane UI)**
   - Supports automatic source language detection and bidirectional translation across Japanese, English, Simplified Chinese, Traditional Chinese, Korean, French, German, and Spanish (up to 20,000 characters per request).
   - Uses context-aware prompts with XML delimiter separation (`<source_text>`, `<previous_translation>`) to preserve tone, politeness, interpersonal distance, and cultural nuance while resisting embedded prompt-injection instructions.
+- **Back-Translation Verification**
+  - Streams an auxiliary translation of the generated output back into the original language directly inside the translation card without modifying saved history.
+  - Infers a default target language from source-text script when `auto` detection is active and allows switching the back-translation target language on demand.
 - **Tone & Style Adaptation**
   - Switch between presets (`Standard`, `Casual`, `Polite`, `Business`, `Concise`, `Native`) or supply free-form style instructions (up to 1,000 characters) to re-translate with one click.
-- **Scoped Follow-up Q&A Chat**
+- **Scoped Follow-up Q&A Chat & Inline Selection Actions**
   - Ask follow-up questions directly below the translation while preserving context (source text, translated output, selected tone, and up to the latest 12 context messages).
+  - Highlight any phrase in the translated output to open a floating toolbar with one-click actions to request alternative phrasings, explain nuance, or prefill a scoped Q&A question referencing that excerpt.
   - Enforces a translation-only scope policy and prompt-injection defense in the system prompt, plus input limits (`1,000`-character questions, `8,000`-character past messages) and optional per-provider completion caps (`qa_max_tokens`, falling back to `max_tokens`).
   - Supports Markdown formatting (including tables) and streaming responses.
+- **Browser Text-to-Speech (TTS)**
+  - Reads source text, translated output, and back-translations aloud using the browser Web Speech API (`speechSynthesis`) with automatic BCP 47 language resolution, local-voice preference, and sentence-boundary chunking for long text. Controls hide automatically in unsupported browsers.
 - **Reasoning Model Support**
   - Separates `reasoning_content` / `reasoning` deltas as well as `<think>...</think>` / `<thought>...</thought>` blocks (including prefilled templates emitting only a closing tag) from the output text and renders them in a collapsible disclosure panel.
 - **Backend-Managed OpenAI-Compatible Providers**
   - Provider endpoints (`base_url`), API keys, and custom HTTP headers are configured exclusively on the backend via `providers.json` (or `LLM_PROVIDERS_FILE` / `LLM_PROVIDERS_JSON`) and are never exposed to frontend clients.
   - Changes to `providers.json` hot-reload automatically without restarting the server.
-- **Browser-Persisted History (IndexedDB)**
-  - Translation records, reasoning output, favorites, and attached Q&A conversations are stored locally in the browser via IndexedDB (synced across tabs), with search, favorite filtering, restoration, and cleanup actions. The backend is stateless and requires no database.
-- **Internationalized UI (Frontend Locale Files)**
-  - Switch between English (`en`) and Japanese (`ja`) from the header (auto-detected from browser language and persisted in `localStorage`).
+- **Browser-Persisted History (IndexedDB) & Export**
+  - Translation records, reasoning output, favorites, and attached Q&A conversations are stored locally in the browser via IndexedDB (synced across tabs), with a collapsible history sidebar (closed by default), search, favorite filtering, restoration, and cleanup actions. The backend is stateless and requires no database.
+  - Export currently displayed history records (including attached Q&A transcripts) as `JSON`, `CSV` (UTF-8 BOM with spreadsheet formula-injection neutralization), or `Markdown`.
+- **Internationalized UI & Theming**
+  - Switch between English (`en`) and Japanese (`ja`) from the header (auto-detected from browser language and persisted in `localStorage`) and toggle light or dark mode with matching responsive washi-and-watercolor backdrop assets (`src/client/assets/`).
   - Locale files reside in `src/client/i18n/locales/` (`en.json`, `ja.json`). Backend system and error responses are always in English, while Q&A prompts receive the active UI display language (`ui_lang`).
 
 ## Tech Stack
@@ -272,6 +279,22 @@ npm test
 # Full production build (dist/client + dist/server/index.mjs)
 npm run build
 ```
+
+## Changelog
+
+### [0.1.0] - 2026-12-07
+
+#### Added
+
+- Initial TsuteFumi single-server contextual translation workspace (Node.js 26 + Hono backend and React 19 + Vite 8 + Tailwind CSS v4 frontend).
+- Bidirectional streaming translation across 9 language options (including auto-detection), tone presets, custom style instructions, and scoped follow-up Q&A chat.
+- Backend-managed OpenAI-compatible provider registry with hot-reloading, model discovery, rate limiting, concurrent stream caps, and CSP security headers.
+- Browser-persisted translation and Q&A history via IndexedDB with cross-tab synchronization, search, and favorite filtering.
+- English and Japanese UI localization and footer metadata links (version, license, GitHub repository, and issues).
+
+#### Fixed
+
+- Prevented empty responses with reasoning models by leaving completion token caps unset unless explicitly configured and handling prefilled reasoning blocks cleanly.
 
 ## License
 
