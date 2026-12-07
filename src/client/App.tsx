@@ -18,6 +18,7 @@ import type {
   TranslateStreamResult,
   TranslationHistoryRecord,
 } from "./types";
+import { resolveBackTranslationTargetLang } from "./utils/languageDetect";
 
 const STORAGE_PROVIDER_KEY = "translate_selected_provider_id";
 const STORAGE_MODEL_PREFIX = "translate_selected_model:";
@@ -70,6 +71,14 @@ export function App() {
   const [isTranslating, setIsTranslating] = useState(false);
   const [translateError, setTranslateError] = useState<string | null>(null);
 
+  // Auxiliary back-translation verification state (not saved to history)
+  const [backTranslateOpen, setBackTranslateOpen] = useState(false);
+  const [backTranslateLang, setBackTranslateLang] = useState("ja");
+  const [backTranslatedText, setBackTranslatedText] = useState("");
+  const [backTranslateReasoning, setBackTranslateReasoning] = useState("");
+  const [isBackTranslating, setIsBackTranslating] = useState(false);
+  const [backTranslateError, setBackTranslateError] = useState<string | null>(null);
+
   // Current history & Q&A state
   const [currentHistory, setCurrentHistory] = useState<TranslationHistoryRecord | null>(null);
   const [qaMessages, setQaMessages] = useState<QAMessage[]>([]);
@@ -87,6 +96,7 @@ export function App() {
   const [onlyFavorites, setOnlyFavorites] = useState(false);
 
   const translateAbortRef = useRef<AbortController | null>(null);
+  const backTranslateAbortRef = useRef<AbortController | null>(null);
   const qaAbortRef = useRef<AbortController | null>(null);
   const qaInputRef = useRef<HTMLTextAreaElement | null>(null);
   const modelFetchSeqRef = useRef(0);
@@ -282,6 +292,7 @@ export function App() {
       const prevTranslation = options?.usePreviousTranslation ? translatedText : "";
 
       translateAbortRef.current?.abort();
+      backTranslateAbortRef.current?.abort();
       const controller = new AbortController();
       translateAbortRef.current = controller;
 
@@ -289,6 +300,11 @@ export function App() {
       setTranslateError(null);
       setTranslatedText("");
       setReasoningText("");
+      setBackTranslateOpen(false);
+      setBackTranslatedText("");
+      setBackTranslateReasoning("");
+      setBackTranslateError(null);
+      setIsBackTranslating(false);
 
       const shouldReuseHistory =
         !options?.saveAsNew &&
@@ -425,8 +441,137 @@ export function App() {
     });
   };
 
+  const resetBackTranslation = useCallback(() => {
+    backTranslateAbortRef.current?.abort();
+    backTranslateAbortRef.current = null;
+    setBackTranslateOpen(false);
+    setBackTranslatedText("");
+    setBackTranslateReasoning("");
+    setBackTranslateError(null);
+    setIsBackTranslating(false);
+  }, []);
+
+  const executeBackTranslation = useCallback(
+    async (overrideLang?: string) => {
+      const trimmedTranslated = translatedText.trim();
+      if (!trimmedTranslated) return;
+
+      const langToUse =
+        overrideLang ??
+        resolveBackTranslationTargetLang({
+          sourceLang,
+          targetLang,
+          sourceText,
+          uiLocale: locale,
+        });
+      setBackTranslateLang(langToUse);
+      setBackTranslateOpen(true);
+
+      if (!activeProvider) {
+        setBackTranslateError(messagesRef.current.app.noProvidersTranslateError);
+        return;
+      }
+
+      backTranslateAbortRef.current?.abort();
+      const controller = new AbortController();
+      backTranslateAbortRef.current = controller;
+
+      setIsBackTranslating(true);
+      setBackTranslateError(null);
+      setBackTranslatedText("");
+      setBackTranslateReasoning("");
+
+      let localContent = "";
+      let localReasoning = "";
+
+      try {
+        await api.streamTranslate(
+          {
+            provider_id: activeProvider.id,
+            model: selectedModel || activeProvider.default_model,
+            source_text: translatedText,
+            source_lang: targetLang,
+            target_lang: langToUse,
+            tone: "standard",
+            custom_instruction: "",
+            previous_translation: "",
+          },
+          (event) => {
+            switch (event.type) {
+              case "reasoning":
+                localReasoning += event.delta;
+                setBackTranslateReasoning(localReasoning);
+                break;
+              case "promote_to_reasoning":
+                localReasoning += localContent + event.delta;
+                localContent = "";
+                setBackTranslateReasoning(localReasoning);
+                setBackTranslatedText("");
+                break;
+              case "content":
+                localContent += event.delta;
+                setBackTranslatedText(localContent);
+                break;
+              case "done":
+                setBackTranslatedText(event.result.translated_text);
+                setBackTranslateReasoning(event.result.reasoning_text);
+                break;
+              case "error":
+                setBackTranslateError(event.message);
+                break;
+            }
+          },
+          controller.signal,
+        );
+      } catch (err) {
+        if (!(err instanceof DOMException && err.name === "AbortError")) {
+          setBackTranslateError(
+            err instanceof Error
+              ? err.message
+              : messagesRef.current.workspace.backTranslateErrorFallback,
+          );
+        }
+      } finally {
+        setIsBackTranslating(false);
+        if (backTranslateAbortRef.current === controller) {
+          backTranslateAbortRef.current = null;
+        }
+      }
+    },
+    [translatedText, sourceLang, targetLang, sourceText, locale, activeProvider, selectedModel],
+  );
+
+  const handleToggleBackTranslate = () => {
+    if (backTranslateOpen) {
+      backTranslateAbortRef.current?.abort();
+      setBackTranslateOpen(false);
+      return;
+    }
+
+    const defaultLang = resolveBackTranslationTargetLang({
+      sourceLang,
+      targetLang,
+      sourceText,
+      uiLocale: locale,
+    });
+    setBackTranslateLang(defaultLang);
+    setBackTranslateOpen(true);
+
+    if (!backTranslatedText.trim() && !isBackTranslating) {
+      void executeBackTranslation(defaultLang);
+    }
+  };
+
+  const handleBackTranslateLangChange = (nextLang: string) => {
+    setBackTranslateLang(nextLang);
+    if (translatedText.trim()) {
+      void executeBackTranslation(nextLang);
+    }
+  };
+
   const handleSwapLanguages = () => {
     if (isTranslating) return;
+    resetBackTranslation();
     const prevSource = sourceLang;
     const prevTarget = targetLang;
     const nextSource = prevTarget;
@@ -448,6 +593,7 @@ export function App() {
   const handleNewTranslation = () => {
     translateAbortRef.current?.abort();
     qaAbortRef.current?.abort();
+    resetBackTranslation();
     setSourceText("");
     setTranslatedText("");
     setReasoningText("");
@@ -462,6 +608,7 @@ export function App() {
   const handleSelectHistory = async (id: string) => {
     translateAbortRef.current?.abort();
     qaAbortRef.current?.abort();
+    resetBackTranslation();
     setTranslateError(null);
     setQaError(null);
     try {
@@ -904,6 +1051,12 @@ export function App() {
                 hasHistory={currentHistory !== null}
                 activeModelLabel={activeModelLabel}
                 error={translateError}
+                backTranslateOpen={backTranslateOpen}
+                backTranslateLang={backTranslateLang}
+                backTranslatedText={backTranslatedText}
+                backTranslateReasoning={backTranslateReasoning}
+                isBackTranslating={isBackTranslating}
+                backTranslateError={backTranslateError}
                 onSourceLangChange={setSourceLang}
                 onTargetLangChange={setTargetLang}
                 onSwapLanguages={handleSwapLanguages}
@@ -923,6 +1076,11 @@ export function App() {
                 onFocusQA={handleFocusQA}
                 onAskSelection={handleAskSelection}
                 onPrefillSelectionQA={handlePrefillSelectionQA}
+                onToggleBackTranslate={handleToggleBackTranslate}
+                onBackTranslateLangChange={handleBackTranslateLangChange}
+                onRunBackTranslate={() => void executeBackTranslation(backTranslateLang)}
+                onStopBackTranslate={() => backTranslateAbortRef.current?.abort()}
+                onCloseBackTranslate={resetBackTranslation}
               />
 
               {/* Follow-up Q&A Panel */}
