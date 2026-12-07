@@ -41,7 +41,7 @@ export function ProviderModelSelector({
 
   if (variant === "mobile") {
     return (
-      <div className="flex flex-col gap-1.5 rounded-xl border border-slate-200/80 bg-white/85 p-2.5 text-xs backdrop-blur-md sm:flex-row sm:items-center sm:gap-2 md:hidden dark:border-slate-800/85 dark:bg-slate-900/82">
+      <div className="flex flex-col gap-1.5 rounded-xl border border-slate-200/75 bg-white/65 p-2.5 text-xs backdrop-blur-xs sm:flex-row sm:items-center sm:gap-2 md:hidden dark:border-slate-800/80 dark:bg-slate-900/65">
         <div className="flex items-center gap-2 sm:min-w-0 sm:flex-1">
           <Server className="h-3.5 w-3.5 shrink-0 text-teal-600 dark:text-teal-400" />
           <select

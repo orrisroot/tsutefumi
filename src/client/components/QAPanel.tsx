@@ -117,7 +117,7 @@ export function QAPanel({
   const exchangeCount = Math.ceil(messages.length / 2);
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white/84 shadow-sm backdrop-blur-md dark:border-slate-800/85 dark:bg-slate-900/80">
+    <section className="overflow-hidden rounded-2xl border border-slate-200/75 bg-white/60 shadow-sm backdrop-blur-xs dark:border-slate-800/80 dark:bg-slate-900/60">
       {/* Header */}
       <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 px-3.5 py-2 dark:border-slate-800">
         <button
@@ -171,7 +171,7 @@ export function QAPanel({
       {expanded && (
         <div className="p-3">
           {!historyId ? (
-            <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-3 py-2.5 text-center dark:border-slate-800 dark:bg-slate-950/40">
+            <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-xl border border-dashed border-slate-200/80 bg-slate-50/40 px-3 py-2.5 text-center dark:border-slate-800 dark:bg-slate-950/25">
               <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
                 {qa.emptyTitle}
               </p>
@@ -206,7 +206,7 @@ export function QAPanel({
 
               {/* Messages */}
               {(messages.length > 0 || isStreaming) && (
-                <div className="max-h-[460px] space-y-3 overflow-y-auto rounded-xl bg-slate-50/70 p-3.5 dark:bg-slate-950/45">
+                <div className="max-h-[460px] space-y-3 overflow-y-auto rounded-xl bg-slate-50/45 p-3.5 dark:bg-slate-950/30">
                   {messages.map((msg) =>
                     msg.role === "user" ? (
                       <div key={msg.id} className="flex justify-end">
@@ -320,7 +320,7 @@ export function QAPanel({
                     }}
                     disabled={isStreaming}
                     placeholder={qa.inputPlaceholder}
-                    className="min-h-[46px] flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-emerald-400 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-100 dark:focus:bg-slate-900"
+                    className="min-h-[46px] flex-1 resize-none rounded-xl border border-slate-200/90 bg-white/65 px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-emerald-400 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800/55 dark:text-slate-100 dark:focus:bg-slate-900"
                   />
 
                   {isStreaming ? (

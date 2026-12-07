@@ -63,7 +63,7 @@ export function BackTranslationPanel({
   };
 
   return (
-    <div className="border-t border-emerald-200/70 bg-emerald-50/35 px-3.5 py-2.5 dark:border-emerald-900/50 dark:bg-emerald-950/20">
+    <div className="border-t border-emerald-200/70 bg-emerald-50/25 px-3.5 py-2.5 dark:border-emerald-900/50 dark:bg-emerald-950/20">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
@@ -184,7 +184,7 @@ export function BackTranslationPanel({
             {backTranslateError}
           </div>
         ) : backTranslatedText ? (
-          <div className="rounded-xl border border-emerald-200/60 bg-white/80 px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-slate-800 dark:border-emerald-900/40 dark:bg-slate-900/65 dark:text-slate-100">
+          <div className="rounded-xl border border-emerald-200/60 bg-white/65 px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-slate-800 dark:border-emerald-900/40 dark:bg-slate-900/55 dark:text-slate-100">
             {backTranslatedText}
             {isBackTranslating && (
               <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse rounded-xs bg-emerald-500 align-middle" />

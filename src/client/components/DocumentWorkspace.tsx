@@ -133,7 +133,7 @@ export function DocumentWorkspace({
             className={`flex min-h-[clamp(220px,42dvh,300px)] flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-6 text-center transition-colors ${
               isDragging
                 ? "border-emerald-400 bg-emerald-50/70 dark:border-emerald-500 dark:bg-emerald-950/35"
-                : "border-slate-200 bg-slate-50/55 hover:border-emerald-300 dark:border-slate-700/80 dark:bg-slate-950/30 dark:hover:border-emerald-700"
+                : "border-slate-200/80 bg-slate-50/30 hover:border-emerald-300 dark:border-slate-700/80 dark:bg-slate-950/20 dark:hover:border-emerald-700"
             }`}
           >
             {isParsing ? (
@@ -190,7 +190,7 @@ export function DocumentWorkspace({
       ) : (
         <div className="space-y-3">
           {/* Loaded document header & actions */}
-          <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/75 p-3 md:flex-row md:items-center md:justify-between dark:border-slate-800 dark:bg-slate-950/35">
+          <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200/75 bg-slate-50/40 p-3 md:flex-row md:items-center md:justify-between dark:border-slate-800 dark:bg-slate-950/25">
             <div className="flex min-w-0 items-start gap-2.5">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/80 dark:bg-emerald-950/60 dark:text-emerald-400 dark:ring-emerald-800/70">
                 <FileText className="h-4.5 w-4.5" />
@@ -350,8 +350,8 @@ export function DocumentWorkspace({
 
           {/* Side-by-side Source & Translated Previews */}
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <div className="flex flex-col overflow-hidden rounded-xl border border-slate-200/80 bg-white/75 dark:border-slate-800 dark:bg-slate-900/60">
-              <div className="flex items-center justify-between border-b border-slate-200/70 bg-slate-50/70 px-3 py-2 text-[11px] font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-300">
+            <div className="flex flex-col overflow-hidden rounded-xl border border-slate-200/75 bg-white/50 dark:border-slate-800 dark:bg-slate-900/45">
+              <div className="flex items-center justify-between border-b border-slate-200/70 bg-slate-50/45 px-3 py-2 text-[11px] font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300">
                 <span>{d.sourcePreviewTitle}</span>
                 <span className="font-normal text-slate-400 tabular-nums">
                   {interpolate(d.statsChars, { count: formatNumber(doc.sourcePreview.length) })}
@@ -362,8 +362,8 @@ export function DocumentWorkspace({
               </pre>
             </div>
 
-            <div className="flex flex-col overflow-hidden rounded-xl border border-slate-200/80 bg-slate-50/45 dark:border-slate-800 dark:bg-slate-950/35">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-200/70 bg-slate-50/70 px-3 py-2 text-[11px] font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-300">
+            <div className="flex flex-col overflow-hidden rounded-xl border border-slate-200/75 bg-slate-50/30 dark:border-slate-800 dark:bg-slate-950/25">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-200/70 bg-slate-50/45 px-3 py-2 text-[11px] font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300">
                 <span>{d.translatedPreviewTitle}</span>
                 <div className="flex items-center gap-1.5">
                   {canOpenInTextWorkspace && !isTranslating && (

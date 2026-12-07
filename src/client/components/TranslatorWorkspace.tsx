@@ -217,9 +217,9 @@ export function TranslatorWorkspace({
   const busy = translation.isStreaming || doc.isTranslating;
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white/84 shadow-sm backdrop-blur-md dark:border-slate-800/85 dark:bg-slate-900/80">
+    <section className="overflow-hidden rounded-2xl border border-slate-200/75 bg-white/60 shadow-sm backdrop-blur-xs dark:border-slate-800/80 dark:bg-slate-900/60">
       {/* Unified Mode & Language Bar */}
-      <div className="@container border-b border-slate-200/80 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-900/60">
+      <div className="@container border-b border-slate-200/70 bg-slate-50/35 dark:border-slate-800/80 dark:bg-slate-900/35">
         <div className="flex flex-col gap-2 px-3 py-2 @3xl:flex-row @3xl:items-center @3xl:justify-between @6xl:grid @6xl:grid-cols-[1fr_auto_1fr]">
           {/* Left: Mode switcher + Source language */}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
@@ -545,7 +545,7 @@ export function TranslatorWorkspace({
             </div>
 
             {/* Right: Target Translation Pane */}
-            <div className="@container flex min-h-[220px] flex-col bg-slate-50/45 p-3.5 md:min-h-[clamp(240px,46dvh,340px)] dark:bg-slate-950/35">
+            <div className="@container flex min-h-[220px] flex-col bg-slate-50/30 p-3.5 md:min-h-[clamp(240px,46dvh,340px)] dark:bg-slate-950/25">
               <div ref={translatedAreaRef} className="relative flex-1">
                 {/* Thinking model reasoning disclosure (cleanly separated from translation body) */}
                 <ThinkingDisclosure
