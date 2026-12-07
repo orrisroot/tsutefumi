@@ -56,7 +56,15 @@
     "retranslate": "再翻訳",
     "qaButton": "質疑",
     "copied": "コピー済み",
-    "copy": "コピー"
+    "copy": "コピー",
+    "selectionToolbarAria": "選択した訳文へのアクション",
+    "selectionAlternatives": "言い換え案",
+    "selectionExplain": "ニュアンス解説",
+    "selectionAsk": "質疑に入力",
+    "selectionAlternativesPrompt": "訳文の「{excerpt}」について、ニュアンスや丁寧さの異なる言い換え案を3つ提案してください。",
+    "selectionExplainPrompt": "訳文で「{excerpt}」という表現を選んだ理由やニュアンス、原文との対応を解説してください。",
+    "selectionAskPrefix": "訳文の「{excerpt}」について：",
+    "selectionHint": "ヒント：訳文の一部をドラッグ選択すると、言い換え案やニュアンスをすぐ質問できます。"
   },
   "toneBar": {
     "label": "トーン調整",

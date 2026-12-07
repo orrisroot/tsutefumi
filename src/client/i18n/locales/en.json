@@ -56,7 +56,15 @@
     "retranslate": "Retranslate",
     "qaButton": "Q&A",
     "copied": "Copied",
-    "copy": "Copy"
+    "copy": "Copy",
+    "selectionToolbarAria": "Actions for selected translation text",
+    "selectionAlternatives": "Alternatives",
+    "selectionExplain": "Explain nuance",
+    "selectionAsk": "Ask Q&A",
+    "selectionAlternativesPrompt": "Suggest 3 alternative phrasings for \"{excerpt}\" in this translation, comparing their nuances and formality.",
+    "selectionExplainPrompt": "Explain why \"{excerpt}\" was chosen in this translation, including its nuance and how it maps to the source text.",
+    "selectionAskPrefix": "Regarding \"{excerpt}\" in the translation: ",
+    "selectionHint": "Tip: highlight a phrase in the translation for alternatives or nuance Q&A."
   },
   "toneBar": {
     "label": "Tone",

@@ -42,6 +42,7 @@ interface QAPanelProps {
   streamingAnswer: string;
   streamingReasoning: string;
   error: string | null;
+  draftQuestion?: { id: number; text: string } | null;
   onSendQuestion: (question: string) => void;
   onStopStreaming: () => void;
   onClearQA: () => void;
@@ -56,6 +57,7 @@ export function QAPanel({
   streamingAnswer,
   streamingReasoning,
   error,
+  draftQuestion,
   onSendQuestion,
   onStopStreaming,
   onClearQA,
@@ -65,9 +67,31 @@ export function QAPanel({
   const [expanded, setExpanded] = useState(true);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const lastDraftIdRef = useRef<number | null>(null);
   const { messages: i18nMessages, formatNumber } = useI18n();
   const qa = i18nMessages.qa;
   const w = i18nMessages.workspace;
+
+  useEffect(() => {
+    if (isStreaming) {
+      setExpanded(true);
+    }
+  }, [isStreaming]);
+
+  useEffect(() => {
+    if (!draftQuestion || draftQuestion.id === lastDraftIdRef.current) return;
+    lastDraftIdRef.current = draftQuestion.id;
+    setExpanded(true);
+    setQuestion(draftQuestion.text.slice(0, MAX_QA_QUESTION_CHARS));
+    window.setTimeout(() => {
+      const el = inputRef?.current;
+      if (!el) return;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.focus();
+      const end = el.value.length;
+      el.setSelectionRange(end, end);
+    }, 60);
+  }, [draftQuestion, inputRef]);
 
   useEffect(() => {
     if (messages.length > 0 || streamingAnswer.length > 0 || isStreaming) {

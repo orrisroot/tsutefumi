@@ -77,6 +77,7 @@ export function App() {
   const [qaStreamingAnswer, setQaStreamingAnswer] = useState("");
   const [qaStreamingReasoning, setQaStreamingReasoning] = useState("");
   const [qaError, setQaError] = useState<string | null>(null);
+  const [qaDraftQuestion, setQaDraftQuestion] = useState<{ id: number; text: string } | null>(null);
 
   // Sidebar histories (persisted in browser IndexedDB)
   const [histories, setHistories] = useState<TranslationHistoryRecord[]>([]);
@@ -680,6 +681,17 @@ export function App() {
     window.setTimeout(() => qaInputRef.current?.focus(), 250);
   };
 
+  const handleAskSelection = (question: string) => {
+    void handleSendQuestion(question);
+    window.setTimeout(() => {
+      qaInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 80);
+  };
+
+  const handlePrefillSelectionQA = (prefix: string) => {
+    setQaDraftQuestion({ id: Date.now(), text: prefix });
+  };
+
   const localizedSourceLanguages = useMemo(
     () => meta.source_languages.map(localizeLanguage),
     [meta.source_languages, localizeLanguage],
@@ -909,6 +921,8 @@ export function App() {
                   }
                 }}
                 onFocusQA={handleFocusQA}
+                onAskSelection={handleAskSelection}
+                onPrefillSelectionQA={handlePrefillSelectionQA}
               />
 
               {/* Follow-up Q&A Panel */}
@@ -920,6 +934,7 @@ export function App() {
                 streamingAnswer={qaStreamingAnswer}
                 streamingReasoning={qaStreamingReasoning}
                 error={qaError}
+                draftQuestion={qaDraftQuestion}
                 onSendQuestion={(q) => void handleSendQuestion(q)}
                 onStopStreaming={() => qaAbortRef.current?.abort()}
                 onClearQA={() => void handleClearQA()}

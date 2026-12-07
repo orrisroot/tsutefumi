@@ -1,9 +1,11 @@
 import {
   ArrowLeftRight,
+  BookOpen,
   Check,
   ClipboardPaste,
   Copy,
   Loader2,
+  MessageSquarePlus,
   MessageSquareText,
   RotateCcw,
   Sparkles,
@@ -11,12 +13,20 @@ import {
   Star,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { MAX_SOURCE_TEXT_CHARS } from "../../shared/constants.ts";
 import { interpolate, useI18n } from "../i18n";
 import type { LanguageOption, TonePreset } from "../types";
+import { buildSelectionPrompt, normalizeSelectedExcerpt } from "../utils/inlineSelection";
 import { ThinkingDisclosure } from "./ThinkingDisclosure";
 import { ToneBar } from "./ToneBar";
+
+interface SelectionToolbarState {
+  text: string;
+  top: number;
+  left: number;
+  placement: "above" | "below";
+}
 
 interface TranslatorWorkspaceProps {
   sourceLanguages: LanguageOption[];
@@ -47,6 +57,8 @@ interface TranslatorWorkspaceProps {
   onApplyCustomInstruction: () => void;
   onToggleFavorite: () => void;
   onFocusQA: () => void;
+  onAskSelection: (question: string) => void;
+  onPrefillSelectionQA: (prefix: string) => void;
 }
 
 const QUICK_SOURCE_CODES = ["auto", "ja", "en"];
@@ -82,8 +94,13 @@ export function TranslatorWorkspace({
   onApplyCustomInstruction,
   onToggleFavorite,
   onFocusQA,
+  onAskSelection,
+  onPrefillSelectionQA,
 }: TranslatorWorkspaceProps) {
   const [copied, setCopied] = useState(false);
+  const [selectionToolbar, setSelectionToolbar] = useState<SelectionToolbarState | null>(null);
+  const translatedAreaRef = useRef<HTMLDivElement | null>(null);
+  const translatedTextRef = useRef<HTMLDivElement | null>(null);
   const { messages, formatNumber } = useI18n();
   const w = messages.workspace;
 
@@ -92,6 +109,145 @@ export function TranslatorWorkspace({
 
   const quickTargetLangs = targetLanguages.filter((l) => QUICK_TARGET_CODES.includes(l.code));
   const extraTargetLangs = targetLanguages.filter((l) => !QUICK_TARGET_CODES.includes(l.code));
+
+  // Inline selection detection inside the translated text container
+  const updateSelectionToolbar = useCallback(() => {
+    if (isStreaming || !hasHistory || !translatedText) {
+      setSelectionToolbar(null);
+      return;
+    }
+
+    const areaEl = translatedAreaRef.current;
+    const textEl = translatedTextRef.current;
+    if (!areaEl || !textEl) {
+      setSelectionToolbar(null);
+      return;
+    }
+
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+      setSelectionToolbar(null);
+      return;
+    }
+
+    const { anchorNode, focusNode } = selection;
+    if (!anchorNode || !focusNode || !textEl.contains(anchorNode) || !textEl.contains(focusNode)) {
+      setSelectionToolbar(null);
+      return;
+    }
+
+    const normalized = normalizeSelectedExcerpt(selection.toString());
+    if (!normalized) {
+      setSelectionToolbar(null);
+      return;
+    }
+
+    const range = selection.getRangeAt(0);
+    const rect = range.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) {
+      setSelectionToolbar(null);
+      return;
+    }
+
+    const areaRect = areaEl.getBoundingClientRect();
+    const relTop = rect.top - areaRect.top;
+    const relBottom = rect.bottom - areaRect.top;
+    const centerX = rect.left - areaRect.left + rect.width / 2;
+    const halfMargin = Math.min(130, areaRect.width / 2);
+    const clampedLeft = Math.max(halfMargin, Math.min(areaRect.width - halfMargin, centerX));
+    const placement: "above" | "below" = relTop >= 44 ? "above" : "below";
+
+    setSelectionToolbar({
+      text: normalized,
+      top: placement === "above" ? relTop - 8 : relBottom + 8,
+      left: clampedLeft,
+      placement,
+    });
+  }, [isStreaming, hasHistory, translatedText]);
+
+  useEffect(() => {
+    if (isStreaming || !hasHistory || !translatedText) {
+      setSelectionToolbar(null);
+      return;
+    }
+
+    let selectionTimer: number | null = null;
+
+    const handleSelectionChange = () => {
+      if (selectionTimer !== null) {
+        window.clearTimeout(selectionTimer);
+      }
+      const textEl = translatedTextRef.current;
+      const selection = window.getSelection();
+      if (
+        !selection ||
+        selection.isCollapsed ||
+        !textEl ||
+        !selection.anchorNode ||
+        !textEl.contains(selection.anchorNode)
+      ) {
+        setSelectionToolbar(null);
+        return;
+      }
+      selectionTimer = window.setTimeout(() => {
+        updateSelectionToolbar();
+      }, 120);
+    };
+
+    const handlePointerOrKeyUp = () => {
+      if (selectionTimer !== null) {
+        window.clearTimeout(selectionTimer);
+        selectionTimer = null;
+      }
+      updateSelectionToolbar();
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSelectionToolbar(null);
+      }
+    };
+
+    document.addEventListener("selectionchange", handleSelectionChange);
+    document.addEventListener("mouseup", handlePointerOrKeyUp);
+    document.addEventListener("keyup", handlePointerOrKeyUp);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      if (selectionTimer !== null) {
+        window.clearTimeout(selectionTimer);
+      }
+      document.removeEventListener("selectionchange", handleSelectionChange);
+      document.removeEventListener("mouseup", handlePointerOrKeyUp);
+      document.removeEventListener("keyup", handlePointerOrKeyUp);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isStreaming, hasHistory, translatedText, updateSelectionToolbar]);
+
+  const clearTextSelection = () => {
+    setSelectionToolbar(null);
+    try {
+      window.getSelection()?.removeAllRanges();
+    } catch {
+      // Ignore selection cleanup errors
+    }
+  };
+
+  const handleSelectionAction = (kind: "alternatives" | "explain" | "ask") => {
+    if (!selectionToolbar) return;
+    const selected = selectionToolbar.text;
+    clearTextSelection();
+
+    if (kind === "alternatives") {
+      const prompt = buildSelectionPrompt(w.selectionAlternativesPrompt, selected);
+      if (prompt) onAskSelection(prompt);
+    } else if (kind === "explain") {
+      const prompt = buildSelectionPrompt(w.selectionExplainPrompt, selected);
+      if (prompt) onAskSelection(prompt);
+    } else {
+      const prefix = buildSelectionPrompt(w.selectionAskPrefix, selected);
+      if (prefix) onPrefillSelectionQA(prefix);
+    }
+  };
 
   const handleCopy = async () => {
     if (!translatedText) return;
@@ -295,19 +451,65 @@ export function TranslatorWorkspace({
 
         {/* Right: Target Translation Pane */}
         <div className="flex min-h-[300px] flex-col bg-slate-50/45 p-4 md:min-h-[340px] dark:bg-slate-950/35">
-          <div className="flex-1">
+          <div ref={translatedAreaRef} className="relative flex-1">
             {/* Thinking model reasoning disclosure (cleanly separated from translation body) */}
             <ThinkingDisclosure
               reasoning={reasoningText}
               isThinking={isStreaming && !translatedText && Boolean(reasoningText)}
             />
 
+            {/* Floating inline selection action menu */}
+            {selectionToolbar && (
+              <div
+                role="toolbar"
+                aria-label={w.selectionToolbarAria}
+                style={{
+                  top: `${selectionToolbar.top}px`,
+                  left: `${selectionToolbar.left}px`,
+                }}
+                onMouseDown={(e) => e.preventDefault()}
+                className={`absolute z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-xl border border-emerald-200/90 bg-white/95 p-1 text-xs shadow-lg backdrop-blur-md dark:border-emerald-800/80 dark:bg-slate-900/95 ${
+                  selectionToolbar.placement === "above" ? "-translate-y-full" : ""
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => handleSelectionAction("alternatives")}
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium whitespace-nowrap text-emerald-700 transition-colors hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-950/60"
+                >
+                  <Sparkles className="h-3 w-3 shrink-0" />
+                  <span>{w.selectionAlternatives}</span>
+                </button>
+                <span className="h-4 w-px bg-slate-200 dark:bg-slate-700" />
+                <button
+                  type="button"
+                  onClick={() => handleSelectionAction("explain")}
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium whitespace-nowrap text-teal-700 transition-colors hover:bg-teal-50 dark:text-teal-300 dark:hover:bg-teal-950/60"
+                >
+                  <BookOpen className="h-3 w-3 shrink-0" />
+                  <span>{w.selectionExplain}</span>
+                </button>
+                <span className="h-4 w-px bg-slate-200 dark:bg-slate-700" />
+                <button
+                  type="button"
+                  onClick={() => handleSelectionAction("ask")}
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <MessageSquarePlus className="h-3 w-3 shrink-0" />
+                  <span>{w.selectionAsk}</span>
+                </button>
+              </div>
+            )}
+
             {error ? (
               <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs leading-relaxed text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
                 {error}
               </div>
             ) : translatedText ? (
-              <div className="text-[15px] leading-relaxed whitespace-pre-wrap text-slate-900 dark:text-slate-100">
+              <div
+                ref={translatedTextRef}
+                className="text-[15px] leading-relaxed whitespace-pre-wrap text-slate-900 selection:bg-emerald-200/70 dark:text-slate-100 dark:selection:bg-emerald-700/50"
+              >
                 {translatedText}
                 {isStreaming && (
                   <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse rounded-xs bg-emerald-500 align-middle" />
@@ -329,6 +531,12 @@ export function TranslatorWorkspace({
               </div>
             )}
           </div>
+
+          {translatedText && !isStreaming && hasHistory && (
+            <p className="mt-2 text-[11px] text-slate-400/90 dark:text-slate-500">
+              {w.selectionHint}
+            </p>
+          )}
 
           {/* Right Pane Bottom Action Bar */}
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-3 dark:border-slate-800/80">
