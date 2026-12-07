@@ -1,5 +1,4 @@
 import { Cpu, RefreshCw, Server } from "lucide-react";
-import { MAX_MODEL_NAME_CHARS } from "../../shared/constants.ts";
 import { useI18n } from "../i18n";
 import type { LLMProvider, ModelInfo } from "../types";
 
@@ -74,15 +73,6 @@ export function ProviderModelSelector({
                 </option>
               ))}
             </select>
-          ) : activeProvider.allow_custom_model ? (
-            <input
-              type="text"
-              maxLength={MAX_MODEL_NAME_CHARS}
-              value={selectedModel}
-              onChange={(e) => onSelectModel(e.target.value.slice(0, MAX_MODEL_NAME_CHARS))}
-              placeholder={h.customModelPlaceholder}
-              className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
-            />
           ) : (
             <span className="flex-1 text-slate-400">
               {loadingModels ? h.loadingModels : messages.app.noAvailableModels}
@@ -148,15 +138,6 @@ export function ProviderModelSelector({
               </option>
             ))}
           </select>
-        ) : activeProvider.allow_custom_model ? (
-          <input
-            type="text"
-            maxLength={MAX_MODEL_NAME_CHARS}
-            value={selectedModel}
-            onChange={(e) => onSelectModel(e.target.value.slice(0, MAX_MODEL_NAME_CHARS))}
-            placeholder={h.customModelPlaceholder}
-            className="w-40 bg-transparent px-1 text-xs text-slate-700 placeholder:text-slate-400 focus:outline-none dark:text-slate-200"
-          />
         ) : (
           <span className="px-1 text-xs text-slate-400">
             {loadingModels ? h.loadingModels : h.noModels}

@@ -26,7 +26,6 @@
     "selectProviderAria": "プロバイダー選択",
     "selectModelAria": "モデル選択",
     "selectModelPlaceholder": "モデルを選択...",
-    "customModelPlaceholder": "モデル名を入力",
     "loadingModels": "モデル取得中...",
     "noModels": "モデル未取得",
     "refreshModelsTitle": "このプロバイダーのモデル一覧を再取得",

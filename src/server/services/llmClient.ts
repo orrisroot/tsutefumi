@@ -569,6 +569,10 @@ export interface StreamChatCompletionParams {
   apiKey?: string;
   temperature?: number;
   maxTokens?: number | null;
+  /** Top-level `reasoning_effort` request field for the selected model. */
+  reasoningEffort?: string | number | null;
+  /** Provider-specific request body fields merged into the chat request. */
+  extraBody?: Readonly<Record<string, unknown>>;
   timeoutSeconds?: number;
   maxTotalDurationSeconds?: number;
   extraHeaders?: Readonly<Record<string, string>>;
@@ -584,6 +588,8 @@ export async function* streamChatCompletion(
     apiKey = "",
     temperature = 0.3,
     maxTokens = null,
+    reasoningEffort,
+    extraBody,
     timeoutSeconds = 120,
     maxTotalDurationSeconds,
     extraHeaders,
@@ -596,12 +602,17 @@ export async function* streamChatCompletion(
   const headers = buildHeaders(apiKey, extraHeaders);
   headers.Accept = "text/event-stream, application/json";
 
+  // Provider-specific fields first; the standard request fields below always win.
   const body: Record<string, unknown> = {
+    ...(extraBody ?? {}),
     model,
     messages,
     temperature,
     stream: true,
   };
+  if (reasoningEffort !== undefined && reasoningEffort !== null) {
+    body.reasoning_effort = reasoningEffort;
+  }
   if (maxTokens !== null && maxTokens > 0) {
     body.max_tokens = maxTokens;
   }

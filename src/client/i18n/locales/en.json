@@ -26,7 +26,6 @@
     "selectProviderAria": "Select provider",
     "selectModelAria": "Select model",
     "selectModelPlaceholder": "Select model...",
-    "customModelPlaceholder": "Enter model name",
     "loadingModels": "Loading models...",
     "noModels": "No models loaded",
     "refreshModelsTitle": "Refresh models for this provider",

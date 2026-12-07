@@ -262,10 +262,16 @@ describe("/api/metrics endpoint & structured logging integration", () => {
     expect(trRes.headers.get("x-request-id")).toBeTruthy();
     await trRes.text();
 
-    // Trigger model discovery failure
+    // Trigger model discovery failure; the configured default model remains available.
     failDiscovery = true;
     const modRes = await app.request("/api/providers/primary-llm/models");
-    expect(modRes.status).toBe(502);
+    expect(modRes.status).toBe(200);
+    const modBody = (await modRes.json()) as {
+      models: Array<{ id: string }>;
+      warning?: string;
+    };
+    expect(modBody.models.map((model) => model.id)).toContain("qwen3-32b");
+    expect(modBody.warning).toBeTruthy();
 
     // Inspect JSON metrics
     const metricsRes = await app.request("/api/metrics");

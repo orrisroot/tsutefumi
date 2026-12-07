@@ -68,13 +68,12 @@ export function useProviders() {
 
     const pickModel = (candidates: ModelInfo[]) => {
       const candidateIds = new Set(candidates.map((m) => m.id));
-      if (
-        saved &&
-        (candidateIds.size === 0 || candidateIds.has(saved) || provider.allow_custom_model)
-      ) {
+      if (saved && candidateIds.has(saved)) {
         return saved;
       }
-      if (provider.default_model) return provider.default_model;
+      if (provider.default_model && candidateIds.has(provider.default_model)) {
+        return provider.default_model;
+      }
       return candidates[0]?.id || "";
     };
 

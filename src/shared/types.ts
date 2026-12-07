@@ -30,7 +30,6 @@ export interface LLMProvider {
   default_model: string;
   models: ModelInfo[];
   discover_models: boolean;
-  allow_custom_model: boolean;
   is_default: boolean;
 }
 

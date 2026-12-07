@@ -6,8 +6,25 @@
  * and are never exposed to frontend clients.
  */
 
+import { createHmac } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
+import { MAX_MODEL_NAME_CHARS } from "../../shared/constants.ts";
 import type { LLMProvider } from "../../shared/types.ts";
+
+/** Request settings applied only when a specific model is selected. */
+export interface ModelRequestSettings {
+  /** Sent as the top-level `reasoning_effort` request field. */
+  readonly reasoningEffort?: string | number;
+  /** Extra provider-specific request body fields (for example `enable_thinking`). */
+  readonly extraBody?: Readonly<Record<string, unknown>>;
+}
+
+/** A client-facing model option that maps to one real upstream model ID. */
+export interface ProviderModelVariant {
+  readonly realModelId: string;
+  readonly publicModelId: string;
+  readonly settings: ModelRequestSettings;
+}
 
 export interface ProviderConfig {
   readonly id: string;
@@ -16,9 +33,12 @@ export interface ProviderConfig {
   readonly apiKey: string;
   readonly description: string;
   readonly defaultModel: string;
+  readonly defaultAlias: string;
   readonly models: readonly string[];
+  readonly modelVariants: readonly ProviderModelVariant[];
+  /** When true, unaliased models (including discovered ones) get a generated opaque ID. */
+  readonly hideModelIds: boolean;
   readonly discoverModels: boolean;
-  readonly allowCustomModel: boolean;
   readonly temperature: number;
   readonly maxTokens: number | null;
   readonly qaMaxTokens: number | null;
@@ -45,15 +65,38 @@ export class ProviderResolutionError extends Error {
   }
 }
 
+const GENERATED_ALIAS_PREFIX = "m_";
+const GENERATED_ALIAS_HEX_LENGTH = 16;
+
+/**
+ * Resolve the client-facing ID for a real upstream model ID.
+ *
+ * Configured variants win. Discovered models without a configured variant get
+ * a generated opaque ID when `hide_model_ids` is enabled, or their real ID
+ * otherwise.
+ */
+export function toPublicModelId(provider: ProviderConfig, realModelId: string): string {
+  const real = realModelId.trim();
+  if (!real) return "";
+
+  const variant = provider.modelVariants.find((item) => item.realModelId === real);
+  if (variant) return variant.publicModelId;
+  if (!provider.hideModelIds) return real;
+
+  return generateOpaqueModelId(provider.id, provider.apiKey, real);
+}
+
 export function toPublicProvider(provider: ProviderConfig): LLMProvider {
   return {
     id: provider.id,
     name: provider.name,
     description: provider.description,
-    default_model: provider.defaultModel,
-    models: provider.models.map((id) => ({ id, owned_by: "" })),
+    default_model: provider.defaultAlias,
+    models: provider.modelVariants.map((variant) => ({
+      id: variant.publicModelId,
+      owned_by: "",
+    })),
     discover_models: provider.discoverModels,
-    allow_custom_model: provider.allowCustomModel,
     is_default: provider.isDefault,
   };
 }
@@ -102,6 +145,160 @@ function parseModels(raw: unknown): string[] {
     }
   }
   return result;
+}
+
+const RESERVED_BODY_KEYS = new Set([
+  "model",
+  "messages",
+  "temperature",
+  "stream",
+  "max_tokens",
+  "reasoning_effort",
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
+function parseJsonObject(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  try {
+    const cloned: unknown = JSON.parse(JSON.stringify(raw));
+    if (!cloned || typeof cloned !== "object" || Array.isArray(cloned)) {
+      return null;
+    }
+    return cloned as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function parseModelSettings(record: Record<string, unknown>): ModelRequestSettings {
+  let reasoningEffort: string | number | undefined;
+  const rawEffort = record.reasoning_effort;
+  if (typeof rawEffort === "string" && rawEffort.trim()) {
+    reasoningEffort = rawEffort.trim();
+  } else if (typeof rawEffort === "number" && Number.isFinite(rawEffort)) {
+    reasoningEffort = rawEffort;
+  }
+
+  const parsedExtraBody = parseJsonObject(record.extra_body);
+  let extraBody: Record<string, unknown> | undefined;
+  if (parsedExtraBody) {
+    const filtered: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(parsedExtraBody)) {
+      if (!RESERVED_BODY_KEYS.has(key)) {
+        filtered[key] = value;
+      }
+    }
+    if (Object.keys(filtered).length > 0) {
+      extraBody = filtered;
+    }
+  }
+
+  return { reasoningEffort, extraBody };
+}
+
+function generateOpaqueModelId(
+  providerId: string,
+  apiKey: string,
+  realModelId: string,
+  suffix = "",
+): string {
+  const digest = createHmac("sha256", apiKey || providerId)
+    .update(`${providerId}\0${realModelId}${suffix}`, "utf-8")
+    .digest("hex")
+    .slice(0, GENERATED_ALIAS_HEX_LENGTH);
+  return `${GENERATED_ALIAS_PREFIX}${digest}`;
+}
+
+interface RawModelVariant {
+  realModelId: string;
+  alias: string;
+  settings: ModelRequestSettings;
+}
+
+function parseModelVariants(
+  raw: unknown,
+  providerId: string,
+  apiKey: string,
+  hideModelIds: boolean,
+  realModelIds: ReadonlySet<string>,
+): ProviderModelVariant[] {
+  if (!Array.isArray(raw)) return [];
+
+  const entries: RawModelVariant[] = [];
+  const counts = new Map<string, number>();
+  for (const item of raw) {
+    let realModelId = "";
+    let alias = "";
+    let settings: ModelRequestSettings = {};
+    if (typeof item === "string") {
+      realModelId = item.trim();
+    } else if (item && typeof item === "object" && !Array.isArray(item)) {
+      const record = item as Record<string, unknown>;
+      realModelId = String(record.id ?? record.name ?? "").trim();
+      if (typeof record.alias === "string") {
+        alias = record.alias.trim();
+      }
+      settings = parseModelSettings(record);
+    }
+    if (!realModelId || !realModelIds.has(realModelId)) {
+      continue;
+    }
+    entries.push({ realModelId, alias, settings });
+    counts.set(realModelId, (counts.get(realModelId) ?? 0) + 1);
+  }
+
+  const variants: ProviderModelVariant[] = [];
+  const seenPublicIds = new Set<string>();
+  const occurrences = new Map<string, number>();
+  for (const entry of entries) {
+    const occurrence = occurrences.get(entry.realModelId) ?? 0;
+    occurrences.set(entry.realModelId, occurrence + 1);
+    const duplicateRealId = (counts.get(entry.realModelId) ?? 0) > 1;
+
+    let publicModelId = entry.alias;
+    if (
+      publicModelId &&
+      (publicModelId === entry.realModelId ||
+        publicModelId.length > MAX_MODEL_NAME_CHARS ||
+        /[\r\n\0]/.test(publicModelId) ||
+        realModelIds.has(publicModelId))
+    ) {
+      publicModelId = "";
+    }
+
+    if (!publicModelId) {
+      if (hideModelIds) {
+        publicModelId = generateOpaqueModelId(
+          providerId,
+          apiKey,
+          entry.realModelId,
+          duplicateRealId ? `\0${occurrence}` : "",
+        );
+      } else {
+        publicModelId = entry.realModelId;
+      }
+    }
+
+    if (!publicModelId || seenPublicIds.has(publicModelId)) {
+      console.warn(
+        `Skipping duplicate or invalid public model ID ${JSON.stringify(publicModelId)} for ${JSON.stringify(entry.realModelId)}.`,
+      );
+      continue;
+    }
+
+    seenPublicIds.add(publicModelId);
+    variants.push({
+      realModelId: entry.realModelId,
+      publicModelId,
+      settings: entry.settings,
+    });
+  }
+
+  return variants;
 }
 
 const VALID_HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
@@ -174,16 +371,84 @@ export function parseProviderEntries(rawData: unknown): ProviderConfig[] {
       continue;
     }
 
+    const apiKey = String(entry.api_key ?? "");
     let models = parseModels(entry.models);
-    let defaultModel = String(entry.default_model ?? "").trim();
-    if (!defaultModel && models.length > 0) {
-      defaultModel = models[0];
-    } else if (defaultModel && models.length > 0 && !models.includes(defaultModel)) {
-      models = [defaultModel, ...models];
-    }
-
+    const hideModelIds = Boolean(entry.hide_model_ids ?? false);
     const discoverModels =
       "discover_models" in entry ? Boolean(entry.discover_models) : models.length === 0;
+
+    const realModelIds = new Set(models);
+    let modelVariants = parseModelVariants(entry.models, id, apiKey, hideModelIds, realModelIds);
+
+    let defaultModel = String(entry.default_model ?? "").trim();
+    let defaultAlias = String(entry.default_alias ?? "").trim();
+    let preferredDefaultVariant: ProviderModelVariant | undefined;
+
+    if (defaultAlias) {
+      preferredDefaultVariant = modelVariants.find(
+        (variant) => variant.publicModelId === defaultAlias,
+      );
+      if (preferredDefaultVariant) {
+        defaultModel = preferredDefaultVariant.realModelId;
+      } else {
+        console.warn(
+          `Provider ${JSON.stringify(id)}: default_alias ${JSON.stringify(defaultAlias)} does not match a configured model variant.`,
+        );
+        defaultAlias = "";
+      }
+    }
+
+    if (!preferredDefaultVariant && defaultModel) {
+      const aliasMatch = modelVariants.find((variant) => variant.publicModelId === defaultModel);
+      if (aliasMatch) {
+        preferredDefaultVariant = aliasMatch;
+        defaultModel = aliasMatch.realModelId;
+      }
+    }
+
+    if (!defaultModel) {
+      defaultModel = modelVariants[0]?.realModelId ?? models[0] ?? "";
+    }
+
+    let defaultVariant: ProviderModelVariant | undefined;
+    if (preferredDefaultVariant) {
+      defaultVariant = preferredDefaultVariant;
+    } else if (defaultModel) {
+      defaultVariant = modelVariants.find((variant) => variant.realModelId === defaultModel);
+      if (!defaultVariant && modelVariants.length === 0) {
+        const usedPublicIds = new Set(modelVariants.map((variant) => variant.publicModelId));
+        let publicModelId = hideModelIds
+          ? generateOpaqueModelId(id, apiKey, defaultModel)
+          : defaultModel;
+        if (usedPublicIds.has(publicModelId)) {
+          publicModelId = generateOpaqueModelId(id, apiKey, defaultModel);
+        }
+        defaultVariant = {
+          realModelId: defaultModel,
+          publicModelId,
+          settings: {},
+        };
+        modelVariants = [defaultVariant, ...modelVariants];
+      } else if (!defaultVariant) {
+        console.warn(
+          `Provider ${JSON.stringify(id)}: default_model ${JSON.stringify(defaultModel)} does not match a configured model; using the first variant instead.`,
+        );
+      }
+    }
+    if (!defaultVariant) {
+      defaultVariant = modelVariants[0];
+    }
+
+    if (defaultVariant) {
+      defaultModel = defaultVariant.realModelId;
+      defaultAlias = defaultVariant.publicModelId;
+      if (!models.includes(defaultModel)) {
+        models = [defaultModel, ...models];
+      }
+    } else {
+      defaultModel = "";
+      defaultAlias = "";
+    }
 
     let temperature = 0.3;
     if (entry.temperature !== undefined && entry.temperature !== null && entry.temperature !== "") {
@@ -245,12 +510,14 @@ export function parseProviderEntries(rawData: unknown): ProviderConfig[] {
       id,
       name,
       baseUrl,
-      apiKey: String(entry.api_key ?? ""),
+      apiKey,
       description: String(entry.description ?? "").trim(),
       defaultModel,
+      defaultAlias,
       models,
+      modelVariants,
+      hideModelIds,
       discoverModels,
-      allowCustomModel: Boolean(entry.allow_custom_model ?? false),
       temperature,
       maxTokens,
       qaMaxTokens,
@@ -370,7 +637,12 @@ export function resolveProviderAndModel(
   providerId?: string | null,
   requestedModel = "",
   discoveredModels?: ReadonlySet<string> | null,
-): { provider: ProviderConfig; model: string } {
+): {
+  provider: ProviderConfig;
+  model: string;
+  publicModel: string;
+  settings: ModelRequestSettings;
+} {
   const pid = (providerId ?? "").trim() || null;
   const provider = getProvider(options, pid);
   if (!provider) {
@@ -382,37 +654,84 @@ export function resolveProviderAndModel(
     );
   }
 
-  let model = (requestedModel || provider.defaultModel || "").trim();
-  if (!model && provider.models.length > 0) {
-    model = provider.models[0];
+  const requested = (requestedModel || "").trim();
+  const knownRealModels = new Set<string>(provider.models);
+  if (provider.defaultModel) {
+    knownRealModels.add(provider.defaultModel);
+  }
+  if (discoveredModels) {
+    for (const id of discoveredModels) {
+      knownRealModels.add(id);
+    }
   }
 
-  if (!model) {
+  const publicToVariant = new Map<string, ProviderModelVariant>();
+  for (const variant of provider.modelVariants) {
+    publicToVariant.set(variant.publicModelId, variant);
+  }
+
+  const configuredRealModels = new Set(
+    provider.modelVariants.map((variant) => variant.realModelId),
+  );
+  if (discoveredModels) {
+    for (const realId of discoveredModels) {
+      if (!realId || configuredRealModels.has(realId)) {
+        continue;
+      }
+      const publicModelId = toPublicModelId(provider, realId);
+      if (publicModelId && !publicToVariant.has(publicModelId)) {
+        publicToVariant.set(publicModelId, {
+          realModelId: realId,
+          publicModelId,
+          settings: {},
+        });
+      }
+    }
+  }
+
+  const resolveRealIdToVariant = (realId: string): ProviderModelVariant => {
+    const configured = provider.modelVariants.find((variant) => variant.realModelId === realId);
+    if (configured) {
+      return configured;
+    }
+    return {
+      realModelId: realId,
+      publicModelId: toPublicModelId(provider, realId),
+      settings: {},
+    };
+  };
+
+  let variant: ProviderModelVariant | null = null;
+  if (requested) {
+    variant = publicToVariant.get(requested) ?? null;
+
+    // Accept legacy real IDs when model hiding is disabled. When several
+    // variants share the same real model, the first configured variant wins.
+    if (!variant && !provider.hideModelIds && knownRealModels.has(requested)) {
+      variant = resolveRealIdToVariant(requested);
+    }
+  } else {
+    variant =
+      provider.modelVariants.find((item) => item.publicModelId === provider.defaultAlias) ??
+      provider.modelVariants[0] ??
+      (provider.defaultModel ? resolveRealIdToVariant(provider.defaultModel) : null);
+  }
+
+  if (!variant) {
+    if (!requested) {
+      throw new ProviderResolutionError(
+        `No model is selected for provider "${provider.name}". Please select a model from the header.`,
+      );
+    }
     throw new ProviderResolutionError(
-      `No model is selected for provider "${provider.name}". Please select a model from the header.`,
+      `Model "${requested}" is not allowed for provider "${provider.name}".`,
     );
   }
 
-  if (!provider.allowCustomModel) {
-    const allowedModels = new Set<string>(provider.models);
-    if (provider.defaultModel) {
-      allowedModels.add(provider.defaultModel);
-    }
-    if (discoveredModels) {
-      for (const id of discoveredModels) {
-        allowedModels.add(id);
-      }
-    }
-
-    const shouldEnforceStatic = !provider.discoverModels && provider.models.length > 0;
-    const shouldEnforceDiscovered = provider.discoverModels && discoveredModels != null;
-
-    if ((shouldEnforceStatic || shouldEnforceDiscovered) && !allowedModels.has(model)) {
-      throw new ProviderResolutionError(
-        `Model "${model}" is not allowed for provider "${provider.name}".`,
-      );
-    }
-  }
-
-  return { provider, model };
+  return {
+    provider,
+    model: variant.realModelId,
+    publicModel: variant.publicModelId,
+    settings: variant.settings,
+  };
 }

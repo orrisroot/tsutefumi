@@ -23,7 +23,6 @@ const TEST_PROVIDERS = [
     default_model: "qwen3-translate",
     models: [],
     discover_models: true,
-    allow_custom_model: false,
     temperature: 0.3,
     extra_headers: { "X-Internal-Secret": "hidden-token" },
     is_default: true,
@@ -37,7 +36,6 @@ const TEST_PROVIDERS = [
     default_model: "qwen3-32b",
     models: ["qwen3-32b", "gemma-3-27b-it"],
     discover_models: false,
-    allow_custom_model: false,
     is_default: false,
   },
   {
@@ -282,6 +280,320 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     expect(mockStream).toHaveBeenCalledTimes(2);
   });
 
+  it("passes per-model reasoning effort and extra body settings to the client", async () => {
+    const captured: StreamChatCompletionParams[] = [];
+    const mockStream = vi.fn(async function* (
+      params: StreamChatCompletionParams,
+    ): AsyncGenerator<StreamEvent> {
+      captured.push(params);
+      yield { kind: "content", text: "ok" };
+    });
+
+    const app = createApp({
+      registry: {
+        providers: [
+          {
+            id: "per-model",
+            name: "Per Model",
+            base_url: "http://127.0.0.1:9999/v1",
+            default_model: "reasoner-high",
+            models: [
+              {
+                id: "reasoner-high",
+                reasoning_effort: "high",
+                extra_body: { verbosity: "low" },
+              },
+              "reasoner-default",
+            ],
+            discover_models: false,
+            is_default: true,
+          },
+        ],
+      },
+      streamChatCompletion: mockStream,
+    });
+
+    for (const model of ["reasoner-high", "reasoner-default"]) {
+      const res = await app.request("/api/translate/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider_id: "per-model",
+          model,
+          source_text: "こんにちは",
+          source_lang: "ja",
+          target_lang: "en",
+          tone: "standard",
+        }),
+      });
+      expect(res.status).toBe(200);
+      await res.text();
+    }
+
+    expect(mockStream).toHaveBeenCalledTimes(2);
+    expect(captured[0]).toMatchObject({
+      model: "reasoner-high",
+      reasoningEffort: "high",
+      extraBody: { verbosity: "low" },
+    });
+    expect(captured[1]?.reasoningEffort).toBeUndefined();
+    expect(captured[1]?.extraBody).toBeUndefined();
+  });
+
+  it("hides real model IDs from clients and resolves aliases server-side", async () => {
+    const captured: StreamChatCompletionParams[] = [];
+    let shouldFail = false;
+    const mockStream = vi.fn(async function* (
+      params: StreamChatCompletionParams,
+    ): AsyncGenerator<StreamEvent> {
+      captured.push(params);
+      if (shouldFail) {
+        throw new LLMClientError(
+          "Upstream error for real-default and real-other",
+          500,
+          "upstream_http",
+        );
+      }
+      yield { kind: "content", text: "ok" };
+    });
+
+    const rawProviders = [
+      {
+        id: "hidden",
+        name: "Hidden Provider",
+        base_url: "http://127.0.0.1:9999/v1",
+        api_key: "sk-hidden-test",
+        default_model: "real-default",
+        hide_model_ids: true,
+        models: [{ id: "real-default", alias: "standard" }, { id: "real-other" }],
+        discover_models: false,
+        is_default: true,
+      },
+    ];
+
+    const app = createApp({
+      registry: { providers: rawProviders },
+      streamChatCompletion: mockStream,
+      metrics: { enabled: true },
+    });
+
+    const providersRes = await app.request("/api/providers");
+    const providersRaw = await providersRes.text();
+    expect(providersRaw).not.toContain("real-default");
+    expect(providersRaw).not.toContain("real-other");
+    const providers = JSON.parse(providersRaw) as Array<{
+      default_model: string;
+      models: Array<{ id: string }>;
+    }>;
+    expect(providers[0]?.default_model).toBe("standard");
+    expect(providers[0]?.models.map((m) => m.id)).toEqual([
+      "standard",
+      expect.stringMatching(/^m_[0-9a-f]{16}$/),
+    ]);
+
+    const modelsRes = await app.request("/api/providers/hidden/models");
+    const modelsRaw = await modelsRes.text();
+    expect(modelsRaw).not.toContain("real-default");
+    expect(modelsRaw).not.toContain("real-other");
+    const models = JSON.parse(modelsRaw) as { models: Array<{ id: string }> };
+    expect(models.models.map((m) => m.id)).toEqual([
+      "standard",
+      expect.stringMatching(/^m_[0-9a-f]{16}$/),
+    ]);
+
+    const payload = (model: string) =>
+      JSON.stringify({
+        provider_id: "hidden",
+        model,
+        source_text: "こんにちは",
+        source_lang: "ja",
+        target_lang: "en",
+        tone: "standard",
+      });
+
+    const res = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: payload("standard"),
+    });
+    expect(res.status).toBe(200);
+    const events = await parseSseResponse(res);
+    expect(events[0]).toMatchObject({ type: "start", model: "standard" });
+    const done = events.at(-1)?.result as Record<string, string>;
+    expect(done.model_name).toBe("standard");
+    expect(captured[0]?.model).toBe("real-default");
+    expect(JSON.stringify(events)).not.toContain("real-default");
+    expect(JSON.stringify(events)).not.toContain("real-other");
+
+    const metricsRes = await app.request("/api/metrics");
+    expect(metricsRes.status).toBe(200);
+    const metricsRaw = await metricsRes.text();
+    expect(metricsRaw).not.toContain("real-default");
+    expect(metricsRaw).not.toContain("real-other");
+    expect(metricsRaw).toContain("standard");
+
+    const realIdRes = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: payload("real-other"),
+    });
+    expect(realIdRes.status).toBe(400);
+    const realIdBody = (await realIdRes.json()) as { detail: string };
+    expect(realIdBody.detail).toContain("not allowed");
+    expect(mockStream).toHaveBeenCalledTimes(1);
+
+    const otherAlias = providers[0]?.models[1]?.id ?? "";
+    expect(otherAlias).toMatch(/^m_[0-9a-f]{16}$/);
+    shouldFail = true;
+    const errorRes = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: payload(otherAlias),
+    });
+    expect(errorRes.status).toBe(200);
+    const errorEvents = await parseSseResponse(errorRes);
+    const errorEvent = errorEvents.at(-1);
+    expect(errorEvent?.type).toBe("error");
+    const errorMessage = String(errorEvent?.message);
+    expect(errorMessage).not.toContain("real-default");
+    expect(errorMessage).not.toContain("real-other");
+    expect(errorMessage).toContain("standard");
+    expect(errorMessage).toContain(otherAlias);
+    expect(mockStream).toHaveBeenCalledTimes(2);
+  });
+
+  it("serves multiple reasoning-effort variants for the same real model", async () => {
+    const captured: StreamChatCompletionParams[] = [];
+    const mockStream = vi.fn(async function* (
+      params: StreamChatCompletionParams,
+    ): AsyncGenerator<StreamEvent> {
+      captured.push(params);
+      yield { kind: "content", text: "ok" };
+    });
+
+    const rawProviders = [
+      {
+        id: "variant-provider",
+        name: "Variant Provider",
+        base_url: "http://127.0.0.1:9999/v1",
+        api_key: "sk-variant-test",
+        default_model: "qwen4-35b-a3b",
+        default_alias: "standard-high",
+        hide_model_ids: true,
+        models: [
+          { id: "qwen4-35b-a3b", alias: "standard-low", reasoning_effort: "low" },
+          { id: "qwen4-35b-a3b", alias: "standard-high", reasoning_effort: "high" },
+        ],
+        discover_models: false,
+        is_default: true,
+      },
+    ];
+
+    const app = createApp({
+      registry: { providers: rawProviders },
+      streamChatCompletion: mockStream,
+    });
+
+    const providersRes = await app.request("/api/providers");
+    const providersRaw = await providersRes.text();
+    expect(providersRaw).not.toContain("qwen4-35b-a3b");
+    const providers = JSON.parse(providersRaw) as Array<{
+      default_model: string;
+      models: Array<{ id: string }>;
+    }>;
+    expect(providers[0]?.default_model).toBe("standard-high");
+    expect(providers[0]?.models.map((m) => m.id)).toEqual(["standard-low", "standard-high"]);
+
+    const payload = (model: string) =>
+      JSON.stringify({
+        provider_id: "variant-provider",
+        model,
+        source_text: "こんにちは",
+        source_lang: "ja",
+        target_lang: "en",
+        tone: "standard",
+      });
+
+    for (const model of ["standard-low", "standard-high"]) {
+      const res = await app.request("/api/translate/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: payload(model),
+      });
+      expect(res.status).toBe(200);
+      const events = await parseSseResponse(res);
+      expect(events[0]).toMatchObject({ type: "start", model });
+      const done = events.at(-1)?.result as Record<string, string>;
+      expect(done.model_name).toBe(model);
+    }
+
+    expect(captured.map((params) => params.model)).toEqual(["qwen4-35b-a3b", "qwen4-35b-a3b"]);
+    expect(captured.map((params) => params.reasoningEffort)).toEqual(["low", "high"]);
+
+    const realIdRes = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: payload("qwen4-35b-a3b"),
+    });
+    expect(realIdRes.status).toBe(400);
+    expect(mockStream).toHaveBeenCalledTimes(2);
+  });
+
+  it("aliases discovered model IDs when hide_model_ids is enabled", async () => {
+    const captured: string[] = [];
+    const mockStream = vi.fn(async function* (
+      params: StreamChatCompletionParams,
+    ): AsyncGenerator<StreamEvent> {
+      captured.push(params.model);
+      yield { kind: "content", text: "ok" };
+    });
+    const mockFetchModels = vi.fn(async () => [{ id: "discovered-secret", owned_by: "upstream" }]);
+
+    const app = createApp({
+      registry: {
+        providers: [
+          {
+            id: "hidden",
+            name: "Hidden Provider",
+            base_url: "http://127.0.0.1:9999/v1",
+            api_key: "sk-hidden-test",
+            default_model: "real-default",
+            hide_model_ids: true,
+            models: [{ id: "real-default", alias: "standard" }],
+            discover_models: true,
+            is_default: true,
+          },
+        ],
+      },
+      fetchModels: mockFetchModels,
+      streamChatCompletion: mockStream,
+    });
+
+    const modelsRes = await app.request("/api/providers/hidden/models");
+    const modelsRaw = await modelsRes.text();
+    expect(modelsRaw).not.toContain("discovered-secret");
+    const models = JSON.parse(modelsRaw) as { models: Array<{ id: string }> };
+    const discoveredAlias = models.models.find((m) => m.id !== "standard")?.id;
+    expect(discoveredAlias).toMatch(/^m_[0-9a-f]{16}$/);
+    if (!discoveredAlias) return;
+
+    const res = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "hidden",
+        model: discoveredAlias,
+        source_text: "こんにちは",
+        source_lang: "ja",
+        target_lang: "en",
+        tone: "standard",
+      }),
+    });
+    expect(res.status).toBe(200);
+    await res.text();
+    expect(captured[0]).toBe("discovered-secret");
+  });
+
   it("rejects disallowed model on curated and discover-only providers", async () => {
     const mockFetchModels = vi.fn(async () => [
       { id: "qwen3-translate", owned_by: "local" },
@@ -313,7 +625,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     const body = (await res.json()) as { detail: string };
     expect(body.detail).toContain("not allowed");
 
-    // Discover-enabled provider with allow_custom_model=false lazily validates non-default models
+    // Discover-enabled provider lazily validates non-default models
     const disallowedDiscovered = await app.request("/api/translate/stream/", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -375,7 +687,6 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
             base_url: "http://127.0.0.1:1234/v1",
             default_model: "default-m",
             discover_models: true,
-            allow_custom_model: false,
             is_default: true,
           },
         ],
@@ -426,7 +737,6 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
               base_url: "http://127.0.0.1:56780/v1",
               default_model: "default-m",
               discover_models: true,
-              allow_custom_model: false,
               is_default: true,
             },
           ],
@@ -869,6 +1179,49 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     } finally {
       warnSpy.mockRestore();
     }
+  });
+
+  it("merges extra_body fields without overriding core request fields", async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const mockFetch: typeof fetch = vi.fn(async (_url, init) => {
+      capturedBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return new Response("data: [DONE]\n\n", {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    });
+
+    for await (const _evt of streamChatCompletion(
+      {
+        baseUrl: "http://127.0.0.1:1234/v1",
+        model: "reasoner",
+        messages: [{ role: "user", content: "Hi" }],
+        temperature: 0.4,
+        maxTokens: 123,
+        reasoningEffort: "high",
+        extraBody: {
+          verbosity: "low",
+          model: "ignored",
+          messages: [],
+          temperature: 0.99,
+          stream: false,
+          max_tokens: 999,
+          reasoning_effort: "low",
+        },
+      },
+      mockFetch,
+    )) {
+      // consume
+    }
+
+    const body = capturedBodies[0];
+    expect(body?.model).toBe("reasoner");
+    expect(body?.messages).toEqual([{ role: "user", content: "Hi" }]);
+    expect(body?.temperature).toBe(0.4);
+    expect(body?.stream).toBe(true);
+    expect(body?.max_tokens).toBe(123);
+    expect(body?.reasoning_effort).toBe("high");
+    expect(body?.verbosity).toBe("low");
   });
 
   it("extracts finish_reason, reasoning fallback, and multipart content from SSE and JSON responses", async () => {
