@@ -75,14 +75,32 @@ export function detectDocumentFormat(filename: string): DocumentFormat | null {
   return null;
 }
 
+const UNSAFE_FILENAME_CHARS_RE = /[<>:"/\\|?*]/g;
+
+function stripFilenameControlChars(input: string): string {
+  let out = "";
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    if (code >= 32 && code !== 127) {
+      out += input[i];
+    }
+  }
+  return out;
+}
+
 export function buildTranslatedFilename(
   originalFilename: string,
   targetLang: string,
   outputExtension: string,
 ): string {
-  const sanitizedName = originalFilename.trim() || "document";
+  const cleaned = stripFilenameControlChars(originalFilename)
+    .trim()
+    .replace(UNSAFE_FILENAME_CHARS_RE, "")
+    .replace(/^\.+/, "");
+  const sanitizedName = cleaned || "document";
   const lastDot = sanitizedName.lastIndexOf(".");
-  const stem = lastDot > 0 ? sanitizedName.slice(0, lastDot) : sanitizedName;
+  const rawStem = lastDot > 0 ? sanitizedName.slice(0, lastDot) : sanitizedName;
+  const stem = rawStem.replace(/\.+$/, "") || "document";
   const safeLang = targetLang.replace(/[^A-Za-z0-9_-]/g, "") || "translated";
   const ext = outputExtension.startsWith(".") ? outputExtension : `.${outputExtension}`;
   return `${stem}.${safeLang}${ext}`;

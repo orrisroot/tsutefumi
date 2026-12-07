@@ -14,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { useRef, useState } from "react";
-import { MAX_SOURCE_TEXT_CHARS } from "../../shared/constants.ts";
+import { MAX_SOURCE_TEXT_CHARS, MAX_TRANSLATED_TEXT_CHARS } from "../../shared/constants.ts";
 import { interpolate, useI18n } from "../i18n";
 import {
   DOCUMENT_ACCEPT_ATTRIBUTE,
@@ -107,7 +107,8 @@ export function DocumentWorkspace({
   const canOpenInTextWorkspace =
     Boolean(doc && output) &&
     (doc?.sourcePreview.length ?? 0) <= MAX_SOURCE_TEXT_CHARS &&
-    (output?.previewText.trim().length ?? 0) > 0;
+    (output?.previewText.trim().length ?? 0) > 0 &&
+    (output?.previewText.length ?? 0) <= MAX_TRANSLATED_TEXT_CHARS;
 
   return (
     <div className="p-4">

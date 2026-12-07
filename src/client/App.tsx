@@ -1,28 +1,22 @@
-import { AlertCircle, Cpu, RefreshCw, Server } from "lucide-react";
+import { AlertCircle, Server } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  DEFAULT_APP_META,
-  MAX_CUSTOM_INSTRUCTION_CHARS,
-  MAX_QA_CONTEXT_MESSAGES,
-} from "../shared/constants.ts";
+import { MAX_SOURCE_TEXT_CHARS } from "../shared/constants.ts";
 import { api } from "./api/client";
 import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { HistorySidebar } from "./components/HistorySidebar";
+import { ProviderModelSelector } from "./components/ProviderModelSelector";
 import { QAPanel } from "./components/QAPanel";
 import { SaveMarkdownModal } from "./components/SaveMarkdownModal";
 import { TranslatorWorkspace, type WorkspaceMode } from "./components/TranslatorWorkspace";
-import { interpolate, useI18n } from "./i18n";
-import { generateHistoryId, historyStore } from "./storage/historyStore";
-import type {
-  AppMeta,
-  LLMProvider,
-  ModelInfo,
-  QAMessage,
-  QAStreamResult,
-  TranslateStreamResult,
-  TranslationHistoryRecord,
-} from "./types";
+import { useBackTranslation } from "./hooks/useBackTranslation";
+import { useDocumentTranslation } from "./hooks/useDocumentTranslation";
+import { useHistoryManager } from "./hooks/useHistoryManager";
+import { useProviders } from "./hooks/useProviders";
+import { useQaChat } from "./hooks/useQaChat";
+import { useI18n } from "./i18n";
+import { historyStore } from "./storage/historyStore";
+import type { TranslateStreamResult, TranslationHistoryRecord } from "./types";
 import {
   AUTO_TRANSLATE_DEBOUNCE_MS,
   buildAutoTranslateSignature,
@@ -30,56 +24,50 @@ import {
   saveAutoTranslatePreference,
   shouldScheduleAutoTranslate,
 } from "./utils/autoTranslate";
-import {
-  type DocumentTranslationOutput,
-  type DocumentTranslationProgress,
-  type ParsedDocument,
-  parseDocumentFile,
-  translateParsedDocument,
-} from "./utils/documents";
-import { resolveBackTranslationTargetLang } from "./utils/languageDetect";
-
-const STORAGE_PROVIDER_KEY = "translate_selected_provider_id";
-const STORAGE_MODEL_PREFIX = "translate_selected_model:";
-
-function getSavedModel(providerId: string): string {
-  if (typeof window === "undefined") return "";
-  return localStorage.getItem(`${STORAGE_MODEL_PREFIX}${providerId}`) || "";
-}
-
-function saveSelectedModel(providerId: string, model: string): void {
-  if (typeof window === "undefined") return;
-  if (model) {
-    localStorage.setItem(`${STORAGE_MODEL_PREFIX}${providerId}`, model);
-  }
-}
+import { safeGetStorageItem, safeSetStorageItem } from "./utils/safeStorage";
+import { createStreamAccumulator } from "./utils/streamAccumulator";
 
 export function App() {
-  const { locale, messages, localizeLanguage, localizeTone } = useI18n();
+  const { messages, localizeLanguage, localizeTone } = useI18n();
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
 
   // App theme & layout
-  const [darkMode, setDarkMode] = useState<boolean>(() => {
-    if (typeof window === "undefined") return false;
-    return localStorage.getItem("translate_theme") === "dark";
-  });
+  const [darkMode, setDarkMode] = useState<boolean>(
+    () => safeGetStorageItem("translate_theme") === "dark",
+  );
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  // Metadata & backend health
-  const [meta, setMeta] = useState<AppMeta>(DEFAULT_APP_META);
-  const [backendError, setBackendError] = useState<string | null>(null);
-  const [initialized, setInitialized] = useState(false);
+  // Providers & backend metadata
+  const {
+    meta,
+    backendError,
+    initialized,
+    providers,
+    activeProvider,
+    selectedModel,
+    availableModels,
+    loadingModels,
+    modelNotice,
+    selectProvider,
+    selectModel,
+    refreshModels,
+  } = useProviders();
 
-  // Backend-managed providers & user's current selection
-  const [providers, setProviders] = useState<LLMProvider[]>([]);
-  const [selectedProviderId, setSelectedProviderId] = useState<string>("");
-  const [selectedModel, setSelectedModel] = useState<string>("");
-  const [availableModels, setAvailableModels] = useState<ModelInfo[]>([]);
-  const [loadingModels, setLoadingModels] = useState(false);
-  const [modelNotice, setModelNotice] = useState<string | null>(null);
+  // Sidebar histories (persisted in browser IndexedDB)
+  const {
+    histories,
+    setHistories,
+    historyTotal,
+    loadingHistories,
+    searchQuery,
+    setSearchQuery,
+    onlyFavorites,
+    setOnlyFavorites,
+    loadHistories,
+  } = useHistoryManager();
 
-  // Translation state
+  // Core translation workspace state
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("text");
   const [sourceLang, setSourceLang] = useState("auto");
   const [targetLang, setTargetLang] = useState("en");
@@ -93,47 +81,11 @@ export function App() {
   const [autoTranslate, setAutoTranslate] = useState<boolean>(() => loadAutoTranslatePreference());
   const [isSourceComposing, setIsSourceComposing] = useState(false);
   const [isAutoTranslatePending, setIsAutoTranslatePending] = useState(false);
-
-  // Document translation state
-  const [parsedDoc, setParsedDoc] = useState<ParsedDocument | null>(null);
-  const [isParsingDoc, setIsParsingDoc] = useState(false);
-  const [docParseError, setDocParseError] = useState<string | null>(null);
-  const [isTranslatingDoc, setIsTranslatingDoc] = useState(false);
-  const [docProgress, setDocProgress] = useState<DocumentTranslationProgress | null>(null);
-  const [docOutput, setDocOutput] = useState<DocumentTranslationOutput | null>(null);
-  const [docError, setDocError] = useState<string | null>(null);
-
-  // Auxiliary back-translation verification state (not saved to history)
-  const [backTranslateOpen, setBackTranslateOpen] = useState(false);
-  const [backTranslateLang, setBackTranslateLang] = useState("ja");
-  const [backTranslatedText, setBackTranslatedText] = useState("");
-  const [backTranslateReasoning, setBackTranslateReasoning] = useState("");
-  const [isBackTranslating, setIsBackTranslating] = useState(false);
-  const [backTranslateError, setBackTranslateError] = useState<string | null>(null);
   const [saveModalOpen, setSaveModalOpen] = useState(false);
-
-  // Current history & Q&A state
   const [currentHistory, setCurrentHistory] = useState<TranslationHistoryRecord | null>(null);
-  const [qaMessages, setQaMessages] = useState<QAMessage[]>([]);
-  const [isQaStreaming, setIsQaStreaming] = useState(false);
-  const [qaStreamingAnswer, setQaStreamingAnswer] = useState("");
-  const [qaStreamingReasoning, setQaStreamingReasoning] = useState("");
-  const [qaError, setQaError] = useState<string | null>(null);
-  const [qaDraftQuestion, setQaDraftQuestion] = useState<{ id: number; text: string } | null>(null);
-
-  // Sidebar histories (persisted in browser IndexedDB)
-  const [histories, setHistories] = useState<TranslationHistoryRecord[]>([]);
-  const [historyTotal, setHistoryTotal] = useState(0);
-  const [loadingHistories, setLoadingHistories] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [onlyFavorites, setOnlyFavorites] = useState(false);
 
   const translateAbortRef = useRef<AbortController | null>(null);
-  const docAbortRef = useRef<AbortController | null>(null);
-  const backTranslateAbortRef = useRef<AbortController | null>(null);
-  const qaAbortRef = useRef<AbortController | null>(null);
   const qaInputRef = useRef<HTMLTextAreaElement | null>(null);
-  const modelFetchSeqRef = useRef(0);
   const currentHistoryIdRef = useRef<string | null>(null);
   const lastAutoTranslatedSigRef = useRef("");
 
@@ -146,166 +98,84 @@ export function App() {
     const root = document.documentElement;
     if (darkMode) {
       root.classList.add("dark");
-      localStorage.setItem("translate_theme", "dark");
+      safeSetStorageItem("translate_theme", "dark");
     } else {
       root.classList.remove("dark");
-      localStorage.setItem("translate_theme", "light");
+      safeSetStorageItem("translate_theme", "light");
     }
   }, [darkMode]);
 
-  const activeProvider = useMemo(
-    () => providers.find((p) => p.id === selectedProviderId) || providers[0] || null,
-    [providers, selectedProviderId],
-  );
+  // Auxiliary back-translation verification
+  const {
+    backTranslateOpen,
+    backTranslateLang,
+    backTranslatedText,
+    backTranslateReasoning,
+    isBackTranslating,
+    backTranslateError,
+    executeBackTranslation,
+    toggleBackTranslate,
+    changeBackTranslateLang,
+    stopBackTranslation,
+    resetBackTranslation,
+  } = useBackTranslation({
+    activeProvider,
+    selectedModel,
+    sourceLang,
+    targetLang,
+    sourceText,
+    translatedText,
+  });
 
-  const loadModelsForProvider = useCallback(async (provider: LLMProvider | null) => {
-    const seq = ++modelFetchSeqRef.current;
-    setModelNotice(null);
+  // Document translation workflow
+  const {
+    parsedDoc,
+    isParsingDoc,
+    docParseError,
+    isTranslatingDoc,
+    docProgress,
+    docOutput,
+    docError,
+    selectDocumentFile,
+    clearDocument,
+    translateDocument,
+    stopDocumentTranslate,
+  } = useDocumentTranslation({
+    activeProvider,
+    selectedModel,
+    sourceLang,
+    targetLang,
+    selectedTone,
+    customInstruction,
+  });
 
-    if (!provider) {
-      setAvailableModels([]);
-      setSelectedModel("");
-      return;
-    }
-
-    const saved = getSavedModel(provider.id);
-    const staticModels = provider.models || [];
-    setAvailableModels(staticModels);
-
-    const pickModel = (candidates: ModelInfo[]) => {
-      const candidateIds = new Set(candidates.map((m) => m.id));
-      if (
-        saved &&
-        (candidateIds.size === 0 || candidateIds.has(saved) || provider.allow_custom_model)
-      ) {
-        return saved;
-      }
-      if (provider.default_model) return provider.default_model;
-      return candidates[0]?.id || "";
-    };
-
-    setSelectedModel(pickModel(staticModels));
-
-    if (!provider.discover_models) {
-      return;
-    }
-
-    setLoadingModels(true);
-    try {
-      const res = await api.getProviderModels(provider.id);
-      if (seq !== modelFetchSeqRef.current) return;
-      setAvailableModels(res.models);
-      const chosen = pickModel(res.models);
-      setSelectedModel(chosen);
-      if (chosen) {
-        saveSelectedModel(provider.id, chosen);
-      }
-      if (res.warning) {
-        setModelNotice(res.warning);
-      }
-    } catch (err) {
-      if (seq !== modelFetchSeqRef.current) return;
-      setModelNotice(err instanceof Error ? err.message : messagesRef.current.app.modelFetchFailed);
-    } finally {
-      if (seq === modelFetchSeqRef.current) {
-        setLoadingModels(false);
-      }
-    }
-  }, []);
-
-  const loadProviders = useCallback(async () => {
-    const list = await api.listProviders();
-    setProviders(list);
-
-    const savedProviderId =
-      typeof window !== "undefined" ? localStorage.getItem(STORAGE_PROVIDER_KEY) : null;
-    const chosen =
-      (savedProviderId ? list.find((p) => p.id === savedProviderId) : null) ||
-      list.find((p) => p.is_default) ||
-      list[0] ||
-      null;
-
-    setSelectedProviderId(chosen?.id || "");
-    void loadModelsForProvider(chosen);
-  }, [loadModelsForProvider]);
-
-  const fetchHistories = useCallback(async (q: string, fav: boolean) => {
-    setLoadingHistories(true);
-    try {
-      const res = await historyStore.list({ q: q.trim() || undefined, favorite: fav });
-      setHistories(res.results);
-      setHistoryTotal(res.total);
-    } catch {
-      // Ignore unexpected browser storage errors
-    } finally {
-      setLoadingHistories(false);
-    }
-  }, []);
-
-  const loadHistories = useCallback(
-    () => fetchHistories(searchQuery, onlyFavorites),
-    [fetchHistories, searchQuery, onlyFavorites],
-  );
-
-  // Initial backend metadata/providers load (independent from local browser history)
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const [metaRes] = await Promise.all([api.getMeta(), loadProviders()]);
-        if (active) {
-          setMeta(metaRes);
-          setBackendError(null);
-        }
-      } catch (err) {
-        if (active) {
-          setBackendError(
-            err instanceof Error
-              ? interpolate(messagesRef.current.app.backendErrorWithDetail, { detail: err.message })
-              : messagesRef.current.app.backendErrorFallback,
-          );
-        }
-      } finally {
-        if (active) {
-          setInitialized(true);
-        }
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [loadProviders]);
-
-  // Initial & debounced local history filter reload
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void fetchHistories(searchQuery, onlyFavorites);
-    }, 120);
-    return () => window.clearTimeout(timer);
-  }, [searchQuery, onlyFavorites, fetchHistories]);
-
-  // Sync histories across tabs in the same browser
-  useEffect(() => {
-    return historyStore.subscribe(() => {
-      void loadHistories();
-    });
+  // Scoped follow-up Q&A chat
+  const refreshHistoriesSync = useCallback(() => {
+    void loadHistories();
   }, [loadHistories]);
 
-  const handleSelectProvider = (providerId: string) => {
-    const chosen = providers.find((p) => p.id === providerId) || null;
-    setSelectedProviderId(providerId);
-    if (typeof window !== "undefined") {
-      localStorage.setItem(STORAGE_PROVIDER_KEY, providerId);
-    }
-    void loadModelsForProvider(chosen);
-  };
-
-  const handleSelectModel = (model: string) => {
-    setSelectedModel(model);
-    if (activeProvider) {
-      saveSelectedModel(activeProvider.id, model);
-    }
-  };
+  const {
+    qaMessages,
+    setQaMessages,
+    isQaStreaming,
+    qaStreamingAnswer,
+    qaStreamingReasoning,
+    qaError,
+    setQaError,
+    qaDraftQuestion,
+    sendQuestion,
+    stopQaStreaming,
+    clearQA,
+    prefillDraftQuestion,
+    resetQaState,
+  } = useQaChat({
+    currentHistory,
+    currentHistoryIdRef,
+    activeProvider,
+    selectedModel,
+    onUpdateCurrentHistory: setCurrentHistory,
+    onRefreshHistories: refreshHistoriesSync,
+  });
 
   const executeTranslation = useCallback(
     async (options?: {
@@ -334,7 +204,7 @@ export function App() {
       setIsAutoTranslatePending(false);
 
       translateAbortRef.current?.abort();
-      backTranslateAbortRef.current?.abort();
+      resetBackTranslation();
       const controller = new AbortController();
       translateAbortRef.current = controller;
 
@@ -342,11 +212,6 @@ export function App() {
       setTranslateError(null);
       setTranslatedText("");
       setReasoningText("");
-      setBackTranslateOpen(false);
-      setBackTranslatedText("");
-      setBackTranslateReasoning("");
-      setBackTranslateError(null);
-      setIsBackTranslating(false);
 
       const shouldReuseHistory =
         !options?.saveAsNew &&
@@ -358,12 +223,10 @@ export function App() {
 
       if (!shouldReuseHistory) {
         setCurrentHistory(null);
-        setQaMessages([]);
-        setQaError(null);
+        resetQaState([]);
       }
 
-      let localContent = "";
-      let localReasoning = "";
+      const accumulator = createStreamAccumulator();
       let completedResult: TranslateStreamResult | null = null;
 
       try {
@@ -381,24 +244,23 @@ export function App() {
           (event) => {
             switch (event.type) {
               case "reasoning":
-                localReasoning += event.delta;
-                setReasoningText(localReasoning);
-                break;
               case "promote_to_reasoning":
-                localReasoning += localContent + event.delta;
-                localContent = "";
-                setReasoningText(localReasoning);
-                setTranslatedText("");
+              case "content": {
+                const next = accumulator.applyDelta(event);
+                setReasoningText(next.reasoning);
+                setTranslatedText(next.content);
                 break;
-              case "content":
-                localContent += event.delta;
-                setTranslatedText(localContent);
-                break;
-              case "done":
+              }
+              case "done": {
                 completedResult = event.result;
-                setTranslatedText(event.result.translated_text);
-                setReasoningText(event.result.reasoning_text);
+                const next = accumulator.setFinal(
+                  event.result.translated_text,
+                  event.result.reasoning_text,
+                );
+                setTranslatedText(next.content);
+                setReasoningText(next.reasoning);
                 break;
+              }
               case "error":
                 setTranslateError(event.message);
                 break;
@@ -409,30 +271,32 @@ export function App() {
 
         if (completedResult && !controller.signal.aborted) {
           const result: TranslateStreamResult = completedResult;
-          const saved = await historyStore.upsertTranslation({
-            existingId: reuseHistoryId,
-            saveAsNew: options?.saveAsNew ?? false,
-            provider_id: result.provider_id,
-            provider_name: result.provider_name,
-            model_name: result.model_name,
-            source_lang: sourceLang,
-            target_lang: targetLang,
-            source_text: sourceText,
-            translated_text: result.translated_text,
-            reasoning_text: result.reasoning_text,
-            tone: toneToUse,
-            custom_instruction: instructionToUse,
-          });
-          setCurrentHistory(saved);
-          setTranslatedText(saved.translated_text);
-          setReasoningText(saved.reasoning_text);
-          setQaMessages(saved.qa_messages);
-          void loadHistories();
+          setTranslatedText(result.translated_text);
+          setReasoningText(result.reasoning_text);
+          try {
+            const saved = await historyStore.upsertTranslation({
+              existingId: reuseHistoryId,
+              saveAsNew: options?.saveAsNew ?? false,
+              provider_id: result.provider_id,
+              provider_name: result.provider_name,
+              model_name: result.model_name,
+              source_lang: sourceLang,
+              target_lang: targetLang,
+              source_text: sourceText,
+              translated_text: result.translated_text,
+              reasoning_text: result.reasoning_text,
+              tone: toneToUse,
+              custom_instruction: instructionToUse,
+            });
+            setCurrentHistory(saved);
+            setQaMessages(saved.qa_messages);
+            void loadHistories();
+          } catch {
+            // Do not overwrite a completed translation with an IndexedDB storage error
+          }
         }
       } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") {
-          // User canceled streaming
-        } else {
+        if (!(err instanceof DOMException && err.name === "AbortError")) {
           setTranslateError(
             err instanceof Error ? err.message : messagesRef.current.app.translateErrorFallback,
           );
@@ -455,6 +319,9 @@ export function App() {
       targetLang,
       selectedModel,
       loadHistories,
+      resetBackTranslation,
+      resetQaState,
+      setQaMessages,
     ],
   );
 
@@ -477,7 +344,7 @@ export function App() {
       if (nextTone !== selectedTone) {
         setSelectedTone(nextTone);
       }
-      void handleTranslateDocument(nextTone, customInstruction);
+      void translateDocument(nextTone, customInstruction);
       return;
     }
 
@@ -494,148 +361,10 @@ export function App() {
     });
   };
 
-  const handleSelectDocumentFile = async (file: File) => {
-    docAbortRef.current?.abort();
-    setIsParsingDoc(true);
-    setDocParseError(null);
-    setDocError(null);
-    setDocOutput(null);
-    setDocProgress(null);
-
-    try {
-      const parsed = await parseDocumentFile(file);
-      setParsedDoc(parsed);
-    } catch (err) {
-      setParsedDoc(null);
-      setDocParseError(
-        err instanceof Error ? err.message : messagesRef.current.document.parseErrorFallback,
-      );
-    } finally {
-      setIsParsingDoc(false);
-    }
-  };
-
-  const handleClearDocument = () => {
-    docAbortRef.current?.abort();
-    setParsedDoc(null);
-    setDocParseError(null);
-    setDocError(null);
-    setDocOutput(null);
-    setDocProgress(null);
-    setIsTranslatingDoc(false);
-  };
-
-  const handleTranslateDocument = useCallback(
-    async (overrideTone?: string, overrideInstruction?: string) => {
-      if (!parsedDoc) return;
-      if (!activeProvider) {
-        setDocError(messagesRef.current.app.noProvidersTranslateError);
-        return;
-      }
-
-      const toneToUse = overrideTone ?? selectedTone;
-      const baseInstruction = (overrideInstruction ?? customInstruction).trim();
-
-      docAbortRef.current?.abort();
-      const controller = new AbortController();
-      docAbortRef.current = controller;
-
-      setIsTranslatingDoc(true);
-      setDocError(null);
-      setDocOutput(null);
-
-      try {
-        const result = await translateParsedDocument({
-          doc: parsedDoc,
-          targetLang,
-          signal: controller.signal,
-          onProgress: (prog) => {
-            if (!controller.signal.aborted) {
-              setDocProgress(prog);
-            }
-          },
-          translateChunk: async ({ text, extraInstruction, onDelta, signal }) => {
-            const combinedInstruction = [baseInstruction, extraInstruction]
-              .filter(Boolean)
-              .join(" ")
-              .slice(0, MAX_CUSTOM_INSTRUCTION_CHARS);
-
-            let localContent = "";
-            let finalContent: string | null = null;
-            let streamErr: string | null = null;
-
-            await api.streamTranslate(
-              {
-                provider_id: activeProvider.id,
-                model: selectedModel || activeProvider.default_model,
-                source_text: text,
-                source_lang: sourceLang,
-                target_lang: targetLang,
-                tone: toneToUse,
-                custom_instruction: combinedInstruction,
-                previous_translation: "",
-              },
-              (event) => {
-                switch (event.type) {
-                  case "promote_to_reasoning":
-                    localContent = "";
-                    onDelta?.("");
-                    break;
-                  case "content":
-                    localContent += event.delta;
-                    onDelta?.(localContent);
-                    break;
-                  case "done":
-                    finalContent = event.result.translated_text;
-                    break;
-                  case "error":
-                    streamErr = event.message;
-                    break;
-                }
-              },
-              signal,
-            );
-
-            if (streamErr) {
-              throw new Error(streamErr);
-            }
-            return (finalContent ?? localContent).trim();
-          },
-        });
-
-        if (!controller.signal.aborted) {
-          setDocOutput(result);
-        }
-      } catch (err) {
-        if (!(err instanceof DOMException && err.name === "AbortError")) {
-          setDocError(
-            err instanceof Error
-              ? err.message
-              : messagesRef.current.document.translateErrorFallback,
-          );
-        }
-      } finally {
-        setIsTranslatingDoc(false);
-        if (docAbortRef.current === controller) {
-          docAbortRef.current = null;
-        }
-      }
-    },
-    [
-      parsedDoc,
-      activeProvider,
-      selectedTone,
-      customInstruction,
-      targetLang,
-      selectedModel,
-      sourceLang,
-    ],
-  );
-
   const handleSendDocumentToTextWorkspace = async () => {
     if (!parsedDoc || !docOutput) return;
     resetBackTranslation();
-    const nextSource = parsedDoc.sourcePreview;
+    const nextSource = parsedDoc.sourcePreview.slice(0, MAX_SOURCE_TEXT_CHARS);
     const nextTranslated = docOutput.previewText;
     lastAutoTranslatedSigRef.current = buildAutoTranslateSignature({
       sourceLang,
@@ -674,134 +403,6 @@ export function App() {
       qaInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
       qaInputRef.current?.focus();
     }, 180);
-  };
-
-  const resetBackTranslation = useCallback(() => {
-    backTranslateAbortRef.current?.abort();
-    backTranslateAbortRef.current = null;
-    setBackTranslateOpen(false);
-    setBackTranslatedText("");
-    setBackTranslateReasoning("");
-    setBackTranslateError(null);
-    setIsBackTranslating(false);
-  }, []);
-
-  const executeBackTranslation = useCallback(
-    async (overrideLang?: string) => {
-      const trimmedTranslated = translatedText.trim();
-      if (!trimmedTranslated) return;
-
-      const langToUse =
-        overrideLang ??
-        resolveBackTranslationTargetLang({
-          sourceLang,
-          targetLang,
-          sourceText,
-          uiLocale: locale,
-        });
-      setBackTranslateLang(langToUse);
-      setBackTranslateOpen(true);
-
-      if (!activeProvider) {
-        setBackTranslateError(messagesRef.current.app.noProvidersTranslateError);
-        return;
-      }
-
-      backTranslateAbortRef.current?.abort();
-      const controller = new AbortController();
-      backTranslateAbortRef.current = controller;
-
-      setIsBackTranslating(true);
-      setBackTranslateError(null);
-      setBackTranslatedText("");
-      setBackTranslateReasoning("");
-
-      let localContent = "";
-      let localReasoning = "";
-
-      try {
-        await api.streamTranslate(
-          {
-            provider_id: activeProvider.id,
-            model: selectedModel || activeProvider.default_model,
-            source_text: translatedText,
-            source_lang: targetLang,
-            target_lang: langToUse,
-            tone: "standard",
-            custom_instruction: "",
-            previous_translation: "",
-          },
-          (event) => {
-            switch (event.type) {
-              case "reasoning":
-                localReasoning += event.delta;
-                setBackTranslateReasoning(localReasoning);
-                break;
-              case "promote_to_reasoning":
-                localReasoning += localContent + event.delta;
-                localContent = "";
-                setBackTranslateReasoning(localReasoning);
-                setBackTranslatedText("");
-                break;
-              case "content":
-                localContent += event.delta;
-                setBackTranslatedText(localContent);
-                break;
-              case "done":
-                setBackTranslatedText(event.result.translated_text);
-                setBackTranslateReasoning(event.result.reasoning_text);
-                break;
-              case "error":
-                setBackTranslateError(event.message);
-                break;
-            }
-          },
-          controller.signal,
-        );
-      } catch (err) {
-        if (!(err instanceof DOMException && err.name === "AbortError")) {
-          setBackTranslateError(
-            err instanceof Error
-              ? err.message
-              : messagesRef.current.workspace.backTranslateErrorFallback,
-          );
-        }
-      } finally {
-        setIsBackTranslating(false);
-        if (backTranslateAbortRef.current === controller) {
-          backTranslateAbortRef.current = null;
-        }
-      }
-    },
-    [translatedText, sourceLang, targetLang, sourceText, locale, activeProvider, selectedModel],
-  );
-
-  const handleToggleBackTranslate = () => {
-    if (backTranslateOpen) {
-      backTranslateAbortRef.current?.abort();
-      setBackTranslateOpen(false);
-      return;
-    }
-
-    const defaultLang = resolveBackTranslationTargetLang({
-      sourceLang,
-      targetLang,
-      sourceText,
-      uiLocale: locale,
-    });
-    setBackTranslateLang(defaultLang);
-    setBackTranslateOpen(true);
-
-    if (!backTranslatedText.trim() && !isBackTranslating) {
-      void executeBackTranslation(defaultLang);
-    }
-  };
-
-  const handleBackTranslateLangChange = (nextLang: string) => {
-    setBackTranslateLang(nextLang);
-    if (translatedText.trim()) {
-      void executeBackTranslation(nextLang);
-    }
   };
 
   const handleToggleAutoTranslate = () => {
@@ -876,18 +477,16 @@ export function App() {
     setTargetLang(nextTarget);
 
     if (translatedText.trim()) {
-      setSourceText(translatedText);
+      setSourceText(translatedText.slice(0, MAX_SOURCE_TEXT_CHARS));
       setTranslatedText("");
       setReasoningText("");
       setCurrentHistory(null);
-      setQaMessages([]);
-      setQaError(null);
+      resetQaState([]);
     }
   };
 
   const handleNewTranslation = () => {
     translateAbortRef.current?.abort();
-    qaAbortRef.current?.abort();
     resetBackTranslation();
     lastAutoTranslatedSigRef.current = "";
     setIsAutoTranslatePending(false);
@@ -898,13 +497,11 @@ export function App() {
     setCustomInstruction("");
     setTranslateError(null);
     setCurrentHistory(null);
-    setQaMessages([]);
-    setQaError(null);
+    resetQaState([]);
   };
 
   const handleSelectHistory = async (id: string) => {
     translateAbortRef.current?.abort();
-    qaAbortRef.current?.abort();
     resetBackTranslation();
     setTranslateError(null);
     setQaError(null);
@@ -930,7 +527,7 @@ export function App() {
       setReasoningText(detail.reasoning_text || "");
       setSelectedTone(detail.tone || "standard");
       setCustomInstruction(detail.custom_instruction || "");
-      setQaMessages(detail.qa_messages || []);
+      resetQaState(detail.qa_messages || []);
       if (window.innerWidth < 1024) {
         setSidebarOpen(false);
       }
@@ -983,164 +580,16 @@ export function App() {
     }
   };
 
-  const handleSendQuestion = async (question: string) => {
-    if (!currentHistory || isQaStreaming) return;
-
-    const targetHistory = currentHistory;
-    const pastMessages = qaMessages
-      .slice(-MAX_QA_CONTEXT_MESSAGES)
-      .map((m) => ({ role: m.role, content: m.content }));
-
-    qaAbortRef.current?.abort();
-    const controller = new AbortController();
-    qaAbortRef.current = controller;
-
-    setIsQaStreaming(true);
-    setQaStreamingAnswer("");
-    setQaStreamingReasoning("");
-    setQaError(null);
-
-    let localAnswer = "";
-    let localReasoning = "";
-    let pendingUserMessage: QAMessage | null = null;
-    let completedResult: QAStreamResult | null = null;
-
-    const rollbackPendingUserMessage = () => {
-      if (!pendingUserMessage) return;
-      const removeId = pendingUserMessage.id;
-      pendingUserMessage = null;
-      setQaMessages((prev) => prev.filter((m) => m.id !== removeId));
-    };
-
-    try {
-      await api.streamQA(
-        {
-          source_text: targetHistory.source_text,
-          translated_text: targetHistory.translated_text,
-          source_lang: targetHistory.source_lang,
-          target_lang: targetHistory.target_lang,
-          tone: targetHistory.tone,
-          custom_instruction: targetHistory.custom_instruction,
-          past_messages: pastMessages,
-          question,
-          provider_id: activeProvider?.id || targetHistory.provider_id || null,
-          model: selectedModel || activeProvider?.default_model || targetHistory.model_name || "",
-          ui_lang: locale,
-        },
-        (event) => {
-          switch (event.type) {
-            case "start": {
-              const userMessage: QAMessage = {
-                id: generateHistoryId(),
-                role: "user",
-                content: question,
-                reasoning_text: "",
-                model_name: event.model,
-                created_at: new Date().toISOString(),
-              };
-              pendingUserMessage = userMessage;
-              setQaMessages((prev) => [...prev, userMessage]);
-              break;
-            }
-            case "reasoning":
-              localReasoning += event.delta;
-              setQaStreamingReasoning(localReasoning);
-              break;
-            case "promote_to_reasoning":
-              localReasoning += localAnswer + event.delta;
-              localAnswer = "";
-              setQaStreamingReasoning(localReasoning);
-              setQaStreamingAnswer("");
-              break;
-            case "content":
-              localAnswer += event.delta;
-              setQaStreamingAnswer(localAnswer);
-              break;
-            case "done":
-              completedResult = event.result;
-              break;
-            case "error":
-              rollbackPendingUserMessage();
-              setQaError(event.message);
-              break;
-          }
-        },
-        controller.signal,
-      );
-
-      if (completedResult && pendingUserMessage && !controller.signal.aborted) {
-        const result: QAStreamResult = completedResult;
-        const userMessage: QAMessage = pendingUserMessage;
-        const assistantMessage: QAMessage = {
-          id: generateHistoryId(),
-          role: "assistant",
-          content: result.content,
-          reasoning_text: result.reasoning_text,
-          model_name: result.model_name,
-          created_at: new Date().toISOString(),
-        };
-
-        const updatedHistory = await historyStore.appendQAExchange(
-          targetHistory.id,
-          userMessage,
-          assistantMessage,
-        );
-        if (currentHistoryIdRef.current === targetHistory.id) {
-          if (updatedHistory) {
-            setCurrentHistory(updatedHistory);
-            setQaMessages(updatedHistory.qa_messages);
-          } else {
-            setQaMessages((prev) => [...prev, assistantMessage]);
-          }
-        }
-        void loadHistories();
-      } else {
-        rollbackPendingUserMessage();
-      }
-    } catch (err) {
-      rollbackPendingUserMessage();
-      if (!(err instanceof DOMException && err.name === "AbortError")) {
-        setQaError(err instanceof Error ? err.message : messagesRef.current.app.qaErrorFallback);
-      }
-    } finally {
-      setIsQaStreaming(false);
-      setQaStreamingAnswer("");
-      setQaStreamingReasoning("");
-      if (qaAbortRef.current === controller) {
-        qaAbortRef.current = null;
-      }
-    }
-  };
-
-  const handleClearQA = async () => {
-    if (!currentHistory) return;
-    try {
-      const updated = await historyStore.clearQA(currentHistory.id);
-      if (updated) {
-        setCurrentHistory(updated);
-      }
-      setQaMessages([]);
-      setQaError(null);
-      void loadHistories();
-    } catch {
-      // ignore
-    }
-  };
-
   const handleFocusQA = () => {
     qaInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
     window.setTimeout(() => qaInputRef.current?.focus(), 250);
   };
 
   const handleAskSelection = (question: string) => {
-    void handleSendQuestion(question);
+    void sendQuestion(question);
     window.setTimeout(() => {
       qaInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
     }, 80);
-  };
-
-  const handlePrefillSelectionQA = (prefix: string) => {
-    setQaDraftQuestion({ id: Date.now(), text: prefix });
   };
 
   const localizedSourceLanguages = useMemo(
@@ -1167,12 +616,6 @@ export function App() {
     localizedTargetLanguages.find((l) => l.code === targetLang)?.label ?? targetLang;
   const activeToneLabel = localizedTones.find((t) => t.id === selectedTone)?.label ?? selectedTone;
 
-  const mobileModelOptions = availableModels.some((m) => m.id === selectedModel)
-    ? availableModels
-    : selectedModel
-      ? [{ id: selectedModel, owned_by: "" }, ...availableModels]
-      : availableModels;
-
   return (
     <div className="relative min-h-screen text-slate-900 dark:text-slate-100">
       <div aria-hidden="true" className="app-backdrop" />
@@ -1187,9 +630,9 @@ export function App() {
           darkMode={darkMode}
           onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
           onToggleDarkMode={() => setDarkMode((prev) => !prev)}
-          onSelectProvider={handleSelectProvider}
-          onSelectModel={handleSelectModel}
-          onRefreshModels={() => void loadModelsForProvider(activeProvider)}
+          onSelectProvider={selectProvider}
+          onSelectModel={selectModel}
+          onRefreshModels={refreshModels}
         />
 
         <div className="mx-auto flex max-w-[1440px]">
@@ -1265,7 +708,7 @@ export function App() {
                   {activeProvider?.discover_models && (
                     <button
                       type="button"
-                      onClick={() => void loadModelsForProvider(activeProvider)}
+                      onClick={refreshModels}
                       className="shrink-0 font-semibold underline-offset-2 hover:underline"
                     >
                       {messages.app.retry}
@@ -1275,74 +718,17 @@ export function App() {
               )}
 
               {/* Mobile provider & model selector */}
-              {providers.length > 0 && activeProvider && (
-                <div className="flex flex-col gap-2 rounded-xl border border-slate-200/80 bg-white/85 p-3 text-xs backdrop-blur-md md:hidden dark:border-slate-800/85 dark:bg-slate-900/82">
-                  <div className="flex items-center gap-2">
-                    <Server className="h-3.5 w-3.5 shrink-0 text-teal-600 dark:text-teal-400" />
-                    <select
-                      aria-label={messages.app.mobileSelectProviderAria}
-                      value={activeProvider.id}
-                      onChange={(e) => handleSelectProvider(e.target.value)}
-                      className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-                    >
-                      {providers.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <Cpu className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                    {mobileModelOptions.length > 0 ? (
-                      <select
-                        aria-label={messages.app.mobileSelectModelAria}
-                        value={selectedModel}
-                        onChange={(e) => handleSelectModel(e.target.value)}
-                        className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                      >
-                        {!selectedModel && (
-                          <option value="">{messages.header.selectModelPlaceholder}</option>
-                        )}
-                        {mobileModelOptions.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.id}
-                          </option>
-                        ))}
-                      </select>
-                    ) : activeProvider.allow_custom_model ? (
-                      <input
-                        type="text"
-                        value={selectedModel}
-                        onChange={(e) => handleSelectModel(e.target.value)}
-                        placeholder={messages.header.customModelPlaceholder}
-                        className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
-                      />
-                    ) : (
-                      <span className="flex-1 text-slate-400">
-                        {loadingModels
-                          ? messages.header.loadingModels
-                          : messages.app.noAvailableModels}
-                      </span>
-                    )}
-
-                    {activeProvider.discover_models && (
-                      <button
-                        type="button"
-                        onClick={() => void loadModelsForProvider(activeProvider)}
-                        disabled={loadingModels}
-                        title={messages.header.refreshModelsTitle}
-                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-300"
-                      >
-                        <RefreshCw
-                          className={`h-3.5 w-3.5 ${loadingModels ? "animate-spin" : ""}`}
-                        />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
+              <ProviderModelSelector
+                variant="mobile"
+                providers={providers}
+                activeProvider={activeProvider}
+                selectedModel={selectedModel}
+                availableModels={availableModels}
+                loadingModels={loadingModels}
+                onSelectProvider={selectProvider}
+                onSelectModel={selectModel}
+                onRefreshModels={refreshModels}
+              />
 
               {/* Main Translation Card (Translate + Document + Tone Adjustment) */}
               <TranslatorWorkspace
@@ -1399,16 +785,16 @@ export function App() {
                 onFocusQA={handleFocusQA}
                 onOpenSaveModal={() => setSaveModalOpen(true)}
                 onAskSelection={handleAskSelection}
-                onPrefillSelectionQA={handlePrefillSelectionQA}
-                onToggleBackTranslate={handleToggleBackTranslate}
-                onBackTranslateLangChange={handleBackTranslateLangChange}
+                onPrefillSelectionQA={prefillDraftQuestion}
+                onToggleBackTranslate={toggleBackTranslate}
+                onBackTranslateLangChange={changeBackTranslateLang}
                 onRunBackTranslate={() => void executeBackTranslation(backTranslateLang)}
-                onStopBackTranslate={() => backTranslateAbortRef.current?.abort()}
+                onStopBackTranslate={stopBackTranslation}
                 onCloseBackTranslate={resetBackTranslation}
-                onSelectDocumentFile={(file) => void handleSelectDocumentFile(file)}
-                onClearDocument={handleClearDocument}
-                onTranslateDocument={() => void handleTranslateDocument()}
-                onStopDocumentTranslate={() => docAbortRef.current?.abort()}
+                onSelectDocumentFile={(file) => void selectDocumentFile(file)}
+                onClearDocument={clearDocument}
+                onTranslateDocument={() => void translateDocument()}
+                onStopDocumentTranslate={stopDocumentTranslate}
                 onSendDocumentToTextWorkspace={() => void handleSendDocumentToTextWorkspace()}
               />
 
@@ -1422,9 +808,9 @@ export function App() {
                 streamingReasoning={qaStreamingReasoning}
                 error={qaError}
                 draftQuestion={qaDraftQuestion}
-                onSendQuestion={(q) => void handleSendQuestion(q)}
-                onStopStreaming={() => qaAbortRef.current?.abort()}
-                onClearQA={() => void handleClearQA()}
+                onSendQuestion={(q) => void sendQuestion(q)}
+                onStopStreaming={stopQaStreaming}
+                onClearQA={() => void clearQA()}
                 inputRef={qaInputRef}
               />
             </div>

@@ -1,3 +1,5 @@
+import { safeGetStorageItem, safeSetStorageItem } from "./safeStorage";
+
 export const AUTO_TRANSLATE_DEBOUNCE_MS = 700;
 export const STORAGE_AUTO_TRANSLATE_KEY = "tsutefumi_auto_translate";
 
@@ -44,19 +46,9 @@ export function shouldScheduleAutoTranslate(input: AutoTranslateEligibilityInput
 }
 
 export function loadAutoTranslatePreference(): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    return localStorage.getItem(STORAGE_AUTO_TRANSLATE_KEY) === "true";
-  } catch {
-    return false;
-  }
+  return safeGetStorageItem(STORAGE_AUTO_TRANSLATE_KEY) === "true";
 }
 
 export function saveAutoTranslatePreference(enabled: boolean): void {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(STORAGE_AUTO_TRANSLATE_KEY, enabled ? "true" : "false");
-  } catch {
-    // Ignore storage errors in restricted contexts
-  }
+  safeSetStorageItem(STORAGE_AUTO_TRANSLATE_KEY, enabled ? "true" : "false");
 }

@@ -152,6 +152,8 @@ export function pdfPagesToMarkdown(pages: ReadonlyArray<readonly PdfReconstructe
   return pageBlocks.join("\n\n");
 }
 
+export const MAX_PDF_PAGES = 200;
+
 let pdfWorkerConfigured = false;
 
 /**
@@ -175,10 +177,17 @@ export async function parsePdfDocument(
   const loadingTask = pdfjs.getDocument({
     data: bytes.slice(),
     useSystemFonts: true,
+    // Text-only extraction does not need embedded PDF fonts loaded via browser FontFace APIs.
+    disableFontFace: true,
   });
 
   const pdf = await loadingTask.promise;
   try {
+    if (pdf.numPages > MAX_PDF_PAGES) {
+      throw new Error(
+        `This PDF has ${pdf.numPages} pages, which exceeds the ${MAX_PDF_PAGES}-page browser limit.`,
+      );
+    }
     const pages: PdfReconstructedLine[][] = [];
 
     for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {

@@ -36,6 +36,7 @@ import {
   suggestMarkdownFilename,
   unwrapOuterMarkdownFence,
 } from "../utils/markdownSave";
+import { createStreamAccumulator } from "../utils/streamAccumulator";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { ThinkingDisclosure } from "./ThinkingDisclosure";
 
@@ -210,8 +211,7 @@ export function SaveMarkdownModal({
       setAiReasoning("");
       setViewMode("preview");
 
-      let localContent = "";
-      let localReasoning = "";
+      const accumulator = createStreamAccumulator();
 
       try {
         await api.streamFormat(
@@ -229,24 +229,18 @@ export function SaveMarkdownModal({
           (event) => {
             switch (event.type) {
               case "reasoning":
-                localReasoning += event.delta;
-                setAiReasoning(localReasoning);
-                break;
               case "promote_to_reasoning":
-                localReasoning += localContent + event.delta;
-                localContent = "";
-                setAiReasoning(localReasoning);
-                setAiMarkdown("");
+              case "content": {
+                const next = accumulator.applyDelta(event);
+                setAiReasoning(next.reasoning);
+                setAiMarkdown(next.content);
                 break;
-              case "content":
-                localContent += event.delta;
-                setAiMarkdown(localContent);
-                break;
+              }
               case "done": {
                 const cleaned = unwrapOuterMarkdownFence(event.result.formatted_text);
-                localContent = cleaned;
-                setAiMarkdown(cleaned);
-                setAiReasoning(event.result.reasoning_text);
+                const next = accumulator.setFinal(cleaned, event.result.reasoning_text);
+                setAiMarkdown(next.content);
+                setAiReasoning(next.reasoning);
                 if (!filenameEdited) {
                   setFilename(suggestMarkdownFilename(cleaned, "tsutefumi"));
                 }

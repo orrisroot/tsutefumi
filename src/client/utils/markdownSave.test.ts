@@ -109,5 +109,7 @@ describe("markdownSave", () => {
     expect(normalizeMarkdownFilename("report.md", "fallback.md")).toBe("report.md");
     expect(normalizeMarkdownFilename("notes.txt", "fallback.md")).toBe("notes.txt");
     expect(normalizeMarkdownFilename("...", "fallback.md")).toBe("fallback.md");
+    expect(normalizeMarkdownFilename("CON", "fallback.md")).toBe("fallback.md");
+    expect(normalizeMarkdownFilename("nul.md", "fallback.md")).toBe("fallback.md");
   });
 });

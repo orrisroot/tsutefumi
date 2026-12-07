@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { decodeSegmentBatch, encodeSegmentBatch } from "./chunking";
+import { ApiError } from "../../api/client";
+import { buildChunkCustomInstruction } from "../../hooks/useDocumentTranslation";
+import { decodeSegmentBatch, encodeSegmentBatch, SEGMENT_BATCH_INSTRUCTION } from "./chunking";
 import {
   applyTranslatedParagraphsToXml,
+  decodeXmlEntities,
+  escapeXmlText,
   extractDocxParagraphs,
   parseDocxDocument,
 } from "./docxDoc";
@@ -25,6 +29,7 @@ describe("document helpers", () => {
 
     expect(buildTranslatedFilename("report.docx", "ja", ".docx")).toBe("report.ja.docx");
     expect(buildTranslatedFilename("paper.pdf", "en", ".md")).toBe("paper.en.md");
+    expect(buildTranslatedFilename("..bad/name:1\x07.txt", "ja", ".txt")).toBe("badname1.ja.txt");
     expect(formatFileSize(512)).toBe("512 B");
     expect(formatFileSize(2048)).toBe("2.0 KB");
     expect(formatFileSize(2.5 * 1024 * 1024)).toBe("2.50 MB");
@@ -269,12 +274,42 @@ describe("DOCX OOXML ZIP & XML preservation", () => {
     expect(rebuilt).toContain(">外側</w:t>");
   });
 
-  it("rejects ZIP archives with unsafe traversal paths", async () => {
+  it("rejects ZIP archives with unsafe traversal paths, drive letters, and corrupted checksums", async () => {
     const encoder = new TextEncoder();
     const evilZip = await writeZipEntries([
       { name: "../escape.txt", data: encoder.encode("nope"), compressionMethod: 0 },
     ]);
     await expect(readZipEntries(evilZip)).rejects.toThrow("unsafe file path");
+
+    const driveZip = await writeZipEntries([
+      { name: "C:/Windows/evil.xml", data: encoder.encode("nope"), compressionMethod: 0 },
+    ]);
+    await expect(readZipEntries(driveZip)).rejects.toThrow("unsafe file path");
+
+    const validZip = await writeZipEntries([
+      { name: "word/document.xml", data: encoder.encode("<w:p/>"), compressionMethod: 0 },
+    ]);
+    // Corrupt one payload byte to invalidate CRC32
+    const corrupted = new Uint8Array(validZip);
+    corrupted[30 + "word/document.xml".length] ^= 0xff;
+    await expect(readZipEntries(corrupted)).rejects.toThrow("checksum");
+  });
+
+  it("handles out-of-range XML entities safely and strips XML 1.0 illegal control chars", () => {
+    expect(decodeXmlEntities("&#x99999999; &#99999999; &amp; &#x41;")).toBe(
+      "&#x99999999; &#99999999; & A",
+    );
+    expect(escapeXmlText("ok\u0000\u0008\u000b\u001f\t\n<tag>")).toBe("ok\t\n&lt;tag&gt;");
+  });
+
+  it("rejects batch outputs with duplicated closing markers and preserves batch instructions", () => {
+    const spoofed = "[[[SEG_0]]]\nfirst\n[[[/SEG_0]]]\nextra\n[[[/SEG_0]]]";
+    expect(decodeSegmentBatch(spoofed, 1)).toBeNull();
+
+    const longUserInstruction = "x".repeat(1000);
+    const combined = buildChunkCustomInstruction(longUserInstruction, SEGMENT_BATCH_INSTRUCTION);
+    expect(combined.length).toBeLessThanOrEqual(1000);
+    expect(combined.endsWith(SEGMENT_BATCH_INSTRUCTION)).toBe(true);
   });
 });
 
@@ -318,5 +353,25 @@ describe("document translation cancellation", () => {
         },
       }),
     ).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("retries transient HTTP 429 rate-limit responses during multi-chunk translation", async () => {
+    const doc = parsePlainTextDocument("Hello world.", "a.txt", 12, 100);
+    let attempts = 0;
+
+    const output = await translateParsedDocument({
+      doc,
+      targetLang: "ja",
+      translateChunk: async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          throw new ApiError("Rate limit exceeded", 429, 0);
+        }
+        return "こんにちは世界。";
+      },
+    });
+
+    expect(attempts).toBe(2);
+    expect(output.previewText).toContain("こんにちは世界。");
   });
 });

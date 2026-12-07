@@ -70,29 +70,37 @@ async function readStreamWithLimit(
   return out;
 }
 
+async function transformWithLimit(
+  stream: CompressionStream | DecompressionStream,
+  input: Uint8Array,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  const writer = stream.writable.getWriter();
+  const readPromise = readStreamWithLimit(stream.readable as ReadableStream<Uint8Array>, maxBytes);
+  // Prevent unhandled rejection when readStreamWithLimit cancels an oversized stream before write completes.
+  readPromise.catch(() => {});
+
+  const copy = new Uint8Array(input.byteLength);
+  copy.set(input);
+
+  const writePromise = writer
+    .write(copy)
+    .then(() => writer.close())
+    .catch(() => {
+      // Secondary write errors after reader cancellation are expected on limit violations.
+    });
+
+  const result = await readPromise;
+  await writePromise;
+  return result;
+}
+
 async function inflateRaw(compressed: Uint8Array, maxBytes: number): Promise<Uint8Array> {
-  const ds = new DecompressionStream("deflate-raw");
-  const writer = ds.writable.getWriter();
-  const readPromise = readStreamWithLimit(ds.readable as ReadableStream<Uint8Array>, maxBytes);
-  const copy = new Uint8Array(compressed.byteLength);
-  copy.set(compressed);
-  await writer.write(copy);
-  await writer.close();
-  return readPromise;
+  return transformWithLimit(new DecompressionStream("deflate-raw"), compressed, maxBytes);
 }
 
 async function deflateRaw(raw: Uint8Array): Promise<Uint8Array> {
-  const cs = new CompressionStream("deflate-raw");
-  const writer = cs.writable.getWriter();
-  const readPromise = readStreamWithLimit(
-    cs.readable as ReadableStream<Uint8Array>,
-    MAX_ZIP_UNCOMPRESSED_BYTES,
-  );
-  const copy = new Uint8Array(raw.byteLength);
-  copy.set(raw);
-  await writer.write(copy);
-  await writer.close();
-  return readPromise;
+  return transformWithLimit(new CompressionStream("deflate-raw"), raw, MAX_ZIP_UNCOMPRESSED_BYTES);
 }
 
 function findEocdOffset(bytes: Uint8Array): number {
@@ -109,7 +117,7 @@ function findEocdOffset(bytes: Uint8Array): number {
 function isSafeArchivePath(name: string): boolean {
   if (!name || name.includes("\0")) return false;
   const normalized = name.replace(/\\/g, "/");
-  if (normalized.startsWith("/")) return false;
+  if (normalized.startsWith("/") || /^[A-Za-z]:/.test(normalized)) return false;
   return !normalized.split("/").some((segment) => segment === "..");
 }
 
@@ -149,6 +157,7 @@ export async function readZipEntries(zipBytes: Uint8Array): Promise<ZipEntry[]> 
     }
 
     const compressionMethod = view.getUint16(cursor + 10, true);
+    const expectedCrc = view.getUint32(cursor + 16, true);
     const compressedSize = view.getUint32(cursor + 20, true);
     const uncompressedSize = view.getUint32(cursor + 24, true);
     const fileNameLen = view.getUint16(cursor + 28, true);
@@ -206,6 +215,9 @@ export async function readZipEntries(zipBytes: Uint8Array): Promise<ZipEntry[]> 
     totalUncompressed += data.byteLength;
     if (totalUncompressed > MAX_ZIP_UNCOMPRESSED_BYTES) {
       throw new Error("Archive exceeded maximum allowed uncompressed size.");
+    }
+    if (crc32(data) !== expectedCrc) {
+      throw new Error("Corrupted ZIP entry checksum.");
     }
 
     entries.push({ name, data, compressionMethod });

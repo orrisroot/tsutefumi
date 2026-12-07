@@ -1,3 +1,5 @@
+import { triggerBlobDownload } from "./download";
+
 export type DirectSaveVariant = "translation" | "bilingual" | "detailed";
 
 export interface DirectMarkdownLabels {
@@ -25,6 +27,7 @@ export interface BuildDirectMarkdownParams {
 const OUTER_MD_FENCE_OPEN_RE = /^(`{3,}|~{3,})\s*(?:markdown|md|mkd)\s*$/i;
 const INNER_FENCE_OPEN_RE = /^(`{3,}|~{3,})\s*\S/;
 const UNSAFE_FILENAME_CHARS_RE = /[<>:"/\\|?*]/g;
+const WINDOWS_RESERVED_NAME_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 function stripControlChars(input: string): string {
   let out = "";
@@ -207,9 +210,11 @@ export function normalizeMarkdownFilename(raw: string, fallback: string): string
     .trim()
     .replace(UNSAFE_FILENAME_CHARS_RE, "")
     .replace(/\s+/g, "-")
-    .replace(/^\.+/, "");
+    .replace(/^\.+/, "")
+    .replace(/\.+$/, "");
 
-  if (!cleaned) {
+  const stemCheck = cleaned.replace(/\.(?:md|markdown|txt)$/i, "");
+  if (!cleaned || !stemCheck || WINDOWS_RESERVED_NAME_RE.test(stemCheck)) {
     return fallback.endsWith(".md") ? fallback : `${fallback}.md`;
   }
 
@@ -221,13 +226,10 @@ export function normalizeMarkdownFilename(raw: string, fallback: string): string
 
 export function downloadMarkdownFile(content: string, filename: string): void {
   const normalized = normalizeMarkdownFilename(filename, "tsutefumi.md");
-  const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = normalized;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  triggerBlobDownload({
+    data: content,
+    mimeType: "text/markdown;charset=utf-8",
+    filename: normalized,
+    revokeDelayMs: 1000,
+  });
 }

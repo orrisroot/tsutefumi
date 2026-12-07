@@ -15,11 +15,23 @@ const API_BASE = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, ""
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  retryAfterSeconds?: number;
+  constructor(message: string, status: number, retryAfterSeconds?: number) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
+}
+
+function parseRetryAfterSeconds(res: Response): number | undefined {
+  const raw = res.headers.get("retry-after")?.trim();
+  if (!raw) return undefined;
+  const parsed = Number.parseInt(raw, 10);
+  if (Number.isFinite(parsed) && parsed > 0) {
+    return parsed;
+  }
+  return undefined;
 }
 
 async function parseErrorMessage(res: Response): Promise<string> {
@@ -46,16 +58,22 @@ async function parseErrorMessage(res: Response): Promise<string> {
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {};
+  // Avoid setting Content-Type on bodyless GET requests to prevent unnecessary CORS preflights.
+  if (init?.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
-      "Content-Type": "application/json",
+      ...headers,
       ...(init?.headers || {}),
     },
   });
 
   if (!res.ok) {
-    throw new ApiError(await parseErrorMessage(res), res.status);
+    throw new ApiError(await parseErrorMessage(res), res.status, parseRetryAfterSeconds(res));
   }
   if (res.status === 204) {
     return undefined as T;
@@ -80,7 +98,7 @@ async function streamPost<TEvent>(
   });
 
   if (!res.ok) {
-    throw new ApiError(await parseErrorMessage(res), res.status);
+    throw new ApiError(await parseErrorMessage(res), res.status, parseRetryAfterSeconds(res));
   }
 
   if (!res.body) {
@@ -116,17 +134,17 @@ async function streamPost<TEvent>(
 
 export const api = {
   getMeta(): Promise<AppMeta> {
-    return requestJson<AppMeta>("/meta/");
+    return requestJson<AppMeta>("/meta");
   },
 
   // Backend-managed providers (read-only selection for frontend users)
   listProviders(): Promise<LLMProvider[]> {
-    return requestJson<LLMProvider[]>("/providers/");
+    return requestJson<LLMProvider[]>("/providers");
   },
 
   getProviderModels(providerId: string): Promise<{ models: ModelInfo[]; warning?: string }> {
     return requestJson<{ models: ModelInfo[]; warning?: string }>(
-      `/providers/${encodeURIComponent(providerId)}/models/`,
+      `/providers/${encodeURIComponent(providerId)}/models`,
     );
   },
 
@@ -136,7 +154,7 @@ export const api = {
     onEvent: (event: TranslateStreamEvent) => void,
     signal?: AbortSignal,
   ): Promise<void> {
-    return streamPost<TranslateStreamEvent>("/translate/stream/", payload, onEvent, signal);
+    return streamPost<TranslateStreamEvent>("/translate/stream", payload, onEvent, signal);
   },
 
   streamQA(
@@ -144,7 +162,7 @@ export const api = {
     onEvent: (event: QAStreamEvent) => void,
     signal?: AbortSignal,
   ): Promise<void> {
-    return streamPost<QAStreamEvent>("/qa/stream/", payload, onEvent, signal);
+    return streamPost<QAStreamEvent>("/qa/stream", payload, onEvent, signal);
   },
 
   streamFormat(
@@ -152,6 +170,6 @@ export const api = {
     onEvent: (event: FormatStreamEvent) => void,
     signal?: AbortSignal,
   ): Promise<void> {
-    return streamPost<FormatStreamEvent>("/format/stream/", payload, onEvent, signal);
+    return streamPost<FormatStreamEvent>("/format/stream", payload, onEvent, signal);
   },
 };

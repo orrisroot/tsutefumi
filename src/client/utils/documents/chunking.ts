@@ -131,6 +131,12 @@ export function decodeSegmentBatch(output: string, expectedCount: number): strin
   const results: string[] = [];
 
   for (let i = 0; i < expectedCount; i++) {
+    const openCount = output.match(new RegExp(`\\[\\[\\[SEG_${i}\\]\\]\\]`, "g"))?.length ?? 0;
+    const closeCount = output.match(new RegExp(`\\[\\[\\[/SEG_${i}\\]\\]\\]`, "g"))?.length ?? 0;
+    if (openCount !== 1 || closeCount !== 1) {
+      return null;
+    }
+
     const pattern = new RegExp(
       `\\[\\[\\[SEG_${i}\\]\\]\\]\\r?\\n?([\\s\\S]*?)\\r?\\n?\\[\\[\\[/SEG_${i}\\]\\]\\]`,
       "g",

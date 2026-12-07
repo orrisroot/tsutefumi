@@ -1,4 +1,5 @@
 import type { TranslationHistoryRecord } from "../types";
+import { triggerBlobDownload } from "./download";
 
 export type HistoryExportFormat = "json" | "csv" | "markdown";
 
@@ -8,7 +9,8 @@ export interface HistoryExportPayload {
   content: string;
 }
 
-const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+// Neutralize leading control chars and whitespace-prefixed spreadsheet formulas.
+const FORMULA_PREFIX_RE = /^[\t\r\n]|^\s*[=+\-@]/;
 
 /**
  * Escape a CSV field per RFC 4180 and neutralize spreadsheet formula injection
@@ -132,7 +134,8 @@ export function formatHistoriesAsMarkdown(
       lines.push(`- Model: ${model}`);
     }
     if (record.custom_instruction.trim()) {
-      lines.push(`- Custom instruction: ${record.custom_instruction.trim()}`);
+      const singleLineInstruction = record.custom_instruction.trim().replace(/[\r\n]+/g, " ");
+      lines.push(`- Custom instruction: ${singleLineInstruction}`);
     }
     lines.push("");
 
@@ -206,18 +209,10 @@ export function buildHistoryExport(
 }
 
 export function triggerFileDownload(payload: HistoryExportPayload): void {
-  if (typeof document === "undefined" || typeof URL === "undefined") return;
-  const blob = new Blob([payload.content], { type: payload.mimeType });
-  const objectUrl = URL.createObjectURL(blob);
-  try {
-    const link = document.createElement("a");
-    link.href = objectUrl;
-    link.download = payload.filename;
-    link.rel = "noopener";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-  } finally {
-    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-  }
+  triggerBlobDownload({
+    data: payload.content,
+    mimeType: payload.mimeType,
+    filename: payload.filename,
+    revokeDelayMs: 1000,
+  });
 }

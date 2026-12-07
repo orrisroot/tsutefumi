@@ -332,4 +332,70 @@ describe.each([
     await store.delete(h1.id);
     expect((await store.list()).total).toBe(0);
   });
+
+  it("prunes oldest non-favorite records when maxNonFavoriteRecords is exceeded while preserving favorites", async () => {
+    const store = createHistoryStore({
+      dbName: "test_db_prune",
+      idbFactory: factoryBuilder(),
+      now: makeClock(),
+      generateId: makeIdGenerator(),
+      maxNonFavoriteRecords: 2,
+    });
+
+    const fav = await store.upsertTranslation({
+      provider_id: "local-lm",
+      provider_name: "Local LM",
+      model_name: "qwen3",
+      source_lang: "en",
+      target_lang: "ja",
+      source_text: "Favorite item",
+      translated_text: "お気に入り",
+      reasoning_text: "",
+      tone: "standard",
+      custom_instruction: "",
+    });
+    await store.toggleFavorite(fav.id, true);
+
+    const n1 = await store.upsertTranslation({
+      provider_id: "local-lm",
+      provider_name: "Local LM",
+      model_name: "qwen3",
+      source_lang: "en",
+      target_lang: "ja",
+      source_text: "First",
+      translated_text: "最初",
+      reasoning_text: "",
+      tone: "standard",
+      custom_instruction: "",
+    });
+    const n2 = await store.upsertTranslation({
+      provider_id: "local-lm",
+      provider_name: "Local LM",
+      model_name: "qwen3",
+      source_lang: "en",
+      target_lang: "ja",
+      source_text: "Second",
+      translated_text: "二番目",
+      reasoning_text: "",
+      tone: "standard",
+      custom_instruction: "",
+    });
+    const n3 = await store.upsertTranslation({
+      provider_id: "local-lm",
+      provider_name: "Local LM",
+      model_name: "qwen3",
+      source_lang: "en",
+      target_lang: "ja",
+      source_text: "Third",
+      translated_text: "三番目",
+      reasoning_text: "",
+      tone: "standard",
+      custom_instruction: "",
+    });
+
+    const list = await store.list();
+    expect(list.total).toBe(3);
+    expect(list.results.map((r) => r.id)).toEqual([n3.id, n2.id, fav.id]);
+    expect(await store.get(n1.id)).toBeNull();
+  });
 });

@@ -4,6 +4,7 @@ const DEFAULT_DB_NAME = "tsutefumi_db";
 const DB_VERSION = 1;
 const STORE_NAME = "translation_histories";
 const SYNC_CHANNEL_NAME = "tsutefumi_history_sync";
+const DEFAULT_MAX_NON_FAVORITE_RECORDS = 500;
 
 export interface HistoryListParams {
   q?: string;
@@ -52,6 +53,7 @@ export interface CreateHistoryStoreOptions {
   idbFactory?: IDBFactory | null;
   now?: () => string;
   generateId?: () => string;
+  maxNonFavoriteRecords?: number;
 }
 
 export function generateHistoryId(): string {
@@ -173,6 +175,10 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
   const dbName = options?.dbName ?? DEFAULT_DB_NAME;
   const now = options?.now ?? (() => new Date().toISOString());
   const nextId = options?.generateId ?? generateHistoryId;
+  const maxNonFavoriteRecords =
+    options?.maxNonFavoriteRecords !== undefined
+      ? Math.max(0, Math.floor(options.maxNonFavoriteRecords))
+      : DEFAULT_MAX_NON_FAVORITE_RECORDS;
   const idbFactory =
     options && "idbFactory" in options
       ? options.idbFactory
@@ -326,6 +332,14 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
             : undefined;
         const record = buildNextRecord(existing);
         memoryFallback.set(record.id, cloneRecord(record));
+        if (maxNonFavoriteRecords > 0) {
+          const nonFavorites = Array.from(memoryFallback.values())
+            .filter((item) => !item.is_favorite)
+            .sort(compareRecordsDesc);
+          for (const stale of nonFavorites.slice(maxNonFavoriteRecords)) {
+            memoryFallback.delete(stale.id);
+          }
+        }
         notifyOtherTabs();
         return cloneRecord(record);
       }
@@ -341,6 +355,16 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
           : undefined;
       const record = buildNextRecord(existing);
       store.put(record);
+      if (maxNonFavoriteRecords > 0) {
+        const all = await requestToPromise<TranslationHistoryRecord[]>(store.getAll());
+        const nonFavorites = all
+          .map(normalizeRecord)
+          .filter((item) => !item.is_favorite)
+          .sort(compareRecordsDesc);
+        for (const stale of nonFavorites.slice(maxNonFavoriteRecords)) {
+          store.delete(stale.id);
+        }
+      }
       await done;
 
       notifyOtherTabs();

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { LanguageOption, TonePreset } from "../types";
+import { safeGetStorageItem, safeSetStorageItem } from "../utils/safeStorage";
 import en from "./locales/en.json";
 import ja from "./locales/ja.json";
 
@@ -98,15 +99,12 @@ const I18nContext = createContext<I18nContextValue | null>(null);
 
 export function I18nProvider({ children }: { children: React.ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>(() => {
-    const saved = typeof window !== "undefined" ? localStorage.getItem(STORAGE_LOCALE_KEY) : null;
-    return detectInitialLocale(saved);
+    return detectInitialLocale(safeGetStorageItem(STORAGE_LOCALE_KEY));
   });
 
   const setLocale = useCallback((next: Locale) => {
     setLocaleState(next);
-    if (typeof window !== "undefined") {
-      localStorage.setItem(STORAGE_LOCALE_KEY, next);
-    }
+    safeSetStorageItem(STORAGE_LOCALE_KEY, next);
   }, []);
 
   const messages = LOCALE_MESSAGES[locale];

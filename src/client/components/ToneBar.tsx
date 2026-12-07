@@ -1,4 +1,5 @@
 import { Sparkles, Wand2, X } from "lucide-react";
+import { MAX_CUSTOM_INSTRUCTION_CHARS } from "../../shared/constants.ts";
 import { useI18n } from "../i18n";
 import type { TonePreset } from "../types";
 
@@ -66,8 +67,11 @@ export function ToneBar({
           <div className="relative flex-1">
             <input
               type="text"
+              maxLength={MAX_CUSTOM_INSTRUCTION_CHARS}
               value={customInstruction}
-              onChange={(e) => onCustomInstructionChange(e.target.value)}
+              onChange={(e) =>
+                onCustomInstructionChange(e.target.value.slice(0, MAX_CUSTOM_INSTRUCTION_CHARS))
+              }
               disabled={disabled}
               placeholder={tb.customPlaceholder}
               className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pr-7 pl-3 text-xs text-slate-800 placeholder:text-slate-400 focus:border-emerald-400 focus:ring-2 focus:ring-emerald-500/20 focus:outline-none disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500"

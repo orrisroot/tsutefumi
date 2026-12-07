@@ -54,6 +54,8 @@ describe("historyExport", () => {
     expect(escapeCsvCell("+1+2")).toBe("'+1+2");
     expect(escapeCsvCell("-10")).toBe("'-10");
     expect(escapeCsvCell("@SUM(A1)")).toBe("'@SUM(A1)");
+    expect(escapeCsvCell("  =HYPERLINK()")).toBe("'  =HYPERLINK()");
+    expect(escapeCsvCell("\n=1+1")).toBe(`"'\n=1+1"`);
   });
 
   it("formats structured JSON with metadata and records", () => {
@@ -90,11 +92,13 @@ describe("historyExport", () => {
     if (!baseRecord) return;
     const withFence: TranslationHistoryRecord = {
       ...baseRecord,
+      custom_instruction: "Line 1\nLine 2",
       source_text: "Code block:\n```ts\nconst x = 1;\n```",
     };
     const md = formatHistoriesAsMarkdown([withFence], "2026-12-07T07:00:00.000Z");
 
     expect(md).toContain("# TsuteFumi Translation History");
+    expect(md).toContain("- Custom instruction: Line 1 Line 2");
     expect(md).toContain("## 1. ja → en (business) ★");
     expect(md).toContain("````text");
     expect(md).toContain("### Follow-up Q&A");
