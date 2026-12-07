@@ -4,6 +4,11 @@
   "version": "0.1.0",
   "description": "Contextual translation workspace with backend-managed OpenAI-compatible local LLM providers",
   "license": "MIT",
+  "homepage": "https://github.com/orrisroot/tsutefumi",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/orrisroot/tsutefumi.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=26.0.0"

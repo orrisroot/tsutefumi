@@ -2,6 +2,7 @@ import { AlertCircle, Cpu, RefreshCw, Server } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_APP_META, MAX_QA_CONTEXT_MESSAGES } from "../shared/constants.ts";
 import { api } from "./api/client";
+import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { HistorySidebar } from "./components/HistorySidebar";
 import { QAPanel } from "./components/QAPanel";
@@ -744,8 +745,12 @@ export function App() {
           onClearHistories={(keepFav) => void handleClearHistories(keepFav)}
         />
 
-        <main className={`min-w-0 flex-1 py-5 ${sidebarOpen ? "px-4 sm:px-6" : "px-4"}`}>
-          <div className={`mx-auto space-y-5 ${sidebarOpen ? "max-w-5xl" : "w-full"}`}>
+        <main
+          className={`flex min-h-[calc(100vh-3.5rem)] min-w-0 flex-1 flex-col pt-5 pb-4 ${
+            sidebarOpen ? "px-4 sm:px-6" : "px-4"
+          }`}
+        >
+          <div className={`mx-auto w-full flex-1 space-y-5 ${sidebarOpen ? "max-w-5xl" : ""}`}>
             {/* Backend connection error banner */}
             {backendError && (
               <div className="flex items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
@@ -920,6 +925,8 @@ export function App() {
               inputRef={qaInputRef}
             />
           </div>
+
+          <Footer className={`mx-auto mt-8 w-full ${sidebarOpen ? "max-w-5xl" : ""}`} />
         </main>
       </div>
     </div>

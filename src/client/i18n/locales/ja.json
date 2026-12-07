@@ -172,5 +172,14 @@
       "label": "カスタム",
       "description": "原文の意味を保ちつつ、指定されたカスタム指示に沿った文体に調整します"
     }
+  },
+  "footer": {
+    "versionTitle": "バージョン {version}",
+    "licenseLabel": "{license} ライセンス",
+    "licenseLinkTitle": "GitHub で {license} ライセンスを表示",
+    "githubLabel": "GitHub",
+    "githubLinkTitle": "GitHub で TsuteFumi リポジトリを開く",
+    "issuesLabel": "Issues",
+    "issuesLinkTitle": "GitHub で不具合の報告や機能要望を送信"
   }
 }

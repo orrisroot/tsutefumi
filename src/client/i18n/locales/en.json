@@ -172,5 +172,14 @@
       "label": "Custom",
       "description": "Follows your custom style instruction while remaining faithful to the source meaning"
     }
+  },
+  "footer": {
+    "versionTitle": "Version {version}",
+    "licenseLabel": "{license} License",
+    "licenseLinkTitle": "View {license} License on GitHub",
+    "githubLabel": "GitHub",
+    "githubLinkTitle": "Open TsuteFumi repository on GitHub",
+    "issuesLabel": "Issues",
+    "issuesLinkTitle": "Report an issue or request a feature on GitHub"
   }
 }
