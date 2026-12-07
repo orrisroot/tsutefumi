@@ -1,0 +1,322 @@
+import { describe, expect, it, vi } from "vitest";
+import { decodeSegmentBatch, encodeSegmentBatch } from "./chunking";
+import {
+  applyTranslatedParagraphsToXml,
+  extractDocxParagraphs,
+  parseDocxDocument,
+} from "./docxDoc";
+import { translateParsedDocument } from "./index";
+import { parseMarkdownDocument } from "./markdownDoc";
+import { pdfPagesToMarkdown, reconstructPdfPageLines } from "./pdfDoc";
+import { parsePlainTextDocument } from "./plainTextDoc";
+import { parseSrtDocument } from "./srtDoc";
+import { buildTranslatedFilename, detectDocumentFormat, formatFileSize } from "./types";
+import { readZipEntries, writeZipEntries } from "./zip";
+
+describe("document helpers", () => {
+  it("detects supported formats and generates translated filenames", () => {
+    expect(detectDocumentFormat("guide.MD")).toBe("md");
+    expect(detectDocumentFormat("notes.markdown")).toBe("md");
+    expect(detectDocumentFormat("readme.txt")).toBe("txt");
+    expect(detectDocumentFormat("proposal.docx")).toBe("docx");
+    expect(detectDocumentFormat("paper.pdf")).toBe("pdf");
+    expect(detectDocumentFormat("subtitles.srt")).toBe("srt");
+    expect(detectDocumentFormat("archive.zip")).toBeNull();
+
+    expect(buildTranslatedFilename("report.docx", "ja", ".docx")).toBe("report.ja.docx");
+    expect(buildTranslatedFilename("paper.pdf", "en", ".md")).toBe("paper.en.md");
+    expect(formatFileSize(512)).toBe("512 B");
+    expect(formatFileSize(2048)).toBe("2.0 KB");
+    expect(formatFileSize(2.5 * 1024 * 1024)).toBe("2.50 MB");
+  });
+});
+
+describe("Markdown document translation", () => {
+  it("preserves YAML frontmatter, fenced code blocks, and comments verbatim", async () => {
+    const sampleMd = [
+      "---",
+      "title: Original Title",
+      "author: Alice",
+      "---",
+      "",
+      "# Getting Started",
+      "",
+      "Install dependencies before running the server.",
+      "",
+      "```ts",
+      'const greeting = "Do not translate code";',
+      "console.log(greeting);",
+      "```",
+      "",
+      "<!-- keep-comment -->",
+      "",
+      "## Next Steps",
+      "",
+      "Configure `providers.json` and start the app.",
+    ].join("\n");
+
+    const doc = parseMarkdownDocument(sampleMd, "guide.md", sampleMd.length);
+    expect(doc.stats.preservedBlocks).toBeGreaterThanOrEqual(3);
+
+    const seenInputs: string[] = [];
+    const output = await translateParsedDocument({
+      doc,
+      targetLang: "ja",
+      translateChunk: async ({ text }) => {
+        seenInputs.push(text);
+        return text
+          .replace("# Getting Started", "# はじめに")
+          .replace(
+            "Install dependencies before running the server.",
+            "サーバー起動前に依存関係をインストールします。",
+          )
+          .replace("## Next Steps", "## 次のステップ")
+          .replace(
+            "Configure `providers.json` and start the app.",
+            "`providers.json` を設定してアプリを起動します。",
+          );
+      },
+    });
+
+    // Code block & frontmatter should never have been sent to the translator
+    const combinedInputs = seenInputs.join("\n");
+    expect(combinedInputs).not.toContain("Do not translate code");
+    expect(combinedInputs).not.toContain("author: Alice");
+    expect(combinedInputs).not.toContain("keep-comment");
+
+    const mdOut = String(output.data);
+    expect(output.filename).toBe("guide.ja.md");
+    expect(mdOut).toContain("title: Original Title\nauthor: Alice");
+    expect(mdOut).toContain('const greeting = "Do not translate code";');
+    expect(mdOut).toContain("<!-- keep-comment -->");
+    expect(mdOut).toContain("# はじめに");
+    expect(mdOut).toContain("## 次のステップ");
+  });
+});
+
+describe("Plain text document translation", () => {
+  it("splits long text across chunks and preserves paragraph breaks", async () => {
+    const text = "First paragraph.\n\nSecond paragraph with more words.\n\nThird paragraph.";
+    const doc = parsePlainTextDocument(text, "notes.txt", text.length, 35);
+    expect(doc.chunks.length).toBeGreaterThan(1);
+
+    const output = await translateParsedDocument({
+      doc,
+      targetLang: "ja",
+      translateChunk: async ({ text: chunk }) => `[JA] ${chunk}`,
+    });
+
+    expect(output.filename).toBe("notes.ja.txt");
+    expect(String(output.data)).toContain("[JA] First paragraph.");
+    expect(String(output.data)).toContain("[JA] Third paragraph.");
+  });
+});
+
+describe("SRT subtitle translation", () => {
+  const sampleSrt = [
+    "1",
+    "00:00:01,000 --> 00:00:03,500",
+    "Hello, everyone.",
+    "",
+    "2",
+    "00:00:04,000 --> 00:00:07,250",
+    "Welcome to TsuteFumi.",
+    "Let's begin.",
+    "",
+  ].join("\n");
+
+  it("preserves indices and timecodes verbatim during batched translation", async () => {
+    const doc = parseSrtDocument(sampleSrt, "talk.srt", sampleSrt.length);
+    expect(doc.stats.unitCount).toBe(2);
+
+    const output = await translateParsedDocument({
+      doc,
+      targetLang: "ja",
+      translateChunk: async ({ text }) => {
+        const decoded = decodeSegmentBatch(text, 2);
+        expect(decoded).toEqual(["Hello, everyone.", "Welcome to TsuteFumi.\nLet's begin."]);
+        return encodeSegmentBatch([
+          "皆さん、こんにちは。",
+          "TsuteFumi へようこそ。\n始めましょう。",
+        ]);
+      },
+    });
+
+    expect(output.filename).toBe("talk.ja.srt");
+    expect(String(output.data)).toBe(
+      [
+        "1",
+        "00:00:01,000 --> 00:00:03,500",
+        "皆さん、こんにちは。",
+        "",
+        "2",
+        "00:00:04,000 --> 00:00:07,250",
+        "TsuteFumi へようこそ。",
+        "始めましょう。",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("falls back to per-segment translation if batch delimiters are malformed", async () => {
+    const doc = parseSrtDocument(sampleSrt, "talk.srt", sampleSrt.length);
+    const translateChunk = vi
+      .fn()
+      // First call (batched) drops delimiters intentionally
+      .mockResolvedValueOnce("Malformed batch output without markers")
+      // Fallback calls for each segment individually
+      .mockResolvedValueOnce("皆さん、こんにちは。")
+      .mockResolvedValueOnce("TsuteFumi へようこそ。\n始めましょう。");
+
+    const output = await translateParsedDocument({
+      doc,
+      targetLang: "ja",
+      translateChunk,
+    });
+
+    expect(translateChunk).toHaveBeenCalledTimes(3);
+    expect(String(output.data)).toContain("00:00:01,000 --> 00:00:03,500\n皆さん、こんにちは。");
+    expect(String(output.data)).toContain(
+      "00:00:04,000 --> 00:00:07,250\nTsuteFumi へようこそ。\n始めましょう。",
+    );
+  });
+});
+
+describe("DOCX OOXML ZIP & XML preservation", () => {
+  it("translates DOCX body and header XML while preserving styles, media, and valid ZIP output", async () => {
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+
+    const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:pPr><w:pStyle w:val="Heading1"/></w:pPr>
+      <w:r><w:t>Project </w:t></w:r>
+      <w:r><w:t>Plan &amp; Scope</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:r><w:drawing><w:docPr id="1" name="Chart"/></w:drawing></w:r>
+    </w:p>
+    <w:p>
+      <w:r><w:rPr><w:b/></w:rPr><w:t>We deliver &lt;quality&gt; results.</w:t></w:r>
+    </w:p>
+  </w:body>
+</w:document>`;
+
+    const headerXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:p><w:r><w:t>Confidential Draft</w:t></w:r></w:p>
+</w:hdr>`;
+
+    const contentTypesXml = `<?xml version="1.0" encoding="UTF-8"?><Types/>`;
+
+    const inputZip = await writeZipEntries([
+      { name: "[Content_Types].xml", data: encoder.encode(contentTypesXml), compressionMethod: 8 },
+      { name: "word/document.xml", data: encoder.encode(documentXml), compressionMethod: 8 },
+      { name: "word/header1.xml", data: encoder.encode(headerXml), compressionMethod: 8 },
+    ]);
+
+    const doc = await parseDocxDocument(inputZip, "proposal.docx");
+    expect(doc.stats.unitCount).toBe(3);
+    expect(doc.sourcePreview).toContain("# Project Plan & Scope");
+    expect(doc.sourcePreview).toContain("We deliver <quality> results.");
+    expect(doc.sourcePreview).toContain("Confidential Draft");
+
+    const output = await translateParsedDocument({
+      doc,
+      targetLang: "ja",
+      translateChunk: async () =>
+        encodeSegmentBatch([
+          "プロジェクト計画 & 範囲",
+          "<高品質>な成果を提供します。",
+          "社外秘ドラフト",
+        ]),
+    });
+
+    expect(output.filename).toBe("proposal.ja.docx");
+    expect(output.data).toBeInstanceOf(Uint8Array);
+
+    const rebuiltEntries = await readZipEntries(output.data as Uint8Array);
+    const rebuiltDocXml = decoder.decode(
+      rebuiltEntries.find((e) => e.name === "word/document.xml")?.data,
+    );
+    const rebuiltHeaderXml = decoder.decode(
+      rebuiltEntries.find((e) => e.name === "word/header1.xml")?.data,
+    );
+
+    // Styles, drawings, XML escaping, and cleared trailing runs are preserved
+    expect(rebuiltDocXml).toContain('<w:pStyle w:val="Heading1"/>');
+    expect(rebuiltDocXml).toContain('<w:docPr id="1" name="Chart"/>');
+    expect(rebuiltDocXml).toContain('<w:t xml:space="preserve">プロジェクト計画 &amp; 範囲</w:t>');
+    expect(rebuiltDocXml).toContain("<w:t></w:t>");
+    expect(rebuiltDocXml).toContain("&lt;高品質&gt;な成果を提供します。");
+    expect(rebuiltHeaderXml).toContain("社外秘ドラフト");
+    expect(rebuiltEntries.some((e) => e.name === "[Content_Types].xml")).toBe(true);
+  });
+
+  it("handles nested textbox paragraphs cleanly without corrupting XML", () => {
+    const xml =
+      "<w:p><w:r><w:t>Outer</w:t></w:r><w:r><w:txbxContent><w:p><w:r><w:t>Inner</w:t></w:r></w:p></w:txbxContent></w:r></w:p>";
+    const units = extractDocxParagraphs(xml, "word/document.xml");
+    expect(units.map((u) => u.text)).toEqual(["Inner", "Outer"]);
+
+    const rebuilt = applyTranslatedParagraphsToXml(xml, [
+      { runs: units[0]?.runs ?? [], translatedText: "内側" },
+      { runs: units[1]?.runs ?? [], translatedText: "外側" },
+    ]);
+    expect(rebuilt).toContain(">内側</w:t>");
+    expect(rebuilt).toContain(">外側</w:t>");
+  });
+
+  it("rejects ZIP archives with unsafe traversal paths", async () => {
+    const encoder = new TextEncoder();
+    const evilZip = await writeZipEntries([
+      { name: "../escape.txt", data: encoder.encode("nope"), compressionMethod: 0 },
+    ]);
+    await expect(readZipEntries(evilZip)).rejects.toThrow("unsafe file path");
+  });
+});
+
+describe("PDF layout reconstruction", () => {
+  it("reconstructs reading lines, inferred headings, and multi-page Markdown", () => {
+    const page1 = reconstructPdfPageLines([
+      { str: "Annual Report", x: 72, y: 760, fontSize: 22 },
+      { str: "Executive", x: 72, y: 710, fontSize: 15 },
+      { str: "Summary", x: 145, y: 710, fontSize: 15 },
+      { str: "Revenue grew steadily", x: 72, y: 680, fontSize: 11 },
+      { str: "across all regions.", x: 72, y: 666, fontSize: 11 },
+    ]);
+
+    const page2 = reconstructPdfPageLines([
+      { str: "Second page conclusion.", x: 72, y: 740, fontSize: 11 },
+    ]);
+
+    const markdown = pdfPagesToMarkdown([page1, page2]);
+    expect(markdown).toContain("<!-- Page 1 -->");
+    expect(markdown).toContain("# Annual Report");
+    expect(markdown).toContain("## Executive Summary");
+    expect(markdown).toContain("Revenue grew steadily across all regions.");
+    expect(markdown).toContain("<!-- Page 2 -->");
+    expect(markdown).toContain("Second page conclusion.");
+  });
+});
+
+describe("document translation cancellation", () => {
+  it("aborts cleanly when AbortSignal is triggered mid-document", async () => {
+    const doc = parsePlainTextDocument("Para one.\n\nPara two.\n\nPara three.", "a.txt", 35, 12);
+    const controller = new AbortController();
+
+    await expect(
+      translateParsedDocument({
+        doc,
+        targetLang: "ja",
+        signal: controller.signal,
+        translateChunk: async ({ text }) => {
+          controller.abort();
+          return `[JA] ${text}`;
+        },
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
+});

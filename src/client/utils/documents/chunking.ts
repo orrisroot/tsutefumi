@@ -1,0 +1,147 @@
+export const DEFAULT_TEXT_CHUNK_CHARS = 3000;
+export const DEFAULT_BATCH_MAX_CHARS = 2200;
+export const DEFAULT_BATCH_MAX_SEGMENTS = 18;
+
+export const SEGMENT_BATCH_INSTRUCTION =
+  "Preserve every [[[SEG_N]]] and [[[/SEG_N]]] marker verbatim in the exact same order; translate only the text between each marker pair.";
+
+/**
+ * Split a long plain-text block into chunks of at most `maxChars` while
+ * preferring paragraph, line, sentence, or whitespace boundaries.
+ */
+export function splitTextIntoChunks(text: string, maxChars = DEFAULT_TEXT_CHUNK_CHARS): string[] {
+  const normalized = text.replace(/\r\n/g, "\n");
+  if (!normalized.trim()) return [];
+  if (normalized.length <= maxChars) return [normalized];
+
+  const paragraphs = normalized.split(/\n{2,}/);
+  const chunks: string[] = [];
+  let current = "";
+
+  const pushOversized = (block: string) => {
+    let rest = block;
+    while (rest.length > maxChars) {
+      const window = rest.slice(0, maxChars);
+      let splitAt = -1;
+
+      const lastNewline = window.lastIndexOf("\n");
+      if (lastNewline >= Math.floor(maxChars * 0.4)) {
+        splitAt = lastNewline + 1;
+      }
+
+      if (splitAt === -1) {
+        for (let i = window.length - 1; i >= Math.floor(maxChars * 0.4); i--) {
+          const ch = window[i];
+          if (ch === "." || ch === "!" || ch === "?" || ch === "。" || ch === "！" || ch === "？") {
+            splitAt = i + 1;
+            break;
+          }
+        }
+      }
+
+      if (splitAt === -1) {
+        const lastSpace = window.lastIndexOf(" ");
+        if (lastSpace >= Math.floor(maxChars * 0.4)) {
+          splitAt = lastSpace + 1;
+        }
+      }
+
+      if (splitAt === -1) {
+        splitAt = maxChars;
+      }
+
+      chunks.push(rest.slice(0, splitAt).trimEnd());
+      rest = rest.slice(splitAt).replace(/^\n+/, "");
+    }
+    if (rest.trim()) {
+      chunks.push(rest);
+    }
+  };
+
+  for (const para of paragraphs) {
+    if (para.length > maxChars) {
+      if (current.trim()) {
+        chunks.push(current);
+        current = "";
+      }
+      pushOversized(para);
+      continue;
+    }
+
+    const candidate = current ? `${current}\n\n${para}` : para;
+    if (candidate.length <= maxChars) {
+      current = candidate;
+    } else {
+      if (current.trim()) chunks.push(current);
+      current = para;
+    }
+  }
+
+  if (current.trim()) {
+    chunks.push(current);
+  }
+
+  return chunks;
+}
+
+/**
+ * Group an array of discrete segments (e.g. SRT cues or DOCX paragraphs) into
+ * bounded batches so context is shared across nearby segments without hitting
+ * rate limits or output token caps.
+ */
+export function groupSegmentsIntoBatches(
+  segments: readonly string[],
+  maxChars = DEFAULT_BATCH_MAX_CHARS,
+  maxSegments = DEFAULT_BATCH_MAX_SEGMENTS,
+): string[][] {
+  const batches: string[][] = [];
+  let current: string[] = [];
+  let currentChars = 0;
+
+  for (const seg of segments) {
+    const overhead = 28; // marker pair overhead
+    const segLen = seg.length + overhead;
+    if (current.length > 0 && (current.length >= maxSegments || currentChars + segLen > maxChars)) {
+      batches.push(current);
+      current = [];
+      currentChars = 0;
+    }
+    current.push(seg);
+    currentChars += segLen;
+  }
+
+  if (current.length > 0) {
+    batches.push(current);
+  }
+
+  return batches;
+}
+
+export function encodeSegmentBatch(segments: readonly string[]): string {
+  return segments.map((seg, idx) => `[[[SEG_${idx}]]]\n${seg}\n[[[/SEG_${idx}]]]`).join("\n\n");
+}
+
+/**
+ * Parse a batched LLM response back into individual segments.
+ * Returns null if any expected marker is missing or duplicated so the caller
+ * can safely fall back to per-segment translation.
+ */
+export function decodeSegmentBatch(output: string, expectedCount: number): string[] | null {
+  if (expectedCount <= 0) return [];
+  const results: string[] = [];
+
+  for (let i = 0; i < expectedCount; i++) {
+    const pattern = new RegExp(
+      `\\[\\[\\[SEG_${i}\\]\\]\\]\\r?\\n?([\\s\\S]*?)\\r?\\n?\\[\\[\\[/SEG_${i}\\]\\]\\]`,
+      "g",
+    );
+    const matches = Array.from(output.matchAll(pattern));
+    if (matches.length !== 1) {
+      return null;
+    }
+    const content = matches[0]?.[1] ?? "";
+    results.push(content.trim());
+  }
+
+  return results;
+}
