@@ -63,7 +63,7 @@ export function BackTranslationPanel({
   };
 
   return (
-    <div className="border-t border-emerald-200/70 bg-emerald-50/35 px-4 py-3.5 dark:border-emerald-900/50 dark:bg-emerald-950/20">
+    <div className="border-t border-emerald-200/70 bg-emerald-50/35 px-3.5 py-2.5 dark:border-emerald-900/50 dark:bg-emerald-950/20">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
@@ -89,9 +89,35 @@ export function BackTranslationPanel({
               ))}
             </select>
           </div>
+
+          {!isBackTranslating && ttsSupported && backTranslatedText && (
+            <button
+              type="button"
+              onClick={onSpeak}
+              title={isSpeaking ? w.stopSpeakingTitle : w.speakBackTranslationTitle}
+              aria-label={isSpeaking ? w.stopSpeakingTitle : w.speakBackTranslationTitle}
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
+                isSpeaking
+                  ? "border-emerald-300 bg-emerald-100/80 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
+                  : "border-slate-200 bg-white/80 text-slate-500 hover:bg-white hover:text-slate-800 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              }`}
+            >
+              {isSpeaking ? (
+                <>
+                  <VolumeX className="h-3 w-3" />
+                  <span>{w.speaking}</span>
+                </>
+              ) : (
+                <>
+                  <Volume2 className="h-3 w-3" />
+                  <span>{w.speak}</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           {isBackTranslating ? (
             <button
               type="button"
@@ -103,30 +129,11 @@ export function BackTranslationPanel({
             </button>
           ) : (
             <>
-              {ttsSupported && backTranslatedText && (
-                <button
-                  type="button"
-                  onClick={onSpeak}
-                  title={isSpeaking ? w.stopSpeakingTitle : w.speakBackTranslationTitle}
-                  aria-label={isSpeaking ? w.stopSpeakingTitle : w.speakBackTranslationTitle}
-                  className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors ${
-                    isSpeaking
-                      ? "border-emerald-300 bg-emerald-100/80 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
-                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-                  }`}
-                >
-                  {isSpeaking ? (
-                    <VolumeX className="h-3.5 w-3.5" />
-                  ) : (
-                    <Volume2 className="h-3.5 w-3.5" />
-                  )}
-                </button>
-              )}
-
               <button
                 type="button"
                 onClick={onRun}
                 title={w.backTranslateRefreshTitle}
+                aria-label={w.backTranslateRefreshTitle}
                 className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -165,7 +172,7 @@ export function BackTranslationPanel({
         </div>
       </div>
 
-      <div className="mt-2.5">
+      <div className="mt-2">
         <ThinkingDisclosure
           reasoning={backTranslateReasoning}
           isThinking={isBackTranslating && !backTranslatedText && Boolean(backTranslateReasoning)}

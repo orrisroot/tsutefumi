@@ -37,14 +37,14 @@ export function Header({
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/75 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/75">
-      <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-3 px-4">
+      <div className="mx-auto flex h-12 max-w-[1440px] items-center justify-between gap-3 px-4">
         {/* Left: Sidebar toggle & brand */}
         <div className="flex items-center gap-2.5">
           <button
             type="button"
             onClick={onToggleSidebar}
             title={sidebarOpen ? h.closeHistory : h.openHistory}
-            className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border transition-colors ${
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
               sidebarOpen
                 ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
                 : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
@@ -58,9 +58,9 @@ export function Header({
               src="/favicon.svg"
               alt=""
               aria-hidden="true"
-              width={32}
-              height={32}
-              className="h-8 w-8 shrink-0 rounded-[7px] shadow-xs"
+              width={28}
+              height={28}
+              className="h-7 w-7 shrink-0 rounded-[6px] shadow-xs"
             />
             <div className="leading-tight">
               <h1 className="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-50">
@@ -87,7 +87,7 @@ export function Header({
             onRefreshModels={onRefreshModels}
           />
 
-          <div className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-slate-600 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700">
+          <div className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-slate-600 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700">
             <Globe className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
             <select
               aria-label={h.languageSwitcherAria}
@@ -107,7 +107,7 @@ export function Header({
             type="button"
             onClick={onToggleDarkMode}
             title={darkMode ? h.switchToLightMode : h.switchToDarkMode}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
           >
             {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>

@@ -218,147 +218,164 @@ export function TranslatorWorkspace({
 
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white/84 shadow-sm backdrop-blur-md dark:border-slate-800/85 dark:bg-slate-900/80">
-      {/* Mode Switcher Bar (Text vs. Document) */}
-      <div className="flex items-center justify-between gap-2 border-b border-slate-200/70 bg-slate-50/40 px-3 py-2 dark:border-slate-800/80 dark:bg-slate-900/50">
-        <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200/80 bg-slate-100/80 p-0.5 dark:border-slate-700/80 dark:bg-slate-800/80">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => onWorkspaceModeChange("text")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
-              workspaceMode === "text"
-                ? "bg-white text-emerald-700 shadow-2xs dark:bg-slate-900 dark:text-emerald-300"
-                : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
-            }`}
-          >
-            <Languages className="h-3.5 w-3.5" />
-            <span>{w.modeText}</span>
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => onWorkspaceModeChange("document")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
-              workspaceMode === "document"
-                ? "bg-white text-emerald-700 shadow-2xs dark:bg-slate-900 dark:text-emerald-300"
-                : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
-            }`}
-          >
-            <FileText className="h-3.5 w-3.5" />
-            <span>{w.modeDocument}</span>
-          </button>
-        </div>
-
-        {translation.activeModelLabel && workspaceMode === "document" && (
-          <span className="max-w-[220px] truncate rounded bg-slate-200/60 px-2 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-400">
-            {translation.activeModelLabel}
-          </span>
-        )}
-      </div>
-
-      {/* Language Selector Bar */}
-      <div className="flex flex-col gap-2 border-b border-slate-200/80 bg-slate-50/60 px-3 py-2.5 md:flex-row md:items-center md:justify-between dark:border-slate-800 dark:bg-slate-900/60">
-        {/* Source language */}
-        <div className="flex flex-1 flex-wrap items-center gap-1">
-          {quickSourceLangs.map((lang) => (
-            <button
-              key={lang.code}
-              type="button"
-              onClick={() => languages.onSourceChange(lang.code)}
-              className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                languages.sourceLang === lang.code
-                  ? "bg-white text-emerald-700 shadow-2xs ring-1 ring-slate-200 dark:bg-slate-800 dark:text-emerald-300 dark:ring-slate-700"
-                  : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-              }`}
+      {/* Unified Mode & Language Bar */}
+      <div className="@container border-b border-slate-200/80 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-900/60">
+        <div className="flex flex-col gap-2 px-3 py-2 @3xl:flex-row @3xl:items-center @3xl:justify-between @6xl:grid @6xl:grid-cols-[1fr_auto_1fr]">
+          {/* Left: Mode switcher + Source language */}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+            <div
+              role="tablist"
+              aria-label={w.modeSwitcherAria}
+              className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-200/85 bg-slate-200/65 p-0.5 dark:border-slate-700/80 dark:bg-slate-800/90"
             >
-              {lang.label}
-            </button>
-          ))}
-          {extraSourceLangs.length > 0 && (
-            <select
-              aria-label={w.moreSourceLanguagesAria}
-              value={
-                extraSourceLangs.some((l) => l.code === languages.sourceLang)
-                  ? languages.sourceLang
-                  : ""
-              }
-              onChange={(e) => {
-                if (e.target.value) languages.onSourceChange(e.target.value);
-              }}
-              className={`rounded-lg px-2 py-1.5 text-xs font-medium focus:outline-none ${
-                extraSourceLangs.some((l) => l.code === languages.sourceLang)
-                  ? "bg-white text-emerald-700 shadow-2xs ring-1 ring-slate-200 dark:bg-slate-800 dark:text-emerald-300 dark:ring-slate-700"
-                  : "bg-transparent text-slate-500 hover:bg-slate-200/50 dark:text-slate-400 dark:hover:bg-slate-800"
-              }`}
-            >
-              <option value="" className="bg-white dark:bg-slate-800">
-                {w.moreOption}
-              </option>
-              {extraSourceLangs.map((lang) => (
-                <option key={lang.code} value={lang.code} className="bg-white dark:bg-slate-800">
+              <button
+                type="button"
+                role="tab"
+                disabled={busy}
+                aria-selected={workspaceMode === "text"}
+                onClick={() => onWorkspaceModeChange("text")}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
+                  workspaceMode === "text"
+                    ? "bg-white text-emerald-700 shadow-2xs dark:bg-slate-900 dark:text-emerald-300"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                }`}
+              >
+                <Languages className="h-3.5 w-3.5" />
+                <span>{w.modeText}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                disabled={busy}
+                aria-selected={workspaceMode === "document"}
+                onClick={() => onWorkspaceModeChange("document")}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
+                  workspaceMode === "document"
+                    ? "bg-white text-emerald-700 shadow-2xs dark:bg-slate-900 dark:text-emerald-300"
+                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                }`}
+              >
+                <FileText className="h-3.5 w-3.5" />
+                <span>{w.modeDocument}</span>
+              </button>
+            </div>
+
+            <span
+              aria-hidden="true"
+              className="hidden h-4 w-px shrink-0 bg-slate-200/90 @lg:inline-block dark:bg-slate-700"
+            />
+
+            <div className="flex flex-wrap items-center gap-1">
+              {quickSourceLangs.map((lang) => (
+                <button
+                  key={lang.code}
+                  type="button"
+                  onClick={() => languages.onSourceChange(lang.code)}
+                  className={`rounded-lg px-2 py-1 text-xs font-medium transition-colors ${
+                    languages.sourceLang === lang.code
+                      ? "bg-white text-emerald-700 shadow-2xs ring-1 ring-slate-200 dark:bg-slate-800 dark:text-emerald-300 dark:ring-slate-700"
+                      : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                  }`}
+                >
                   {lang.label}
-                </option>
+                </button>
               ))}
-            </select>
-          )}
-        </div>
+              {extraSourceLangs.length > 0 && (
+                <select
+                  aria-label={w.moreSourceLanguagesAria}
+                  value={
+                    extraSourceLangs.some((l) => l.code === languages.sourceLang)
+                      ? languages.sourceLang
+                      : ""
+                  }
+                  onChange={(e) => {
+                    if (e.target.value) languages.onSourceChange(e.target.value);
+                  }}
+                  className={`max-w-[140px] rounded-lg px-2 py-1 text-xs font-medium focus:outline-none ${
+                    extraSourceLangs.some((l) => l.code === languages.sourceLang)
+                      ? "bg-white text-emerald-700 shadow-2xs ring-1 ring-slate-200 dark:bg-slate-800 dark:text-emerald-300 dark:ring-slate-700"
+                      : "bg-transparent text-slate-500 hover:bg-slate-200/50 dark:text-slate-400 dark:hover:bg-slate-800"
+                  }`}
+                >
+                  <option value="" className="bg-white dark:bg-slate-800">
+                    {w.moreOption}
+                  </option>
+                  {extraSourceLangs.map((lang) => (
+                    <option
+                      key={lang.code}
+                      value={lang.code}
+                      className="bg-white dark:bg-slate-800"
+                    >
+                      {lang.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          </div>
 
-        {/* Swap button */}
-        <div className="flex justify-center">
-          <button
-            type="button"
-            onClick={languages.onSwap}
-            disabled={busy}
-            title={w.swapLanguagesTitle}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 transition-all hover:border-emerald-300 hover:text-emerald-600 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-emerald-500 dark:hover:text-emerald-300"
-          >
-            <ArrowLeftRight className="h-3.5 w-3.5" />
-          </button>
-        </div>
-
-        {/* Target language */}
-        <div className="flex flex-1 flex-wrap items-center gap-1 md:justify-end">
-          {quickTargetLangs.map((lang) => (
+          {/* Center: Swap button */}
+          <div className="flex justify-center">
             <button
-              key={lang.code}
               type="button"
-              onClick={() => languages.onTargetChange(lang.code)}
-              className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                languages.targetLang === lang.code
-                  ? "bg-white text-emerald-700 shadow-2xs ring-1 ring-slate-200 dark:bg-slate-800 dark:text-emerald-300 dark:ring-slate-700"
-                  : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-              }`}
+              onClick={languages.onSwap}
+              disabled={busy}
+              title={w.swapLanguagesTitle}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 transition-all hover:border-emerald-300 hover:text-emerald-600 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-emerald-500 dark:hover:text-emerald-300"
             >
-              {lang.label}
+              <ArrowLeftRight className="h-3.5 w-3.5" />
             </button>
-          ))}
-          {extraTargetLangs.length > 0 && (
-            <select
-              aria-label={w.moreTargetLanguagesAria}
-              value={
-                extraTargetLangs.some((l) => l.code === languages.targetLang)
-                  ? languages.targetLang
-                  : ""
-              }
-              onChange={(e) => {
-                if (e.target.value) languages.onTargetChange(e.target.value);
-              }}
-              className={`rounded-lg px-2 py-1.5 text-xs font-medium focus:outline-none ${
-                extraTargetLangs.some((l) => l.code === languages.targetLang)
-                  ? "bg-white text-emerald-700 shadow-2xs ring-1 ring-slate-200 dark:bg-slate-800 dark:text-emerald-300 dark:ring-slate-700"
-                  : "bg-transparent text-slate-500 hover:bg-slate-200/50 dark:text-slate-400 dark:hover:bg-slate-800"
-              }`}
-            >
-              <option value="" className="bg-white dark:bg-slate-800">
-                {w.moreOption}
-              </option>
-              {extraTargetLangs.map((lang) => (
-                <option key={lang.code} value={lang.code} className="bg-white dark:bg-slate-800">
-                  {lang.label}
+          </div>
+
+          {/* Right: Target language (+ active model badge in document mode on wide screens) */}
+          <div className="flex flex-wrap items-center gap-1 @3xl:justify-end">
+            {quickTargetLangs.map((lang) => (
+              <button
+                key={lang.code}
+                type="button"
+                onClick={() => languages.onTargetChange(lang.code)}
+                className={`rounded-lg px-2 py-1 text-xs font-medium transition-colors ${
+                  languages.targetLang === lang.code
+                    ? "bg-white text-emerald-700 shadow-2xs ring-1 ring-slate-200 dark:bg-slate-800 dark:text-emerald-300 dark:ring-slate-700"
+                    : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                }`}
+              >
+                {lang.label}
+              </button>
+            ))}
+            {extraTargetLangs.length > 0 && (
+              <select
+                aria-label={w.moreTargetLanguagesAria}
+                value={
+                  extraTargetLangs.some((l) => l.code === languages.targetLang)
+                    ? languages.targetLang
+                    : ""
+                }
+                onChange={(e) => {
+                  if (e.target.value) languages.onTargetChange(e.target.value);
+                }}
+                className={`max-w-[140px] rounded-lg px-2 py-1 text-xs font-medium focus:outline-none ${
+                  extraTargetLangs.some((l) => l.code === languages.targetLang)
+                    ? "bg-white text-emerald-700 shadow-2xs ring-1 ring-slate-200 dark:bg-slate-800 dark:text-emerald-300 dark:ring-slate-700"
+                    : "bg-transparent text-slate-500 hover:bg-slate-200/50 dark:text-slate-400 dark:hover:bg-slate-800"
+                }`}
+              >
+                <option value="" className="bg-white dark:bg-slate-800">
+                  {w.moreOption}
                 </option>
-              ))}
-            </select>
-          )}
+                {extraTargetLangs.map((lang) => (
+                  <option key={lang.code} value={lang.code} className="bg-white dark:bg-slate-800">
+                    {lang.label}
+                  </option>
+                ))}
+              </select>
+            )}
+            {translation.activeModelLabel && workspaceMode === "document" && (
+              <span className="ml-1 hidden max-w-[180px] truncate rounded bg-slate-200/60 px-1.5 py-0.5 text-[10px] text-slate-600 @6xl:inline-block dark:bg-slate-800 dark:text-slate-400">
+                {translation.activeModelLabel}
+              </span>
+            )}
+          </div>
         </div>
       </div>
 
@@ -382,7 +399,7 @@ export function TranslatorWorkspace({
           {/* Main 2-Pane Translation Area */}
           <div className="grid grid-cols-1 divide-y divide-slate-200/80 md:grid-cols-2 md:divide-x md:divide-y-0 dark:divide-slate-800">
             {/* Left: Source Pane */}
-            <div className="flex min-h-[300px] flex-col p-4 md:min-h-[340px]">
+            <div className="@container flex min-h-[220px] flex-col p-3.5 md:min-h-[clamp(240px,46dvh,340px)]">
               <div className="relative flex-1">
                 <textarea
                   value={translation.sourceText}
@@ -400,7 +417,7 @@ export function TranslatorWorkspace({
                     }
                   }}
                   placeholder={w.sourcePlaceholder}
-                  className="h-full min-h-[220px] w-full resize-none bg-transparent pr-7 text-[15px] leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
+                  className="h-full min-h-[140px] w-full resize-none bg-transparent pr-7 text-[15px] leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
                 />
                 {translation.sourceText && (
                   <button
@@ -415,8 +432,8 @@ export function TranslatorWorkspace({
               </div>
 
               {/* Left Pane Bottom Bar */}
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800/80">
-                <div className="flex items-center gap-2">
+              <div className="mt-2.5 flex min-h-8 flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 dark:border-slate-800/80">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[11px] text-slate-400 tabular-nums dark:text-slate-500">
                     {interpolate(w.charCountRatio, {
                       current: formatNumber(translation.sourceText.length),
@@ -493,16 +510,20 @@ export function TranslatorWorkspace({
                     <span>{w.autoTranslate}</span>
                   </button>
 
-                  <span className="hidden text-[11px] text-slate-400 sm:inline">
-                    {translation.isAutoTranslatePending
-                      ? w.autoTranslatePending
-                      : "Ctrl / ⌘ + Enter"}
-                  </span>
+                  {translation.isAutoTranslatePending ? (
+                    <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                      {w.autoTranslatePending}
+                    </span>
+                  ) : (
+                    <span className="hidden text-[11px] text-slate-400 @[460px]:inline">
+                      Ctrl / ⌘ + Enter
+                    </span>
+                  )}
                   {translation.isStreaming ? (
                     <button
                       type="button"
                       onClick={translation.onStopTranslate}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-rose-700"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-rose-600 px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-rose-700"
                     >
                       <Square className="h-3.5 w-3.5 fill-current" />
                       <span>{w.stop}</span>
@@ -512,7 +533,8 @@ export function TranslatorWorkspace({
                       type="button"
                       onClick={translation.onTranslate}
                       disabled={!translation.sourceText.trim()}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:hover:bg-emerald-600"
+                      title="Ctrl / ⌘ + Enter"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-emerald-600 px-4.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:hover:bg-emerald-600"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       <span>{w.translate}</span>
@@ -523,7 +545,7 @@ export function TranslatorWorkspace({
             </div>
 
             {/* Right: Target Translation Pane */}
-            <div className="flex min-h-[300px] flex-col bg-slate-50/45 p-4 md:min-h-[340px] dark:bg-slate-950/35">
+            <div className="@container flex min-h-[220px] flex-col bg-slate-50/45 p-3.5 md:min-h-[clamp(240px,46dvh,340px)] dark:bg-slate-950/35">
               <div ref={translatedAreaRef} className="relative flex-1">
                 {/* Thinking model reasoning disclosure (cleanly separated from translation body) */}
                 <ThinkingDisclosure
@@ -570,7 +592,7 @@ export function TranslatorWorkspace({
                     </span>
                   </div>
                 ) : (
-                  <div className="flex h-full min-h-[200px] items-center justify-center text-center">
+                  <div className="flex h-full min-h-[140px] items-center justify-center text-center">
                     <div className="max-w-xs space-y-1">
                       <p className="text-sm font-medium text-slate-400 dark:text-slate-500">
                         {w.emptyTitle}
@@ -583,51 +605,35 @@ export function TranslatorWorkspace({
                 )}
               </div>
 
-              {translation.translatedText && !translation.isStreaming && translation.hasHistory && (
-                <p className="mt-2 text-[11px] text-slate-400/90 dark:text-slate-500">
-                  {w.selectionHint}
-                </p>
-              )}
-
-              {/* Right Pane Bottom Action Bar */}
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-3 dark:border-slate-800/80">
-                <div className="flex items-center gap-2 text-[11px] text-slate-400 dark:text-slate-500">
-                  {translation.translatedText && (
-                    <span className="tabular-nums">
-                      {interpolate(w.charCount, {
-                        count: formatNumber(translation.translatedText.length),
-                      })}
-                    </span>
-                  )}
-                  {translation.activeModelLabel && (
+              {translation.translatedText &&
+                (!translation.isStreaming && translation.hasHistory ? (
+                  <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-400/90 dark:text-slate-500">
+                    <span className="min-w-0 truncate">{w.selectionHint}</span>
+                    {translation.activeModelLabel && (
+                      <span className="max-w-[180px] shrink-0 truncate rounded bg-slate-200/60 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                        {translation.activeModelLabel}
+                      </span>
+                    )}
+                  </div>
+                ) : translation.activeModelLabel ? (
+                  <div className="mt-1.5 flex justify-end">
                     <span className="max-w-[180px] truncate rounded bg-slate-200/60 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-400">
                       {translation.activeModelLabel}
                     </span>
-                  )}
-                </div>
+                  </div>
+                ) : null)}
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {translation.hasHistory && (
-                    <button
-                      type="button"
-                      onClick={translation.onToggleFavorite}
-                      title={translation.isFavorite ? w.removeFavoriteTitle : w.addFavoriteTitle}
-                      className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
-                        translation.isFavorite
-                          ? "border-amber-200 bg-amber-50 text-amber-500 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-400"
-                          : "border-slate-200 bg-white text-slate-500 hover:text-amber-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400"
-                      }`}
-                    >
-                      <Star
-                        className="h-3.5 w-3.5"
-                        fill={translation.isFavorite ? "currentColor" : "none"}
-                      />
-                    </button>
-                  )}
-
-                  {translation.translatedText && !translation.isStreaming && (
+              {/* Right Pane Bottom Action Bar */}
+              <div className="mt-2.5 flex min-h-8 flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2.5 dark:border-slate-800/80">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400 dark:text-slate-500">
+                  {translation.translatedText ? (
                     <>
-                      {ttsSupported && (
+                      <span className="tabular-nums">
+                        {interpolate(w.charCount, {
+                          count: formatNumber(translation.translatedText.length),
+                        })}
+                      </span>
+                      {!translation.isStreaming && ttsSupported && (
                         <button
                           type="button"
                           onClick={() =>
@@ -644,54 +650,89 @@ export function TranslatorWorkspace({
                           aria-label={
                             speakingKey === "target" ? w.stopSpeakingTitle : w.speakTranslationTitle
                           }
-                          className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
                             speakingKey === "target"
                               ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
-                              : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                              : "border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-slate-800 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                           }`}
                         >
                           {speakingKey === "target" ? (
                             <>
-                              <VolumeX className="h-3.5 w-3.5" />
-                              <span className="hidden sm:inline">{w.speaking}</span>
+                              <VolumeX className="h-3 w-3" />
+                              <span>{w.speaking}</span>
                             </>
                           ) : (
                             <>
-                              <Volume2 className="h-3.5 w-3.5" />
-                              <span className="hidden sm:inline">{w.speak}</span>
+                              <Volume2 className="h-3 w-3" />
+                              <span>{w.speak}</span>
                             </>
                           )}
                         </button>
                       )}
+                    </>
+                  ) : (
+                    translation.activeModelLabel && (
+                      <span className="max-w-[180px] truncate rounded bg-slate-200/60 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                        {translation.activeModelLabel}
+                      </span>
+                    )
+                  )}
+                </div>
 
+                <div className="flex flex-wrap items-center gap-1">
+                  {translation.hasHistory && (
+                    <button
+                      type="button"
+                      onClick={translation.onToggleFavorite}
+                      title={translation.isFavorite ? w.removeFavoriteTitle : w.addFavoriteTitle}
+                      aria-label={
+                        translation.isFavorite ? w.removeFavoriteTitle : w.addFavoriteTitle
+                      }
+                      className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border transition-colors ${
+                        translation.isFavorite
+                          ? "border-amber-200 bg-amber-50 text-amber-500 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-400"
+                          : "border-slate-200 bg-white text-slate-500 hover:text-amber-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400"
+                      }`}
+                    >
+                      <Star
+                        className="h-3.5 w-3.5"
+                        fill={translation.isFavorite ? "currentColor" : "none"}
+                      />
+                    </button>
+                  )}
+
+                  {translation.translatedText && !translation.isStreaming && (
+                    <>
                       <button
                         type="button"
                         onClick={backTranslation.onToggle}
                         title={w.backTranslateTitle}
-                        className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                        aria-label={w.backTranslateTitle}
+                        className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors ${
                           backTranslation.open
                             ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
                             : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                         }`}
                       >
                         <ArrowLeftRight className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">{w.backTranslateButton}</span>
+                        <span className="hidden @[490px]:inline">{w.backTranslateButton}</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={translation.onRetranslate}
                         title={w.retranslateTitle}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                        aria-label={w.retranslateTitle}
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">{w.retranslate}</span>
+                        <span className="hidden @[490px]:inline">{w.retranslate}</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={translation.onFocusQA}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-teal-200 bg-teal-50/80 px-2.5 text-xs font-medium text-teal-700 transition-colors hover:bg-teal-100 dark:border-teal-800/80 dark:bg-teal-950/50 dark:text-teal-300 dark:hover:bg-teal-900/50"
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-teal-200 bg-teal-50/80 px-2 text-xs font-medium text-teal-700 transition-colors hover:bg-teal-100 dark:border-teal-800/80 dark:bg-teal-950/50 dark:text-teal-300 dark:hover:bg-teal-900/50"
                       >
                         <MessageSquareText className="h-3.5 w-3.5" />
                         <span>{w.qaButton}</span>
@@ -701,7 +742,7 @@ export function TranslatorWorkspace({
                         type="button"
                         onClick={translation.onOpenSaveModal}
                         title={w.saveButtonTitle}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50/80 px-2.5 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-800/80 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50/80 px-2 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-800/80 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
                       >
                         <Download className="h-3.5 w-3.5" />
                         <span>{w.saveButton}</span>
@@ -710,7 +751,7 @@ export function TranslatorWorkspace({
                       <button
                         type="button"
                         onClick={handleCopy}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                       >
                         {copied ? (
                           <>

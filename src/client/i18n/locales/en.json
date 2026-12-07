@@ -35,6 +35,7 @@
     "languageSwitcherAria": "Display language"
   },
   "workspace": {
+    "modeSwitcherAria": "Input mode",
     "modeText": "Text",
     "modeDocument": "Document",
     "moreSourceLanguagesAria": "More source languages",

@@ -111,7 +111,7 @@ export function DocumentWorkspace({
     (output?.previewText.length ?? 0) <= MAX_TRANSLATED_TEXT_CHARS;
 
   return (
-    <div className="p-4">
+    <div className="p-3.5">
       <input
         ref={fileInputRef}
         type="file"
@@ -130,7 +130,7 @@ export function DocumentWorkspace({
             }}
             onDragLeave={() => setIsDragging(false)}
             onDrop={handleDrop}
-            className={`flex min-h-[260px] flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-10 text-center transition-colors ${
+            className={`flex min-h-[clamp(220px,42dvh,300px)] flex-col items-center justify-center rounded-2xl border-2 border-dashed px-6 py-6 text-center transition-colors ${
               isDragging
                 ? "border-emerald-400 bg-emerald-50/70 dark:border-emerald-500 dark:bg-emerald-950/35"
                 : "border-slate-200 bg-slate-50/55 hover:border-emerald-300 dark:border-slate-700/80 dark:bg-slate-950/30 dark:hover:border-emerald-700"
@@ -145,8 +145,8 @@ export function DocumentWorkspace({
               </div>
             ) : (
               <>
-                <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/70 dark:bg-emerald-950/60 dark:text-emerald-400 dark:ring-emerald-800/60">
-                  <FileUp className="h-6 w-6" />
+                <div className="mb-2.5 flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/70 dark:bg-emerald-950/60 dark:text-emerald-400 dark:ring-emerald-800/60">
+                  <FileUp className="h-5 w-5" />
                 </div>
                 <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
                   {d.dropTitle}
@@ -157,7 +157,7 @@ export function DocumentWorkspace({
                   })}
                 </p>
 
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5">
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
                   {FORMAT_BADGES.map((ext) => (
                     <span
                       key={ext}
@@ -171,7 +171,7 @@ export function DocumentWorkspace({
                 <button
                   type="button"
                   onClick={openFilePicker}
-                  className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-600"
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-600"
                 >
                   <FileUp className="h-3.5 w-3.5" />
                   <span>{d.selectFile}</span>
@@ -188,12 +188,12 @@ export function DocumentWorkspace({
           )}
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-3">
           {/* Loaded document header & actions */}
-          <div className="flex flex-col gap-3 rounded-xl border border-slate-200/80 bg-slate-50/75 p-3.5 md:flex-row md:items-center md:justify-between dark:border-slate-800 dark:bg-slate-950/35">
-            <div className="flex min-w-0 items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/80 dark:bg-emerald-950/60 dark:text-emerald-400 dark:ring-emerald-800/70">
-                <FileText className="h-5 w-5" />
+          <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/75 p-3 md:flex-row md:items-center md:justify-between dark:border-slate-800 dark:bg-slate-950/35">
+            <div className="flex min-w-0 items-start gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/80 dark:bg-emerald-950/60 dark:text-emerald-400 dark:ring-emerald-800/70">
+                <FileText className="h-4.5 w-4.5" />
               </div>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
@@ -207,7 +207,7 @@ export function DocumentWorkspace({
                     {formatFileSize(doc.fileSizeBytes)}
                   </span>
                 </div>
-                <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                   <span className="tabular-nums">
                     {interpolate(d.statsChars, { count: formatNumber(doc.stats.sourceChars) })}
                   </span>
@@ -234,6 +234,11 @@ export function DocumentWorkspace({
                     </>
                   ) : null}
                 </div>
+                {(doc.format === "pdf" || doc.format === "docx") && (
+                  <p className="mt-1 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                    {doc.format === "pdf" ? d.pdfOutputNote : d.docxOutputNote}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -300,13 +305,6 @@ export function DocumentWorkspace({
             </div>
           </div>
 
-          {/* Format-specific output note */}
-          {(doc.format === "pdf" || doc.format === "docx") && (
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              {doc.format === "pdf" ? d.pdfOutputNote : d.docxOutputNote}
-            </p>
-          )}
-
           {/* Chunk progress bar */}
           {(isTranslating || output) && progress && (
             <div className="space-y-1.5">
@@ -359,7 +357,7 @@ export function DocumentWorkspace({
                   {interpolate(d.statsChars, { count: formatNumber(doc.sourcePreview.length) })}
                 </span>
               </div>
-              <pre className="max-h-[340px] flex-1 overflow-auto p-3 font-sans text-xs leading-relaxed whitespace-pre-wrap text-slate-700 dark:text-slate-200">
+              <pre className="max-h-[clamp(220px,42dvh,340px)] flex-1 overflow-auto p-3 font-sans text-xs leading-relaxed whitespace-pre-wrap text-slate-700 dark:text-slate-200">
                 {doc.sourcePreview}
               </pre>
             </div>
@@ -400,7 +398,7 @@ export function DocumentWorkspace({
                 </div>
               </div>
               {activeTranslatedPreview ? (
-                <pre className="max-h-[340px] flex-1 overflow-auto p-3 font-sans text-xs leading-relaxed whitespace-pre-wrap text-slate-900 dark:text-slate-100">
+                <pre className="max-h-[clamp(220px,42dvh,340px)] flex-1 overflow-auto p-3 font-sans text-xs leading-relaxed whitespace-pre-wrap text-slate-900 dark:text-slate-100">
                   {activeTranslatedPreview}
                   {isTranslating && (
                     <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse rounded-xs bg-emerald-500 align-middle" />

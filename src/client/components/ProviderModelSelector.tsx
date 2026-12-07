@@ -41,14 +41,14 @@ export function ProviderModelSelector({
 
   if (variant === "mobile") {
     return (
-      <div className="flex flex-col gap-2 rounded-xl border border-slate-200/80 bg-white/85 p-3 text-xs backdrop-blur-md md:hidden dark:border-slate-800/85 dark:bg-slate-900/82">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-col gap-1.5 rounded-xl border border-slate-200/80 bg-white/85 p-2.5 text-xs backdrop-blur-md sm:flex-row sm:items-center sm:gap-2 md:hidden dark:border-slate-800/85 dark:bg-slate-900/82">
+        <div className="flex items-center gap-2 sm:min-w-0 sm:flex-1">
           <Server className="h-3.5 w-3.5 shrink-0 text-teal-600 dark:text-teal-400" />
           <select
             aria-label={messages.app.mobileSelectProviderAria}
             value={activeProvider.id}
             onChange={(e) => onSelectProvider(e.target.value)}
-            className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
           >
             {providers.map((p) => (
               <option key={p.id} value={p.id}>
@@ -58,14 +58,14 @@ export function ProviderModelSelector({
           </select>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 sm:min-w-0 sm:flex-1">
           <Cpu className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
           {modelOptions.length > 0 ? (
             <select
               aria-label={messages.app.mobileSelectModelAria}
               value={selectedModel}
               onChange={(e) => onSelectModel(e.target.value)}
-              className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
               {!selectedModel && <option value="">{h.selectModelPlaceholder}</option>}
               {modelOptions.map((m) => (

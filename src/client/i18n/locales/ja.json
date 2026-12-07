@@ -35,6 +35,7 @@
     "languageSwitcherAria": "表示言語"
   },
   "workspace": {
+    "modeSwitcherAria": "入力モード切替",
     "modeText": "テキスト",
     "modeDocument": "ドキュメント",
     "moreSourceLanguagesAria": "その他の原文言語",

@@ -466,11 +466,11 @@ export function App() {
           />
 
           <main
-            className={`flex min-h-[calc(100vh-3.5rem)] min-w-0 flex-1 flex-col pt-5 pb-4 ${
+            className={`flex min-h-[calc(100vh-3rem)] min-w-0 flex-1 flex-col pt-3 pb-4 ${
               sidebarOpen ? "px-4 sm:px-6" : "px-4"
             }`}
           >
-            <div className={`mx-auto w-full flex-1 space-y-5 ${sidebarOpen ? "max-w-5xl" : ""}`}>
+            <div className={`mx-auto w-full flex-1 space-y-4 ${sidebarOpen ? "max-w-5xl" : ""}`}>
               {/* Backend connection error banner */}
               {backendError && (
                 <div className="flex items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
@@ -634,7 +634,7 @@ export function App() {
               />
             </div>
 
-            <Footer className={`mx-auto mt-8 w-full ${sidebarOpen ? "max-w-5xl" : ""}`} />
+            <Footer className={`mx-auto mt-6 w-full ${sidebarOpen ? "max-w-5xl" : ""}`} />
           </main>
         </div>
       </div>
