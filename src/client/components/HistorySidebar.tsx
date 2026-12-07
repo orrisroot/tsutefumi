@@ -102,7 +102,7 @@ export function HistorySidebar({
         onClick={onClose}
       />
 
-      <aside className="fixed inset-y-0 left-0 z-40 flex w-80 max-w-[85vw] flex-col border-r border-slate-200/70 bg-white/92 shadow-xl backdrop-blur-md lg:static lg:z-auto lg:h-[calc(100vh-3.5rem)] lg:w-76 lg:shrink-0 lg:bg-white/72 lg:shadow-none dark:border-slate-800/80 dark:bg-slate-900/92 dark:lg:bg-slate-900/72">
+      <aside className="fixed inset-y-0 left-0 z-40 flex w-80 max-w-[85vw] flex-col border-r border-slate-200/70 bg-white/92 shadow-xl backdrop-blur-md lg:sticky lg:top-14 lg:bottom-auto lg:z-20 lg:h-[calc(100dvh-3.5rem)] lg:w-76 lg:shrink-0 lg:self-start lg:bg-white/72 lg:shadow-none dark:border-slate-800/80 dark:bg-slate-900/92 dark:lg:bg-slate-900/72">
         {/* Top bar */}
         <div className="flex items-center justify-between border-b border-slate-200/80 px-3.5 py-3 dark:border-slate-800">
           <div>
