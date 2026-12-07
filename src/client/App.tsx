@@ -444,7 +444,7 @@ export function App() {
           onRefreshModels={refreshModels}
         />
 
-        <div className="mx-auto flex max-w-[1440px]">
+        <div className="flex w-full">
           <HistorySidebar
             open={sidebarOpen}
             histories={histories}
@@ -465,12 +465,8 @@ export function App() {
             onClearHistories={(keepFav) => void handleClearHistories(keepFav)}
           />
 
-          <main
-            className={`flex min-h-[calc(100vh-3rem)] min-w-0 flex-1 flex-col pt-3 pb-4 ${
-              sidebarOpen ? "px-4 sm:px-6" : "px-4"
-            }`}
-          >
-            <div className={`mx-auto w-full flex-1 space-y-4 ${sidebarOpen ? "max-w-5xl" : ""}`}>
+          <main className="flex min-h-[calc(100vh-3rem)] min-w-0 flex-1 flex-col px-4 pt-3 pb-4 sm:px-6 lg:px-8 2xl:px-10">
+            <div className="w-full flex-1 space-y-4">
               {/* Backend connection error banner */}
               {backendError && (
                 <div className="flex items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
@@ -634,7 +630,7 @@ export function App() {
               />
             </div>
 
-            <Footer className={`mx-auto mt-6 w-full ${sidebarOpen ? "max-w-5xl" : ""}`} />
+            <Footer className="mt-6 w-full" />
           </main>
         </div>
       </div>

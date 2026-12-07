@@ -63,7 +63,7 @@ export function ToneBar({
               e.preventDefault();
               onApplyCustomInstruction();
             }}
-            className="flex flex-1 items-center gap-1.5 @[860px]:min-w-[220px] @[860px]:max-w-sm"
+            className="flex flex-1 items-center gap-1.5 @[860px]:min-w-[220px] @[860px]:max-w-sm @[1400px]:max-w-md"
           >
             <div className="relative flex-1">
               <input

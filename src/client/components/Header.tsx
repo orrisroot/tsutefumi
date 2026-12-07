@@ -37,7 +37,7 @@ export function Header({
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/75 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/75">
-      <div className="mx-auto flex h-12 max-w-[1440px] items-center justify-between gap-3 px-4">
+      <div className="flex h-12 w-full items-center justify-between gap-3 px-4 sm:px-6 lg:px-8 2xl:px-10">
         {/* Left: Sidebar toggle & brand */}
         <div className="flex items-center gap-2.5">
           <button
