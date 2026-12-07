@@ -4,8 +4,10 @@ import {
   MAX_FORMAT_INSTRUCTION_CHARS,
   MAX_MODEL_NAME_CHARS,
   MAX_PROVIDER_ID_CHARS,
+  MAX_QA_CONTEXT_MESSAGES,
   MAX_QA_PAST_MESSAGE_CHARS,
   MAX_QA_PAST_MESSAGES_INPUT,
+  MAX_QA_PAST_MESSAGES_TOTAL_CHARS,
   MAX_QA_QUESTION_CHARS,
   MAX_SOURCE_TEXT_CHARS,
   MAX_TRANSLATED_TEXT_CHARS,
@@ -55,6 +57,19 @@ export type ValidationResult<T> =
   | { ok: true; data: T }
   | { ok: false; errors: Record<string, string[]> };
 
+// Strict BCP-47-like tag pattern (e.g. "en", "ja", "zh-Hans", "en-US")
+const SAFE_UI_LANG_RE = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}$/;
+
+function hasDisallowedControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function addError(errors: Record<string, string[]>, field: string, message: string): void {
   if (!errors[field]) {
     errors[field] = [];
@@ -91,7 +106,7 @@ function asOptionalString(
   if (options.maxLength !== undefined && raw.length > options.maxLength) {
     addError(errors, field, `Must be at most ${options.maxLength} characters.`);
   }
-  if (options.forbidControlChars && /[\r\n\0]/.test(raw)) {
+  if (options.forbidControlChars && hasDisallowedControlChars(raw)) {
     addError(errors, field, "Contains invalid control characters.");
   }
   return raw;
@@ -250,9 +265,13 @@ export function validateQaRequest(raw: unknown): ValidationResult<ValidatedQaReq
   const ui_lang = asOptionalString(
     record,
     "ui_lang",
-    { defaultValue: "en", maxLength: 32 },
+    { defaultValue: "en", maxLength: 32, forbidControlChars: true },
     errors,
   );
+  const trimmedUiLang = ui_lang.trim() || "en";
+  if (!errors.ui_lang && !SAFE_UI_LANG_RE.test(trimmedUiLang)) {
+    addError(errors, "ui_lang", "Invalid UI language tag.");
+  }
 
   if (!errors.source_lang && !(source_lang in LANGUAGE_PROMPT_NAMES)) {
     addError(errors, "source_lang", `Unsupported source language: ${source_lang}`);
@@ -302,6 +321,18 @@ export function validateQaRequest(raw: unknown): ValidationResult<ValidatedQaReq
     }
   }
 
+  if (!errors.past_messages && past_messages.length > 0) {
+    const activeContext = past_messages.slice(-MAX_QA_CONTEXT_MESSAGES);
+    const totalContextChars = activeContext.reduce((sum, item) => sum + item.content.length, 0);
+    if (totalContextChars > MAX_QA_PAST_MESSAGES_TOTAL_CHARS) {
+      addError(
+        errors,
+        "past_messages",
+        `Recent conversation history must be at most ${MAX_QA_PAST_MESSAGES_TOTAL_CHARS} characters in total.`,
+      );
+    }
+  }
+
   if (Object.keys(errors).length > 0) {
     return { ok: false, errors };
   }
@@ -319,7 +350,7 @@ export function validateQaRequest(raw: unknown): ValidationResult<ValidatedQaReq
       question: questionRaw.trim(),
       provider_id,
       model,
-      ui_lang: ui_lang.trim() || "en",
+      ui_lang: trimmedUiLang,
     },
   };
 }
@@ -373,9 +404,13 @@ export function validateFormatRequest(raw: unknown): ValidationResult<ValidatedF
   const ui_lang = asOptionalString(
     record,
     "ui_lang",
-    { defaultValue: "en", maxLength: 32 },
+    { defaultValue: "en", maxLength: 32, forbidControlChars: true },
     errors,
   );
+  const trimmedUiLang = ui_lang.trim() || "en";
+  if (!errors.ui_lang && !SAFE_UI_LANG_RE.test(trimmedUiLang)) {
+    addError(errors, "ui_lang", "Invalid UI language tag.");
+  }
 
   if (!errors.source_lang && !(source_lang in LANGUAGE_PROMPT_NAMES)) {
     addError(errors, "source_lang", `Unsupported source language: ${source_lang}`);
@@ -405,7 +440,7 @@ export function validateFormatRequest(raw: unknown): ValidationResult<ValidatedF
       custom_instruction,
       provider_id,
       model,
-      ui_lang: ui_lang.trim() || "en",
+      ui_lang: trimmedUiLang,
     },
   };
 }

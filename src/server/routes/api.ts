@@ -1,4 +1,4 @@
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
@@ -6,6 +6,7 @@ import {
   DEFAULT_APP_META,
   MAX_API_BODY_BYTES,
   MAX_QA_CONTEXT_MESSAGES,
+  MAX_STREAM_OUTPUT_CHARS,
 } from "../../shared/constants.ts";
 import type {
   FormatStreamEvent,
@@ -59,7 +60,9 @@ import {
 
 export interface ApiSecurityOptions {
   maxBodyBytes?: number;
+  maxStreamOutputChars?: number;
   trustProxy?: boolean;
+  trustedProxyHops?: number;
   corsAllowedOrigins?: readonly string[];
   corsAllowAllOrigins?: boolean;
   rateLimit?: Partial<RateLimitOptions>;
@@ -104,12 +107,10 @@ function verifyBearerToken(authHeader: string | undefined, expectedToken: string
   if (!authHeader || !expectedToken) return false;
   const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
   if (!match?.[1]) return false;
-  const actualBuf = Buffer.from(match[1], "utf-8");
-  const expectedBuf = Buffer.from(expectedToken, "utf-8");
-  if (actualBuf.length !== expectedBuf.length) {
-    return false;
-  }
-  return timingSafeEqual(actualBuf, expectedBuf);
+  // Hash both tokens before constant-time comparison to avoid leaking expected token length.
+  const actualHash = createHash("sha256").update(match[1], "utf-8").digest();
+  const expectedHash = createHash("sha256").update(expectedToken, "utf-8").digest();
+  return timingSafeEqual(actualHash, expectedHash);
 }
 
 function wantsPrometheusResponse(c: Context): boolean {
@@ -192,7 +193,9 @@ export function createApiRoutes(deps: ApiDeps): Hono {
 
   const sec = deps.security ?? {};
   const maxBodyBytes = sec.maxBodyBytes ?? MAX_API_BODY_BYTES;
+  const maxStreamOutputChars = Math.max(100, sec.maxStreamOutputChars ?? MAX_STREAM_OUTPUT_CHARS);
   const trustProxy = sec.trustProxy ?? false;
+  const trustedProxyHops = Math.max(1, sec.trustedProxyHops ?? 1);
   const corsAllowedOrigins = sec.corsAllowedOrigins ?? [];
   const corsAllowAllOrigins = sec.corsAllowAllOrigins ?? false;
 
@@ -273,7 +276,7 @@ export function createApiRoutes(deps: ApiDeps): Hono {
   };
 
   const checkRateLimit = (c: Context): Response | null => {
-    const clientIp = getClientIp(c, trustProxy);
+    const clientIp = getClientIp(c, trustProxy, trustedProxyHops);
     const result = rateLimiter.consume(clientIp);
     if (!result.allowed) {
       c.set("rateLimited" as never, true as never);
@@ -289,6 +292,8 @@ export function createApiRoutes(deps: ApiDeps): Hono {
     if (!metricsEnabled) {
       return c.json({ detail: "Not Found" }, 404);
     }
+    const limited = checkRateLimit(c);
+    if (limited) return limited;
     if (metricsAuthToken && !verifyBearerToken(c.req.header("authorization"), metricsAuthToken)) {
       c.header("WWW-Authenticate", "Bearer");
       return c.json({ detail: "Unauthorized" }, 401);
@@ -418,7 +423,7 @@ export function createApiRoutes(deps: ApiDeps): Hono {
       throw err;
     }
 
-    const clientIp = getClientIp(c, trustProxy);
+    const clientIp = getClientIp(c, trustProxy, trustedProxyHops);
     const releaseSlot = concurrencyLimiter.acquire(clientIp);
     if (!releaseSlot) {
       c.set("concurrencyRejected" as never, true as never);
@@ -464,6 +469,7 @@ export function createApiRoutes(deps: ApiDeps): Hono {
 
         const contentParts: string[] = [];
         const reasoningParts: string[] = [];
+        let accumulatedChars = 0;
         let finishReason: string | null = null;
 
         try {
@@ -513,6 +519,34 @@ export function createApiRoutes(deps: ApiDeps): Hono {
             } else {
               if (ttftMs === null) {
                 ttftMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
+              }
+              accumulatedChars += evt.text.length;
+              if (accumulatedChars > maxStreamOutputChars) {
+                abortController.abort();
+                const durationMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
+                telemetry.recordStreamOutcome({
+                  providerId: provider.id,
+                  providerName: provider.name,
+                  model,
+                  outcome: "error",
+                  durationMs,
+                  ttftMs,
+                  errorKind: "output_limit",
+                  reportedUsage,
+                });
+                logger.warn("llm.stream.error", {
+                  request_id: requestId,
+                  kind: "translate",
+                  provider_id: provider.id,
+                  model,
+                  error_kind: "output_limit",
+                  duration_ms: durationMs,
+                });
+                await sendEvent({
+                  type: "error",
+                  message: "The model response exceeded the maximum allowed length.",
+                });
+                return;
               }
               if (evt.kind === "reasoning") {
                 reasoningParts.push(evt.text);
@@ -729,7 +763,7 @@ export function createApiRoutes(deps: ApiDeps): Hono {
       throw err;
     }
 
-    const clientIp = getClientIp(c, trustProxy);
+    const clientIp = getClientIp(c, trustProxy, trustedProxyHops);
     const releaseSlot = concurrencyLimiter.acquire(clientIp);
     if (!releaseSlot) {
       c.set("concurrencyRejected" as never, true as never);
@@ -779,6 +813,7 @@ export function createApiRoutes(deps: ApiDeps): Hono {
 
         const contentParts: string[] = [];
         const reasoningParts: string[] = [];
+        let accumulatedChars = 0;
         let finishReason: string | null = null;
 
         try {
@@ -830,6 +865,34 @@ export function createApiRoutes(deps: ApiDeps): Hono {
             } else {
               if (ttftMs === null) {
                 ttftMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
+              }
+              accumulatedChars += evt.text.length;
+              if (accumulatedChars > maxStreamOutputChars) {
+                abortController.abort();
+                const durationMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
+                telemetry.recordStreamOutcome({
+                  providerId: provider.id,
+                  providerName: provider.name,
+                  model,
+                  outcome: "error",
+                  durationMs,
+                  ttftMs,
+                  errorKind: "output_limit",
+                  reportedUsage,
+                });
+                logger.warn("llm.stream.error", {
+                  request_id: requestId,
+                  kind: "qa",
+                  provider_id: provider.id,
+                  model,
+                  error_kind: "output_limit",
+                  duration_ms: durationMs,
+                });
+                await sendEvent({
+                  type: "error",
+                  message: "The model response exceeded the maximum allowed length.",
+                });
+                return;
               }
               if (evt.kind === "reasoning") {
                 reasoningParts.push(evt.text);
@@ -1039,7 +1102,7 @@ export function createApiRoutes(deps: ApiDeps): Hono {
       throw err;
     }
 
-    const clientIp = getClientIp(c, trustProxy);
+    const clientIp = getClientIp(c, trustProxy, trustedProxyHops);
     const releaseSlot = concurrencyLimiter.acquire(clientIp);
     if (!releaseSlot) {
       c.set("concurrencyRejected" as never, true as never);
@@ -1086,6 +1149,7 @@ export function createApiRoutes(deps: ApiDeps): Hono {
 
         const contentParts: string[] = [];
         const reasoningParts: string[] = [];
+        let accumulatedChars = 0;
         let finishReason: string | null = null;
 
         try {
@@ -1135,6 +1199,34 @@ export function createApiRoutes(deps: ApiDeps): Hono {
             } else {
               if (ttftMs === null) {
                 ttftMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
+              }
+              accumulatedChars += evt.text.length;
+              if (accumulatedChars > maxStreamOutputChars) {
+                abortController.abort();
+                const durationMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
+                telemetry.recordStreamOutcome({
+                  providerId: provider.id,
+                  providerName: provider.name,
+                  model,
+                  outcome: "error",
+                  durationMs,
+                  ttftMs,
+                  errorKind: "output_limit",
+                  reportedUsage,
+                });
+                logger.warn("llm.stream.error", {
+                  request_id: requestId,
+                  kind: "format",
+                  provider_id: provider.id,
+                  model,
+                  error_kind: "output_limit",
+                  duration_ms: durationMs,
+                });
+                await sendEvent({
+                  type: "error",
+                  message: "The model response exceeded the maximum allowed length.",
+                });
+                return;
               }
               if (evt.kind === "reasoning") {
                 reasoningParts.push(evt.text);

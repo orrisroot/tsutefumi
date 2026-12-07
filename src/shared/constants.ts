@@ -94,11 +94,14 @@ export const MAX_CUSTOM_INSTRUCTION_CHARS = 1000;
 export const MAX_FORMAT_INSTRUCTION_CHARS = 1000;
 export const MAX_QA_QUESTION_CHARS = 1000;
 export const MAX_QA_PAST_MESSAGE_CHARS = 8000;
+export const MAX_QA_PAST_MESSAGES_TOTAL_CHARS = 24000;
 export const MAX_QA_CONTEXT_MESSAGES = 12;
 export const MAX_QA_PAST_MESSAGES_INPUT = 50;
 export const MAX_PROVIDER_ID_CHARS = 128;
 export const MAX_MODEL_NAME_CHARS = 256;
 export const MAX_API_BODY_BYTES = 512 * 1024;
+export const MAX_STREAM_OUTPUT_CHARS = 120000;
+export const MAX_STREAM_TOTAL_SECONDS = 600;
 
 export const DEFAULT_APP_META: AppMeta = {
   source_languages: SOURCE_LANGUAGES,

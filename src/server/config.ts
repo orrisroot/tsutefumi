@@ -12,6 +12,7 @@ export interface ServerConfig {
   corsAllowedOrigins: string[];
   corsAllowAllOrigins: boolean;
   trustProxy: boolean;
+  trustedProxyHops: number;
   rateLimitWindowSeconds: number;
   rateLimitMaxRequests: number;
   maxConcurrentStreams: number;
@@ -82,6 +83,7 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerCo
     .filter(Boolean);
   const corsAllowAllOrigins = parseBool(env.CORS_ALLOW_ALL_ORIGINS, false);
   const trustProxy = parseBool(env.TRUST_PROXY, false);
+  const trustedProxyHops = Math.max(1, parseNonNegativeInt(env.TRUST_PROXY_HOPS, 1));
 
   const rateLimitWindowSeconds = Math.max(
     1,
@@ -104,6 +106,7 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerCo
     corsAllowedOrigins,
     corsAllowAllOrigins,
     trustProxy,
+    trustedProxyHops,
     rateLimitWindowSeconds,
     rateLimitMaxRequests,
     maxConcurrentStreams,

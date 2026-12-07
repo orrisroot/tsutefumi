@@ -330,13 +330,17 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     expect(sentCall?.maxTokens).toBeNull();
     expect(sentMessages).toHaveLength(1 + 12 + 1);
     expect(sentMessages[0]?.role).toBe("system");
-    expect(sentMessages[0]?.content).toContain("勝手なお願いですが");
-    expect(sentMessages[0]?.content).toContain("社外向け");
     expect(sentMessages[0]?.content).toContain("Japanese (日本語)");
     expect(sentMessages[0]?.content).toContain("Strict scope policy:");
-    expect(sentMessages[1]?.content).toBe("msg-4");
+    // Untrusted source text and custom instruction must stay outside system role
+    expect(sentMessages[0]?.content).not.toContain("勝手なお願いですが");
+    expect(sentMessages[0]?.content).not.toContain("社外向け");
+    expect(sentMessages[1]?.role).toBe("user");
+    expect(sentMessages[1]?.content).toContain("勝手なお願いですが");
+    expect(sentMessages[1]?.content).toContain("社外向け");
+    expect(sentMessages[1]?.content).toContain("msg-4");
     expect(sentMessages[12]?.content).toBe("msg-15");
-    expect(sentMessages[13]?.content).toBe("この訳のニュアンスを教えてください。");
+    expect(sentMessages[13]?.content).toContain("この訳のニュアンスを教えてください。");
 
     // Verify English ui_lang sets English display language in Q&A system prompt
     const resEn = await app.request("/api/qa/stream/", {

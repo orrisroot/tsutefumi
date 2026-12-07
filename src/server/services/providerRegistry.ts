@@ -69,7 +69,14 @@ function normalizeBaseUrl(url: string): string {
   } catch {
     throw new Error(`Invalid provider base_url: ${JSON.stringify(url)}`);
   }
-  if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !parsed.host) {
+  if (
+    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+    !parsed.host ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash
+  ) {
     throw new Error(`Invalid provider base_url: ${JSON.stringify(url)}`);
   }
   return cleaned;
@@ -95,6 +102,8 @@ function parseModels(raw: unknown): string[] {
   return result;
 }
 
+const VALID_HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
 function parseHeaders(raw: unknown): Record<string, string> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return {};
@@ -102,9 +111,13 @@ function parseHeaders(raw: unknown): Record<string, string> {
   const headers: Record<string, string> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     const key = k.trim();
-    if (key && typeof v === "string") {
-      headers[key] = v;
+    if (!key || !VALID_HEADER_NAME_RE.test(key) || typeof v !== "string") {
+      continue;
     }
+    if (/[\r\n\0]/.test(v)) {
+      continue;
+    }
+    headers[key] = v;
   }
   return headers;
 }

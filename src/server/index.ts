@@ -35,6 +35,7 @@ const app = createApp({
   },
   security: {
     trustProxy: config.trustProxy,
+    trustedProxyHops: config.trustedProxyHops,
     rateLimit: {
       windowSeconds: config.rateLimitWindowSeconds,
       maxRequests: config.rateLimitMaxRequests,

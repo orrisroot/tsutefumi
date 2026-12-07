@@ -27,11 +27,26 @@ describe("providerRegistry", () => {
         base_url: "file:///etc/passwd",
       },
       {
+        id: "cred-url",
+        name: "Embedded Creds",
+        base_url: "https://user:secret@llm.internal/v1",
+      },
+      {
+        id: "query-url",
+        name: "Query String",
+        base_url: "https://llm.internal/v1?api_key=leak",
+      },
+      {
         id: "lm",
         name: "LM Studio",
         base_url: "http://localhost:1234/v1/chat/completions/",
         models: ["model-a"],
         default_model: "model-default",
+        extra_headers: {
+          "X-Valid": "ok",
+          "X-Bad\r\nHeader": "nope",
+          "X-Injected": "val\r\nEvil: 1",
+        },
       },
       {
         id: "vllm",
@@ -43,6 +58,7 @@ describe("providerRegistry", () => {
 
     expect(providers.map((p) => p.id)).toEqual(["lm", "vllm"]);
     expect(providers[0]?.baseUrl).toBe("http://localhost:1234/v1");
+    expect(providers[0]?.extraHeaders).toEqual({ "X-Valid": "ok" });
     expect(providers[0]?.models).toEqual(["model-default", "model-a"]);
     expect(providers[0]?.discoverModels).toBe(false);
     expect(providers[0]?.isDefault).toBe(false);

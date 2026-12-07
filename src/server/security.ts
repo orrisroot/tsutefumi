@@ -14,12 +14,24 @@ export interface ConcurrencyLimitOptions {
 
 const MAX_TRACKED_IPS = 10_000;
 
-export function getClientIp(c: Context, trustProxy: boolean): string {
+export function getClientIp(c: Context, trustProxy: boolean, trustedProxyHops = 1): string {
   if (trustProxy) {
     const xff = c.req.header("x-forwarded-for");
     if (xff) {
-      const first = xff.split(",")[0]?.trim();
-      if (first) return first;
+      // Pick the rightmost untrusted IP appended by the trusted proxy chain
+      // instead of the client-spoofable leftmost entry.
+      const hops = xff
+        .split(",")
+        .map((part) => part.trim())
+        .filter(Boolean);
+      if (hops.length > 0) {
+        const safeHops = Number.isFinite(trustedProxyHops)
+          ? Math.max(1, Math.floor(trustedProxyHops))
+          : 1;
+        const idx = Math.max(0, hops.length - safeHops);
+        const candidate = hops[idx];
+        if (candidate) return candidate;
+      }
     }
     const realIp = c.req.header("x-real-ip")?.trim();
     if (realIp) return realIp;
@@ -73,23 +85,22 @@ export function isSameOriginOrAllowed(
     if (isAllowedCorsOrigin) {
       return { allowed: true };
     }
-    let originHost: string;
+    let parsedOrigin: URL;
     try {
-      originHost = new URL(origin).host.toLowerCase();
+      parsedOrigin = new URL(origin);
     } catch {
       return { allowed: false, reason: "Invalid Origin header." };
     }
-
-    const candidates: string[] = [];
-    const hostHeader = c.req.header("host")?.trim().toLowerCase();
-    if (hostHeader) candidates.push(hostHeader);
-
-    if (options.trustProxy) {
-      const forwardedHost = c.req.header("x-forwarded-host")?.split(",")[0]?.trim().toLowerCase();
-      if (forwardedHost) candidates.push(forwardedHost);
+    if (parsedOrigin.protocol !== "http:" && parsedOrigin.protocol !== "https:") {
+      return { allowed: false, reason: "Invalid Origin header." };
     }
 
-    if (candidates.length > 0 && !candidates.includes(originHost)) {
+    const originHost = parsedOrigin.host.toLowerCase();
+    const hostHeader = c.req.header("host")?.trim().toLowerCase();
+
+    // Compare against the request Host header (preserved by reverse proxies)
+    // rather than client-spoofable X-Forwarded-Host headers.
+    if (hostHeader && originHost !== hostHeader) {
       return { allowed: false, reason: "Cross-origin requests are not allowed." };
     }
   }

@@ -1,5 +1,6 @@
 /** OpenAI-compatible LLM client with SSE streaming and thinking-model tag separation. */
 
+import { MAX_STREAM_TOTAL_SECONDS } from "../../shared/constants.ts";
 import type { ModelInfo } from "../../shared/types.ts";
 import type { ChatMessage } from "./prompts.ts";
 
@@ -281,7 +282,11 @@ const MAX_UPSTREAM_JSON_BYTES = 5 * 1024 * 1024;
 const MAX_SSE_LINE_BUFFER_CHARS = 1024 * 1024;
 
 function sanitizeErrorText(text: string): string {
-  const cleaned = text.replace(/\p{Cc}+/gu, " ").trim();
+  const redacted = text
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "[REDACTED]")
+    .replace(/https?:\/\/[^\s"'<>]+/gi, "[REDACTED_URL]");
+  const cleaned = redacted.replace(/\p{Cc}+/gu, " ").trim();
   if (cleaned.length <= MAX_ERROR_MESSAGE_CHARS) {
     return cleaned;
   }
@@ -329,6 +334,14 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
 }
 
 async function extractErrorMessage(response: Response): Promise<string> {
+  // Never reflect raw upstream auth or internal server error bodies to browsers.
+  if (response.status === 401 || response.status === 403) {
+    return "Authentication failed with the upstream LLM provider.";
+  }
+  if (response.status >= 500) {
+    return "Upstream server error occurred.";
+  }
+
   try {
     const text = await readBoundedText(response, MAX_ERROR_BODY_BYTES);
     const data: unknown = JSON.parse(text);
@@ -421,7 +434,6 @@ export async function fetchModels(
       throw err;
     }
     if (isTimeoutError(err) || timeoutSignal.aborted) {
-      console.warn(`Model fetch timed out for provider ${providerLabel} (${url})`);
       throw new LLMClientError(
         `Timed out while fetching models from "${providerLabel}" (${timeoutSeconds}s).`,
         null,
@@ -429,7 +441,6 @@ export async function fetchModels(
       );
     }
     if (isRedirectError(err)) {
-      console.warn(`Unexpected redirect from provider ${providerLabel} (${url})`);
       throw new LLMClientError(
         `Received an unexpected redirect from "${providerLabel}".`,
         null,
@@ -437,14 +448,12 @@ export async function fetchModels(
       );
     }
     if (isConnectError(err)) {
-      console.warn(`Failed to connect to provider ${providerLabel} (${url}):`, err);
       throw new LLMClientError(
         `Failed to connect to "${providerLabel}". Please check that the LLM server is running.`,
         null,
         "connect",
       );
     }
-    console.warn(`HTTP error fetching models from ${providerLabel} (${url}):`, err);
     throw new LLMClientError(
       `An error occurred while communicating with "${providerLabel}".`,
       null,
@@ -454,9 +463,6 @@ export async function fetchModels(
 
   if (response.status >= 400) {
     const detail = await extractErrorMessage(response);
-    console.warn(
-      `Upstream /models error for ${providerLabel} (${url}): ${response.status} ${detail}`,
-    );
     throw new LLMClientError(
       `Failed to fetch models from "${providerLabel}" (${response.status}): ${detail}`,
       response.status,
@@ -520,6 +526,7 @@ export interface StreamChatCompletionParams {
   temperature?: number;
   maxTokens?: number | null;
   timeoutSeconds?: number;
+  maxTotalDurationSeconds?: number;
   extraHeaders?: Readonly<Record<string, string>>;
   providerLabel?: string;
   signal?: AbortSignal;
@@ -534,6 +541,7 @@ export async function* streamChatCompletion(
     temperature = 0.3,
     maxTokens = null,
     timeoutSeconds = 120,
+    maxTotalDurationSeconds,
     extraHeaders,
     providerLabel = "LLM provider",
     signal,
@@ -570,6 +578,13 @@ export async function* streamChatCompletion(
   }
 
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let totalTimer: ReturnType<typeof setTimeout> | null = null;
+  let totalTimedOut = false;
+  const effectiveTotalSeconds =
+    maxTotalDurationSeconds !== undefined && maxTotalDurationSeconds > 0
+      ? maxTotalDurationSeconds
+      : Math.min(Math.max(timeoutSeconds * 3, 180), MAX_STREAM_TOTAL_SECONDS);
+
   const resetIdleTimer = (ms: number) => {
     if (idleTimer !== null) clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
@@ -577,14 +592,23 @@ export async function* streamChatCompletion(
       upstreamAbort.abort(new Error("Upstream read timeout"));
     }, ms);
   };
-  const clearIdleTimer = () => {
+  const clearTimers = () => {
     if (idleTimer !== null) {
       clearTimeout(idleTimer);
       idleTimer = null;
     }
+    if (totalTimer !== null) {
+      clearTimeout(totalTimer);
+      totalTimer = null;
+    }
   };
 
   try {
+    totalTimer = setTimeout(() => {
+      timedOut = true;
+      totalTimedOut = true;
+      upstreamAbort.abort(new Error("Upstream total stream duration exceeded"));
+    }, effectiveTotalSeconds * 1000);
     resetIdleTimer(Math.max(15, timeoutSeconds) * 1000);
     const response = await fetchFn(url, {
       method: "POST",
@@ -596,9 +620,6 @@ export async function* streamChatCompletion(
 
     if (response.status >= 400) {
       const detail = await extractErrorMessage(response);
-      console.warn(
-        `Upstream chat error for ${providerLabel} (${url}): ${response.status} ${detail}`,
-      );
       throw new LLMClientError(
         `Error from "${providerLabel}" (${response.status}): ${detail}`,
         response.status,
@@ -721,9 +742,17 @@ export async function* streamChatCompletion(
     try {
       let finished = false;
       while (!finished) {
+        if (upstreamAbort.signal.aborted) {
+          await reader.cancel().catch(() => {});
+          throw upstreamAbort.signal.reason ?? new Error("Upstream stream aborted");
+        }
         resetIdleTimer(timeoutSeconds * 1000);
         const { value, done } = await reader.read();
         if (done) break;
+        if (upstreamAbort.signal.aborted) {
+          await reader.cancel().catch(() => {});
+          throw upstreamAbort.signal.reason ?? new Error("Upstream stream aborted");
+        }
 
         lineBuffer += decoder.decode(value, { stream: true });
         if (lineBuffer.length > MAX_SSE_LINE_BUFFER_CHARS) {
@@ -783,15 +812,14 @@ export async function* streamChatCompletion(
       return;
     }
     if (timedOut || isTimeoutError(err)) {
-      console.warn(`Streaming timed out for provider ${providerLabel} (${url})`);
+      const limitSeconds = totalTimedOut ? effectiveTotalSeconds : timeoutSeconds;
       throw new LLMClientError(
-        `Response from "${providerLabel}" timed out (${timeoutSeconds}s).`,
+        `Response from "${providerLabel}" timed out (${limitSeconds}s).`,
         null,
         "timeout",
       );
     }
     if (isRedirectError(err)) {
-      console.warn(`Unexpected redirect from provider ${providerLabel} (${url})`);
       throw new LLMClientError(
         `Received an unexpected redirect from "${providerLabel}".`,
         null,
@@ -799,21 +827,19 @@ export async function* streamChatCompletion(
       );
     }
     if (isConnectError(err)) {
-      console.warn(`Failed to connect to provider ${providerLabel} (${url}):`, err);
       throw new LLMClientError(
         `Failed to connect to "${providerLabel}". Please check the server status.`,
         null,
         "connect",
       );
     }
-    console.warn(`HTTP error streaming from ${providerLabel} (${url}):`, err);
     throw new LLMClientError(
       `An error occurred while communicating with "${providerLabel}".`,
       null,
       "unknown",
     );
   } finally {
-    clearIdleTimer();
+    clearTimers();
     if (signal) {
       signal.removeEventListener("abort", onExternalAbort);
     }

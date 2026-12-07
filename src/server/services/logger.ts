@@ -12,7 +12,7 @@ const LOG_LEVEL_WEIGHT: Record<LogLevel, number> = {
 };
 
 const SENSITIVE_KEY_RE =
-  /^(api[_-]?key|authorization|token|secret|password|extra[_-]?headers|base[_-]?url|source[_-]?text|translated[_-]?text)$/i;
+  /(?:^|[_-])(api[_-]?key|authorization|auth[_-]?token|access[_-]?token|refresh[_-]?token|bearer[_-]?token|secret|password|cookie|extra[_-]?headers|base[_-]?url|source[_-]?text|translated[_-]?text|formatted[_-]?text|previous[_-]?translation|custom[_-]?instruction|past[_-]?messages|reasoning[_-]?text)$|^(token|question)$/i;
 
 export interface LogFields {
   [key: string]: unknown;
@@ -91,7 +91,7 @@ function sanitizeFields(fields?: LogFields): Record<string, unknown> {
 
 function formatPrettyValue(value: unknown): string {
   if (typeof value === "string") {
-    return /\s/.test(value) ? JSON.stringify(value) : value;
+    return /[\s\p{Cc}]/u.test(value) ? JSON.stringify(value) : value;
   }
   if (typeof value === "number" || typeof value === "boolean" || value === null) {
     return String(value);

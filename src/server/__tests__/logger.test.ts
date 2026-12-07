@@ -29,8 +29,14 @@ describe("structured logger", () => {
     logger.info("llm.stream.completed", {
       provider_id: "local",
       api_key: "sk-secret",
+      provider_api_key: "sk-secret-2",
       base_url: "http://10.0.0.1/v1",
       source_text: "confidential body",
+      custom_instruction: "private tone",
+      question: "private question",
+      question_chars: 16,
+      prompt_tokens: 42,
+      total_tokens: 100,
       duration_ms: 123.4,
     });
     logger.warn("llm.stream.empty", { provider_id: "local" });
@@ -44,8 +50,14 @@ describe("structured logger", () => {
       event: "llm.stream.completed",
       provider_id: "local",
       api_key: "[REDACTED]",
+      provider_api_key: "[REDACTED]",
       base_url: "[REDACTED]",
       source_text: "[REDACTED]",
+      custom_instruction: "[REDACTED]",
+      question: "[REDACTED]",
+      question_chars: 16,
+      prompt_tokens: 42,
+      total_tokens: 100,
       duration_ms: 123.4,
     });
 
@@ -70,6 +82,10 @@ describe("structured logger", () => {
     expect(lines[0]).toBe(
       "[2026-12-07T07:00:00.000Z] INFO  http.request method=POST status=200 path=/api/translate",
     );
+
+    // Control characters (e.g. ANSI escape codes) must be JSON-escaped in pretty mode
+    prettyLogger.info("http.request", { path: "/api/\u001b[31mred" });
+    expect(lines[1]).toContain('path="/api/\\u001b[31mred"');
 
     const silentLines: string[] = [];
     const silentLogger = createLogger({
