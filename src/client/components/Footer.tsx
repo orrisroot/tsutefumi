@@ -1,7 +1,7 @@
 import { ExternalLink, Scale } from "lucide-react";
 import { interpolate, useI18n } from "../i18n";
 
-const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.1.0";
+const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.2.0";
 const APP_LICENSE = typeof __APP_LICENSE__ !== "undefined" ? __APP_LICENSE__ : "MIT";
 const APP_REPO_URL =
   typeof __APP_REPO_URL__ !== "undefined"

@@ -1,6 +1,6 @@
 # TsuteFumi
 
-**TsuteFumi** is a web-based contextual translation workspace powered by **backend-managed, OpenAI-compatible LLM providers**. It provides bidirectional streaming translation, structured document translation (`.md`, `.txt`, `.docx`, `.pdf`, `.srt`), auxiliary back-translation, tone and style customization, scoped follow-up Q&A with inline selection actions, browser text-to-speech, reasoning-model output separation, frontend UI internationalization, and browser-persisted translation history (IndexedDB) with export support.
+**TsuteFumi** is a web-based contextual translation workspace powered by **backend-managed, OpenAI-compatible LLM providers**. It provides bidirectional streaming translation, structured document translation (`.md`, `.txt`, `.docx`, `.pdf`, `.srt`), auxiliary back-translation, tone and style customization, Markdown saving and AI-assisted formatting, scoped follow-up Q&A with inline selection actions, browser text-to-speech, reasoning-model output separation, frontend UI internationalization, and browser-persisted translation history (IndexedDB) with export support.
 
 A single **Node.js 26 + Hono** server process serves the compiled frontend SPA at `/` and the backend API at `/api/*` on the same hostname and port. Both the frontend (`dist/client/`) and backend (`dist/server/index.mjs`) are bundled at build time, so production deployments need only `dist/` and `providers.json`.
 
@@ -18,6 +18,10 @@ A single **Node.js 26 + Hono** server process serves the compiled frontend SPA a
   - Infers a default target language from source-text script when `auto` detection is active and allows switching the back-translation target language on demand.
 - **Tone & Style Adaptation**
   - Switch between presets (`Standard`, `Casual`, `Polite`, `Business`, `Concise`, `Native`) or supply free-form style instructions (up to 1,000 characters) to re-translate with one click.
+- **Markdown Save & AI Formatting**
+  - Open the save modal from any completed translation to format output via streaming AI templates (`document`, `summary_bullets`, `bilingual`, `notes`) with optional custom formatting instructions (up to 1,000 characters) or export directly in `translation`, `bilingual`, or `detailed` layouts.
+  - Switch between live Markdown preview (blocking `<img>` elements to prevent external image data exfiltration) and raw Markdown editing, customize the suggested `.md` filename, copy to clipboard, or download as a `.md` file.
+  - Download individual Q&A assistant responses directly as `.md` files.
 - **Scoped Follow-up Q&A Chat & Inline Selection Actions**
   - Ask follow-up questions directly below the translation while preserving context (source text, translated output, selected tone, and up to the latest 12 context messages).
   - Highlight any phrase in the translated output to open a floating toolbar with one-click actions to request alternative phrasings, explain nuance, or prefill a scoped Q&A question referencing that excerpt.
@@ -131,15 +135,16 @@ Copy `.env.example` to `.env` if needed (`.env` is loaded automatically at serve
 
 All API endpoints are mounted under `/api` (both with and without trailing slashes); unmatched `/api/*` paths return JSON `404`. All backend error and system messages are returned in English. `POST` endpoints enforce `Content-Type: application/json`, same-origin / `Sec-Fetch-Site` verification (unless CORS is explicitly configured), a `512 KB` request body limit, per-IP rate limiting, and concurrent stream caps.
 
-| Method & Path                           | Description                                                                                         |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `GET /api/health`                       | Health check (`{"status": "ok"}`)                                                                   |
-| `GET /api/metrics`                      | Telemetry metrics in JSON or Prometheus (`?format=prometheus`) format when `METRICS_ENABLED=true`   |
-| `GET /api/meta`                         | Supported languages, tone presets, and default English Q&A suggestions                              |
-| `GET /api/providers`                    | Read-only public provider metadata (`base_url`, `api_key`, and `extra_headers` are never exposed)   |
-| `GET /api/providers/:providerId/models` | Static and/or upstream-discovered models for a provider                                             |
-| `POST /api/translate/stream`            | Server-Sent Events (`text/event-stream`) streaming translation endpoint                             |
-| `POST /api/qa/stream`                   | Server-Sent Events (`text/event-stream`) scoped follow-up Q&A endpoint (accepts optional `ui_lang`) |
+| Method & Path                           | Description                                                                                                                    |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/health`                       | Health check (`{"status": "ok"}`)                                                                                              |
+| `GET /api/metrics`                      | Telemetry metrics in JSON or Prometheus (`?format=prometheus`) format when `METRICS_ENABLED=true`                              |
+| `GET /api/meta`                         | Supported languages, tone presets, and default English Q&A suggestions                                                         |
+| `GET /api/providers`                    | Read-only public provider metadata (`base_url`, `api_key`, and `extra_headers` are never exposed)                              |
+| `GET /api/providers/:providerId/models` | Static and/or upstream-discovered models for a provider                                                                        |
+| `POST /api/translate/stream`            | Server-Sent Events (`text/event-stream`) streaming translation endpoint                                                        |
+| `POST /api/qa/stream`                   | Server-Sent Events (`text/event-stream`) scoped follow-up Q&A endpoint (accepts optional `ui_lang`)                            |
+| `POST /api/format/stream`               | Server-Sent Events (`text/event-stream`) AI Markdown formatting endpoint (`document`, `summary_bullets`, `bilingual`, `notes`) |
 
 ## Local Development
 

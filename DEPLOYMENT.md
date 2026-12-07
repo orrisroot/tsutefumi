@@ -89,7 +89,7 @@ Container configuration notes:
 
 ## HTTPS Reverse Proxy
 
-Because `/api/translate/stream` and `/api/qa/stream` use Server-Sent Events (SSE), disable proxy response buffering and set a generous upstream read timeout (`600s`) so streamed tokens flush immediately. Also set `TRUST_PROXY=true` on the TsuteFumi server when running behind a trusted reverse proxy.
+Because `/api/translate/stream`, `/api/qa/stream`, and `/api/format/stream` use Server-Sent Events (SSE), disable proxy response buffering and set a generous upstream read timeout (`600s`) so streamed tokens flush immediately. Also set `TRUST_PROXY=true` on the TsuteFumi server when running behind a trusted reverse proxy.
 
 ### Caddy
 
@@ -139,7 +139,7 @@ Enable `mod_proxy`, `mod_proxy_http`, `mod_headers`, `mod_ssl`, and `mod_setenvi
     RequestHeader set X-Forwarded-Proto "https"
 
     # Prevent output compression buffering on SSE streaming endpoints
-    SetEnvIf Request_URI "^/api/(translate|qa)/stream" no-gzip=1
+    SetEnvIf Request_URI "^/api/(translate|qa|format)/stream" no-gzip=1
 
     ProxyPass / http://127.0.0.1:8000/ flushpackets=on timeout=600
     ProxyPassReverse / http://127.0.0.1:8000/
