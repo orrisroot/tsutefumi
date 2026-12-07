@@ -10,6 +10,7 @@ import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { HistorySidebar } from "./components/HistorySidebar";
 import { QAPanel } from "./components/QAPanel";
+import { SaveMarkdownModal } from "./components/SaveMarkdownModal";
 import { TranslatorWorkspace, type WorkspaceMode } from "./components/TranslatorWorkspace";
 import { interpolate, useI18n } from "./i18n";
 import { generateHistoryId, historyStore } from "./storage/historyStore";
@@ -109,6 +110,7 @@ export function App() {
   const [backTranslateReasoning, setBackTranslateReasoning] = useState("");
   const [isBackTranslating, setIsBackTranslating] = useState(false);
   const [backTranslateError, setBackTranslateError] = useState<string | null>(null);
+  const [saveModalOpen, setSaveModalOpen] = useState(false);
 
   // Current history & Q&A state
   const [currentHistory, setCurrentHistory] = useState<TranslationHistoryRecord | null>(null);
@@ -1159,6 +1161,12 @@ export function App() {
       ? `${activeProvider.name}${selectedModel ? ` / ${selectedModel}` : ""}`
       : "";
 
+  const activeSourceLangLabel =
+    localizedSourceLanguages.find((l) => l.code === sourceLang)?.label ?? sourceLang;
+  const activeTargetLangLabel =
+    localizedTargetLanguages.find((l) => l.code === targetLang)?.label ?? targetLang;
+  const activeToneLabel = localizedTones.find((t) => t.id === selectedTone)?.label ?? selectedTone;
+
   const mobileModelOptions = availableModels.some((m) => m.id === selectedModel)
     ? availableModels
     : selectedModel
@@ -1389,6 +1397,7 @@ export function App() {
                   }
                 }}
                 onFocusQA={handleFocusQA}
+                onOpenSaveModal={() => setSaveModalOpen(true)}
                 onAskSelection={handleAskSelection}
                 onPrefillSelectionQA={handlePrefillSelectionQA}
                 onToggleBackTranslate={handleToggleBackTranslate}
@@ -1424,6 +1433,23 @@ export function App() {
           </main>
         </div>
       </div>
+
+      {saveModalOpen && translatedText && (
+        <SaveMarkdownModal
+          sourceText={sourceText}
+          translatedText={translatedText}
+          sourceLang={sourceLang}
+          targetLang={targetLang}
+          sourceLangLabel={activeSourceLangLabel}
+          targetLangLabel={activeTargetLangLabel}
+          toneLabel={activeToneLabel}
+          activeProviderId={activeProvider?.id ?? null}
+          activeModel={selectedModel || activeProvider?.default_model || ""}
+          activeModelLabel={activeModelLabel}
+          hasProvider={Boolean(activeProvider)}
+          onClose={() => setSaveModalOpen(false)}
+        />
+      )}
     </div>
   );
 }

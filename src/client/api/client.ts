@@ -1,5 +1,7 @@
 import type {
   AppMeta,
+  FormatStreamEvent,
+  FormatStreamRequest,
   LLMProvider,
   ModelInfo,
   QAStreamEvent,
@@ -143,5 +145,13 @@ export const api = {
     signal?: AbortSignal,
   ): Promise<void> {
     return streamPost<QAStreamEvent>("/qa/stream/", payload, onEvent, signal);
+  },
+
+  streamFormat(
+    payload: FormatStreamRequest,
+    onEvent: (event: FormatStreamEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    return streamPost<FormatStreamEvent>("/format/stream/", payload, onEvent, signal);
   },
 };

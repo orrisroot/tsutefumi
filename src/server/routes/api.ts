@@ -7,7 +7,12 @@ import {
   MAX_API_BODY_BYTES,
   MAX_QA_CONTEXT_MESSAGES,
 } from "../../shared/constants.ts";
-import type { ModelInfo, QAStreamEvent, TranslateStreamEvent } from "../../shared/types.ts";
+import type {
+  FormatStreamEvent,
+  ModelInfo,
+  QAStreamEvent,
+  TranslateStreamEvent,
+} from "../../shared/types.ts";
 import {
   type ConcurrencyLimitOptions,
   FixedWindowRateLimiter,
@@ -28,6 +33,7 @@ import {
 } from "../services/llmClient.ts";
 import { createLogger, type StructuredLogger } from "../services/logger.ts";
 import {
+  buildMarkdownFormatMessages,
   buildQaMessages,
   buildTranslationMessages,
   type ChatMessage,
@@ -45,7 +51,11 @@ import {
   TelemetryCollector,
   type TelemetryRouteKind,
 } from "../services/telemetry.ts";
-import { validateQaRequest, validateTranslateRequest } from "../validation.ts";
+import {
+  validateFormatRequest,
+  validateQaRequest,
+  validateTranslateRequest,
+} from "../validation.ts";
 
 export interface ApiSecurityOptions {
   maxBodyBytes?: number;
@@ -75,6 +85,7 @@ function classifyApiRoute(pathname: string): TelemetryRouteKind {
   const normalized = pathname.replace(/\/+$/, "");
   if (normalized.endsWith("/translate/stream")) return "translate";
   if (normalized.endsWith("/qa/stream")) return "qa";
+  if (normalized.endsWith("/format/stream")) return "format";
   if (normalized.includes("/providers/") && normalized.endsWith("/models")) return "models";
   if (normalized.endsWith("/meta")) return "meta";
   if (normalized.endsWith("/health")) return "health";
@@ -126,32 +137,48 @@ async function parseJsonBody(req: Request): Promise<{ ok: true; data: unknown } 
 }
 
 function buildEmptyResponseMessage(
-  kind: "translation" | "qa",
+  kind: "translation" | "qa" | "format",
   finishReason: string | null,
   hasReasoning: boolean,
 ): string {
   const normalizedReason = (finishReason ?? "").trim().toLowerCase();
   if (normalizedReason === "length" || normalizedReason === "max_tokens") {
     if (hasReasoning) {
-      return kind === "qa"
-        ? "The model reached the token limit while reasoning before generating an answer. Increase or clear qa_max_tokens / max_tokens in providers.json, or try another model."
-        : "The model reached the token limit while reasoning before generating a translation. Increase or clear max_tokens in providers.json, or try another model.";
+      if (kind === "qa") {
+        return "The model reached the token limit while reasoning before generating an answer. Increase or clear qa_max_tokens / max_tokens in providers.json, or try another model.";
+      }
+      if (kind === "format") {
+        return "The model reached the token limit while reasoning before generating formatted Markdown. Increase or clear max_tokens in providers.json, or try another model.";
+      }
+      return "The model reached the token limit while reasoning before generating a translation. Increase or clear max_tokens in providers.json, or try another model.";
     }
-    return kind === "qa"
-      ? "The model reached the token limit before generating an answer. Increase or clear qa_max_tokens / max_tokens in providers.json, or try another model."
-      : "The model reached the token limit before generating a translation. Increase or clear max_tokens in providers.json, or try another model.";
+    if (kind === "qa") {
+      return "The model reached the token limit before generating an answer. Increase or clear qa_max_tokens / max_tokens in providers.json, or try another model.";
+    }
+    if (kind === "format") {
+      return "The model reached the token limit before generating formatted Markdown. Increase or clear max_tokens in providers.json, or try another model.";
+    }
+    return "The model reached the token limit before generating a translation. Increase or clear max_tokens in providers.json, or try another model.";
   }
   if (normalizedReason === "content_filter") {
     return "The response was blocked by the model's content filter.";
   }
   if (hasReasoning) {
-    return kind === "qa"
-      ? "The model only returned reasoning output without a final answer. Please retry or try another model."
-      : "The model only returned reasoning output without a translation. Please retry or try another model.";
+    if (kind === "qa") {
+      return "The model only returned reasoning output without a final answer. Please retry or try another model.";
+    }
+    if (kind === "format") {
+      return "The model only returned reasoning output without formatted Markdown. Please retry or try another model.";
+    }
+    return "The model only returned reasoning output without a translation. Please retry or try another model.";
   }
-  return kind === "qa"
-    ? "The model returned an empty response."
-    : "The model returned an empty translation. Please select another model or check your input.";
+  if (kind === "qa") {
+    return "The model returned an empty response.";
+  }
+  if (kind === "format") {
+    return "The model returned empty Markdown output. Please retry or try another model.";
+  }
+  return "The model returned an empty translation. Please select another model or check your input.";
 }
 
 export function createApiRoutes(deps: ApiDeps): Hono {
@@ -972,6 +999,313 @@ export function createApiRoutes(deps: ApiDeps): Hono {
             await sendEvent({
               type: "error",
               message: "An unexpected error occurred while generating the Q&A response.",
+            });
+          }
+        } finally {
+          releaseSlot();
+          releaseActiveStream();
+        }
+      });
+    } catch (err) {
+      releaseSlot();
+      releaseActiveStream();
+      throw err;
+    }
+  });
+
+  api.post("/format/stream", enforcePostGuards, enforceBodyLimit, async (c) => {
+    const limited = checkRateLimit(c);
+    if (limited) return limited;
+
+    const parsedBody = await parseJsonBody(c.req.raw);
+    if (!parsedBody.ok) {
+      return c.json({ detail: "Invalid JSON request body." }, 400);
+    }
+
+    const validated = validateFormatRequest(parsedBody.data);
+    if (!validated.ok) {
+      return c.json(validated.errors, 400);
+    }
+
+    const data = validated.data;
+    let provider: ReturnType<typeof resolveProviderAndModel>["provider"];
+    let model: string;
+    try {
+      ({ provider, model } = resolveProviderAndModel(deps.registry, data.provider_id, data.model));
+    } catch (err) {
+      if (err instanceof ProviderResolutionError) {
+        return c.json({ detail: err.message }, 400);
+      }
+      throw err;
+    }
+
+    const clientIp = getClientIp(c, trustProxy);
+    const releaseSlot = concurrencyLimiter.acquire(clientIp);
+    if (!releaseSlot) {
+      c.set("concurrencyRejected" as never, true as never);
+      c.header("Retry-After", "5");
+      return c.json(
+        {
+          detail:
+            "Too many concurrent translation or Q&A requests. Please wait a moment and try again.",
+        },
+        429,
+      );
+    }
+
+    const requestId = String(c.get("requestId" as never) ?? "");
+    const messages = buildMarkdownFormatMessages({
+      sourceText: data.source_text,
+      translatedText: data.translated_text,
+      sourceLang: data.source_lang,
+      targetLang: data.target_lang,
+      template: data.template,
+      customInstruction: data.custom_instruction,
+      uiLang: data.ui_lang,
+    });
+
+    c.header("X-Accel-Buffering", "no");
+    c.header("Cache-Control", "no-cache");
+
+    const releaseActiveStream = telemetry.recordStreamStart();
+    try {
+      return streamSSE(c, async (stream) => {
+        const streamStartedAt = performance.now();
+        let ttftMs: number | null = null;
+        let reportedUsage: TokenUsage | null = null;
+        const abortController = new AbortController();
+        stream.onAbort(() => {
+          abortController.abort();
+          releaseSlot();
+          releaseActiveStream();
+        });
+
+        const sendEvent = async (payload: FormatStreamEvent) => {
+          await stream.writeSSE({ data: JSON.stringify(payload) });
+        };
+
+        const contentParts: string[] = [];
+        const reasoningParts: string[] = [];
+        let finishReason: string | null = null;
+
+        try {
+          await sendEvent({
+            type: "start",
+            provider_id: provider.id,
+            provider_name: provider.name,
+            model,
+          });
+
+          for await (const evt of streamChatFn({
+            baseUrl: provider.baseUrl,
+            model,
+            messages,
+            apiKey: provider.apiKey,
+            temperature: Math.min(Math.max(provider.temperature, 0.1), 0.5),
+            maxTokens: provider.maxTokens,
+            timeoutSeconds: provider.timeoutSeconds,
+            extraHeaders: provider.extraHeaders,
+            providerLabel: provider.name,
+            signal: abortController.signal,
+          })) {
+            if (stream.aborted || abortController.signal.aborted) {
+              const durationMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
+              telemetry.recordStreamOutcome({
+                providerId: provider.id,
+                providerName: provider.name,
+                model,
+                outcome: "aborted",
+                durationMs,
+                ttftMs,
+                reportedUsage,
+              });
+              logger.info("llm.stream.aborted", {
+                request_id: requestId,
+                kind: "format",
+                provider_id: provider.id,
+                model,
+                duration_ms: durationMs,
+              });
+              return;
+            }
+            if (evt.kind === "usage") {
+              reportedUsage = evt.usage;
+            } else if (evt.kind === "finish") {
+              finishReason = evt.finishReason;
+            } else {
+              if (ttftMs === null) {
+                ttftMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
+              }
+              if (evt.kind === "reasoning") {
+                reasoningParts.push(evt.text);
+                await sendEvent({ type: "reasoning", delta: evt.text });
+              } else if (evt.kind === "promote_to_reasoning") {
+                if (contentParts.length > 0) {
+                  reasoningParts.push(...contentParts);
+                  contentParts.length = 0;
+                }
+                if (evt.text) {
+                  reasoningParts.push(evt.text);
+                }
+                await sendEvent({ type: "promote_to_reasoning", delta: evt.text });
+              } else {
+                contentParts.push(evt.text);
+                await sendEvent({ type: "content", delta: evt.text });
+              }
+            }
+          }
+
+          if (stream.aborted || abortController.signal.aborted) {
+            const durationMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
+            telemetry.recordStreamOutcome({
+              providerId: provider.id,
+              providerName: provider.name,
+              model,
+              outcome: "aborted",
+              durationMs,
+              ttftMs,
+              reportedUsage,
+            });
+            logger.info("llm.stream.aborted", {
+              request_id: requestId,
+              kind: "format",
+              provider_id: provider.id,
+              model,
+              duration_ms: durationMs,
+            });
+            return;
+          }
+
+          const formattedText = contentParts.join("").trim();
+          const reasoningText = reasoningParts.join("").trim();
+          const durationMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
+          const promptEst = estimatePromptTokens(messages);
+          const completionEst =
+            estimateTokenCount(formattedText) + estimateTokenCount(reasoningText);
+          const estimatedUsage: TokenUsage = {
+            promptTokens: promptEst,
+            completionTokens: completionEst,
+            totalTokens: promptEst + completionEst,
+          };
+
+          if (!formattedText) {
+            telemetry.recordStreamOutcome({
+              providerId: provider.id,
+              providerName: provider.name,
+              model,
+              outcome: "empty",
+              durationMs,
+              ttftMs,
+              errorKind: finishReason ?? "empty_response",
+              reportedUsage,
+              estimatedUsage,
+            });
+            logger.warn("llm.stream.empty", {
+              request_id: requestId,
+              kind: "format",
+              provider_id: provider.id,
+              model,
+              template: data.template,
+              finish_reason: finishReason ?? "unknown",
+              reasoning_chars: reasoningText.length,
+              max_tokens: provider.maxTokens ?? "unset",
+              duration_ms: durationMs,
+            });
+            await sendEvent({
+              type: "error",
+              message: buildEmptyResponseMessage("format", finishReason, Boolean(reasoningText)),
+            });
+            return;
+          }
+
+          telemetry.recordStreamOutcome({
+            providerId: provider.id,
+            providerName: provider.name,
+            model,
+            outcome: "completed",
+            durationMs,
+            ttftMs,
+            reportedUsage,
+            estimatedUsage,
+          });
+          const activeTokens = reportedUsage ?? estimatedUsage;
+          logger.info("llm.stream.completed", {
+            request_id: requestId,
+            kind: "format",
+            provider_id: provider.id,
+            model,
+            template: data.template,
+            input_chars: data.translated_text.length,
+            output_chars: formattedText.length,
+            reasoning_chars: reasoningText.length,
+            finish_reason: finishReason ?? "stop",
+            duration_ms: durationMs,
+            ttft_ms: ttftMs ?? durationMs,
+            prompt_tokens: activeTokens.promptTokens,
+            completion_tokens: activeTokens.completionTokens,
+            total_tokens: activeTokens.totalTokens,
+            token_source: reportedUsage ? "upstream" : "estimated",
+          });
+
+          await sendEvent({
+            type: "done",
+            result: {
+              provider_id: provider.id,
+              provider_name: provider.name,
+              model_name: model,
+              formatted_text: formattedText,
+              reasoning_text: reasoningText,
+            },
+          });
+        } catch (err) {
+          const durationMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
+          if (stream.aborted || abortController.signal.aborted) {
+            telemetry.recordStreamOutcome({
+              providerId: provider.id,
+              providerName: provider.name,
+              model,
+              outcome: "aborted",
+              durationMs,
+              ttftMs,
+              reportedUsage,
+            });
+            return;
+          }
+          const errorKind = err instanceof LLMClientError ? err.errorKind : "unexpected";
+          telemetry.recordStreamOutcome({
+            providerId: provider.id,
+            providerName: provider.name,
+            model,
+            outcome: "error",
+            durationMs,
+            ttftMs,
+            errorKind,
+            reportedUsage,
+          });
+          if (err instanceof LLMClientError) {
+            logger.warn("llm.stream.error", {
+              request_id: requestId,
+              kind: "format",
+              provider_id: provider.id,
+              model,
+              error_kind: errorKind,
+              status_code: err.statusCode ?? undefined,
+              duration_ms: durationMs,
+            });
+            await sendEvent({ type: "error", message: err.message });
+          } else {
+            logger.error("llm.stream.error", {
+              request_id: requestId,
+              kind: "format",
+              provider_id: provider.id,
+              model,
+              error_kind: errorKind,
+              duration_ms: durationMs,
+              error: err,
+            });
+            await sendEvent({
+              type: "error",
+              message: "An unexpected error occurred while formatting Markdown.",
             });
           }
         } finally {

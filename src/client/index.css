@@ -103,7 +103,7 @@
   background: rgb(148 163 184 / 0.6);
 }
 
-/* Markdown prose styles inside Q&A assistant replies */
+/* Markdown prose styles inside Q&A assistant replies and Markdown save preview */
 .qa-markdown p {
   margin-bottom: 0.6rem;
   line-height: 1.75;
@@ -190,6 +190,45 @@
 .qa-markdown h3,
 .qa-markdown h4 {
   font-weight: 600;
-  margin-top: 0.8rem;
-  margin-bottom: 0.4rem;
+  margin-top: 0.9rem;
+  margin-bottom: 0.45rem;
+  line-height: 1.4;
+}
+
+.qa-markdown > :first-child {
+  margin-top: 0;
+}
+
+.qa-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.qa-markdown h1 {
+  font-size: 1.25em;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid rgb(148 163 184 / 0.25);
+}
+
+.qa-markdown h2 {
+  font-size: 1.125em;
+}
+
+.qa-markdown h3 {
+  font-size: 1.02em;
+}
+
+.qa-markdown hr {
+  border: 0;
+  border-top: 1px solid rgb(148 163 184 / 0.3);
+  margin: 0.9rem 0;
+}
+
+.qa-markdown .contains-task-list {
+  list-style-type: none;
+  padding-left: 0.25rem;
+}
+
+.qa-markdown input[type="checkbox"] {
+  margin-right: 0.45rem;
+  accent-color: #10b981;
 }

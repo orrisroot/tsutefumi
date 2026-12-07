@@ -1,7 +1,11 @@
 export type {
   AppMeta,
+  FormatStreamEvent,
+  FormatStreamRequest,
+  FormatStreamResult,
   LanguageOption,
   LLMProvider,
+  MarkdownFormatTemplate,
   ModelInfo,
   QAPastMessage,
   QAStreamEvent,

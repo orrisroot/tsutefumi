@@ -2,7 +2,14 @@
 
 import type { TokenUsage } from "./llmClient.ts";
 
-export type TelemetryRouteKind = "translate" | "qa" | "models" | "meta" | "health" | "other";
+export type TelemetryRouteKind =
+  | "translate"
+  | "qa"
+  | "format"
+  | "models"
+  | "meta"
+  | "health"
+  | "other";
 export type StreamOutcome = "completed" | "aborted" | "error" | "empty";
 export type ProviderHealthStatus = "healthy" | "degraded" | "unhealthy" | "unknown";
 
@@ -244,6 +251,7 @@ export class TelemetryCollector {
   private readonly routeCounts: Record<TelemetryRouteKind, number> = {
     translate: 0,
     qa: 0,
+    format: 0,
     models: 0,
     meta: 0,
     health: 0,

@@ -398,6 +398,77 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     expect(longBody.question?.[0]).toContain("1000");
   });
 
+  it("streams AI Markdown formatting and validates format template inputs", async () => {
+    const mockStream = vi.fn(async function* (): AsyncGenerator<StreamEvent> {
+      yield { kind: "reasoning", text: "Structuring headings." };
+      yield { kind: "content", text: "# リリース概要\n\n- 高速起動" };
+      yield { kind: "finish", finishReason: "stop" };
+    });
+
+    const app = createApp({
+      registry: { providers: TEST_PROVIDERS },
+      streamChatCompletion: mockStream,
+    });
+
+    const res = await app.request("/api/format/stream/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_text: "Fast startup.",
+        translated_text: "高速に起動します。",
+        source_lang: "en",
+        target_lang: "ja",
+        template: "document",
+        custom_instruction: "箇条書きを強調",
+        provider_id: "local-lm",
+        ui_lang: "ja",
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    const events = await parseSseResponse(res);
+    expect(events[0]?.type).toBe("start");
+    expect(events.at(-1)).toMatchObject({
+      type: "done",
+      result: {
+        provider_id: "local-lm",
+        formatted_text: "# リリース概要\n\n- 高速起動",
+        reasoning_text: "Structuring headings.",
+      },
+    });
+
+    // Rejects unsupported template
+    const badTemplateRes = await app.request("/api/format/stream/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        translated_text: "テスト",
+        source_lang: "en",
+        target_lang: "ja",
+        template: "unknown_style",
+      }),
+    });
+    expect(badTemplateRes.status).toBe(400);
+    const badTemplateBody = (await badTemplateRes.json()) as Record<string, string[]>;
+    expect(badTemplateBody).toHaveProperty("template");
+
+    // Requires source_text when template is bilingual
+    const missingSourceRes = await app.request("/api/format/stream/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_text: "   ",
+        translated_text: "テスト",
+        source_lang: "en",
+        target_lang: "ja",
+        template: "bilingual",
+      }),
+    });
+    expect(missingSourceRes.status).toBe(400);
+    const missingSourceBody = (await missingSourceRes.json()) as Record<string, string[]>;
+    expect(missingSourceBody).toHaveProperty("source_text");
+  });
+
   it("parses upstream SSE chat completion streams end-to-end", async () => {
     const encoder = new TextEncoder();
     const sseChunks = [

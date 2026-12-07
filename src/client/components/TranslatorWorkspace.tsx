@@ -4,6 +4,7 @@ import {
   Check,
   ClipboardPaste,
   Copy,
+  Download,
   FileText,
   Languages,
   Loader2,
@@ -89,6 +90,7 @@ interface TranslatorWorkspaceProps {
   onApplyCustomInstruction: () => void;
   onToggleFavorite: () => void;
   onFocusQA: () => void;
+  onOpenSaveModal: () => void;
   onAskSelection: (question: string) => void;
   onPrefillSelectionQA: (prefix: string) => void;
   onToggleBackTranslate: () => void;
@@ -155,6 +157,7 @@ export function TranslatorWorkspace({
   onApplyCustomInstruction,
   onToggleFavorite,
   onFocusQA,
+  onOpenSaveModal,
   onAskSelection,
   onPrefillSelectionQA,
   onToggleBackTranslate,
@@ -866,6 +869,16 @@ export function TranslatorWorkspace({
                       >
                         <MessageSquareText className="h-3.5 w-3.5" />
                         <span>{w.qaButton}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={onOpenSaveModal}
+                        title={w.saveButtonTitle}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50/80 px-2.5 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-800/80 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>{w.saveButton}</span>
                       </button>
 
                       <button

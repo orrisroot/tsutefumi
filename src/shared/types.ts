@@ -95,3 +95,33 @@ export type QAStreamEvent =
   | { type: "content"; delta: string }
   | { type: "done"; result: QAStreamResult }
   | { type: "error"; message: string };
+
+export type MarkdownFormatTemplate = "document" | "summary_bullets" | "bilingual" | "notes";
+
+export interface FormatStreamRequest {
+  source_text?: string;
+  translated_text: string;
+  source_lang: string;
+  target_lang: string;
+  template: MarkdownFormatTemplate;
+  custom_instruction?: string;
+  provider_id?: string | null;
+  model?: string;
+  ui_lang?: string;
+}
+
+export interface FormatStreamResult {
+  provider_id: string;
+  provider_name: string;
+  model_name: string;
+  formatted_text: string;
+  reasoning_text: string;
+}
+
+export type FormatStreamEvent =
+  | { type: "start"; provider_id: string; provider_name: string; model: string }
+  | { type: "reasoning"; delta: string }
+  | { type: "promote_to_reasoning"; delta: string }
+  | { type: "content"; delta: string }
+  | { type: "done"; result: FormatStreamResult }
+  | { type: "error"; message: string };

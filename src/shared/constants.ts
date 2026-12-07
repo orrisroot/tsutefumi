@@ -1,4 +1,4 @@
-import type { AppMeta, LanguageOption, TonePreset } from "./types.ts";
+import type { AppMeta, LanguageOption, MarkdownFormatTemplate, TonePreset } from "./types.ts";
 
 export const SOURCE_LANGUAGES: LanguageOption[] = [
   { code: "auto", label: "Auto Detect", native_label: "Auto Detect" },
@@ -72,6 +72,15 @@ export const VALID_TONES: ReadonlySet<string> = new Set([
   "custom",
 ]);
 
+export const MARKDOWN_FORMAT_TEMPLATES: readonly MarkdownFormatTemplate[] = [
+  "document",
+  "summary_bullets",
+  "bilingual",
+  "notes",
+];
+
+export const VALID_FORMAT_TEMPLATES: ReadonlySet<string> = new Set(MARKDOWN_FORMAT_TEMPLATES);
+
 export const QUICK_QA_SUGGESTIONS: string[] = [
   "Explain the nuances and key phrasing choices in this translation.",
   "Suggest three alternative phrasings with different levels of formality or nuance.",
@@ -82,6 +91,7 @@ export const QUICK_QA_SUGGESTIONS: string[] = [
 export const MAX_SOURCE_TEXT_CHARS = 20000;
 export const MAX_TRANSLATED_TEXT_CHARS = 30000;
 export const MAX_CUSTOM_INSTRUCTION_CHARS = 1000;
+export const MAX_FORMAT_INSTRUCTION_CHARS = 1000;
 export const MAX_QA_QUESTION_CHARS = 1000;
 export const MAX_QA_PAST_MESSAGE_CHARS = 8000;
 export const MAX_QA_CONTEXT_MESSAGES = 12;

@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Download,
   MessageSquareText,
   SendHorizontal,
   Sparkles,
@@ -10,29 +11,16 @@ import {
   Trash2,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { MAX_QA_QUESTION_CHARS } from "../../shared/constants.ts";
 import { interpolate, useI18n } from "../i18n";
 import type { QAMessage } from "../types";
+import {
+  downloadMarkdownFile,
+  suggestMarkdownFilename,
+  unwrapOuterMarkdownFence,
+} from "../utils/markdownSave";
+import { MarkdownPreview } from "./MarkdownPreview";
 import { ThinkingDisclosure } from "./ThinkingDisclosure";
-
-// Block Markdown <img> tags to prevent external image data exfiltration from LLM output.
-const DISALLOWED_MARKDOWN_ELEMENTS = ["img"];
-
-const MARKDOWN_COMPONENTS: Components = {
-  a: ({ href, children, ...props }) => (
-    <a
-      {...props}
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="text-teal-700 underline underline-offset-2 hover:text-teal-900 dark:text-teal-400 dark:hover:text-teal-300"
-    >
-      {children}
-    </a>
-  ),
-};
 
 interface QAPanelProps {
   historyId: string | null;
@@ -66,6 +54,7 @@ export function QAPanel({
   const [question, setQuestion] = useState("");
   const [expanded, setExpanded] = useState(true);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [savedId, setSavedId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const lastDraftIdRef = useRef<number | null>(null);
   const { messages: i18nMessages, formatNumber } = useI18n();
@@ -115,6 +104,14 @@ export function QAPanel({
     } catch {
       // ignore clipboard errors
     }
+  };
+
+  const handleSaveMarkdown = (id: string, text: string) => {
+    const clean = unwrapOuterMarkdownFence(text);
+    const filename = suggestMarkdownFilename(clean, "tsutefumi-qa");
+    downloadMarkdownFile(`${clean}\n`, filename);
+    setSavedId(id);
+    window.setTimeout(() => setSavedId((curr) => (curr === id ? null : curr)), 1800);
   };
 
   const exchangeCount = Math.ceil(messages.length / 2);
@@ -219,36 +216,50 @@ export function QAPanel({
                           {msg.reasoning_text && (
                             <ThinkingDisclosure reasoning={msg.reasoning_text} compact />
                           )}
-                          <div className="qa-markdown text-sm">
-                            <ReactMarkdown
-                              remarkPlugins={[remarkGfm]}
-                              disallowedElements={DISALLOWED_MARKDOWN_ELEMENTS}
-                              components={MARKDOWN_COMPONENTS}
-                            >
-                              {msg.content}
-                            </ReactMarkdown>
-                          </div>
-                          <div className="mt-2 flex items-center justify-between border-t border-slate-100 pt-2 text-[11px] text-slate-400 dark:border-slate-800">
-                            <span>{msg.model_name}</span>
-                            <button
-                              type="button"
-                              onClick={() => handleCopy(msg.id, msg.content)}
-                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                            >
-                              {copiedId === msg.id ? (
-                                <>
-                                  <Check className="h-3 w-3 text-teal-500" />
-                                  <span className="text-teal-600 dark:text-teal-400">
-                                    {w.copied}
-                                  </span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="h-3 w-3" />
-                                  <span>{w.copy}</span>
-                                </>
-                              )}
-                            </button>
+                          <MarkdownPreview content={msg.content} className="text-sm" />
+                          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[11px] text-slate-400 dark:border-slate-800">
+                            <span className="truncate">{msg.model_name}</span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleSaveMarkdown(msg.id, msg.content)}
+                                title={qa.saveMdTitle}
+                                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                              >
+                                {savedId === msg.id ? (
+                                  <>
+                                    <Check className="h-3 w-3 text-teal-500" />
+                                    <span className="text-teal-600 dark:text-teal-400">
+                                      {qa.savedMdButton}
+                                    </span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Download className="h-3 w-3" />
+                                    <span>{qa.saveMdButton}</span>
+                                  </>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(msg.id, msg.content)}
+                                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                              >
+                                {copiedId === msg.id ? (
+                                  <>
+                                    <Check className="h-3 w-3 text-teal-500" />
+                                    <span className="text-teal-600 dark:text-teal-400">
+                                      {w.copied}
+                                    </span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="h-3 w-3" />
+                                    <span>{w.copy}</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -264,15 +275,9 @@ export function QAPanel({
                           compact
                         />
                         {streamingAnswer ? (
-                          <div className="qa-markdown text-sm">
-                            <ReactMarkdown
-                              remarkPlugins={[remarkGfm]}
-                              disallowedElements={DISALLOWED_MARKDOWN_ELEMENTS}
-                              components={MARKDOWN_COMPONENTS}
-                            >
-                              {streamingAnswer}
-                            </ReactMarkdown>
-                            <span className="inline-block h-4 w-1.5 animate-pulse rounded-xs bg-emerald-500 align-middle" />
+                          <div>
+                            <MarkdownPreview content={streamingAnswer} className="text-sm" />
+                            <span className="mt-1 inline-block h-4 w-1.5 animate-pulse rounded-xs bg-emerald-500 align-middle" />
                           </div>
                         ) : !streamingReasoning ? (
                           <div className="flex items-center gap-2 text-xs text-slate-400">
