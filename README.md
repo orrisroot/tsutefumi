@@ -1,8 +1,22 @@
-# TsuteFumi
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/logo-light.svg" />
+    <img alt="TsuteFumi — Translation with Context &amp; Nuance" src="./docs/assets/logo-light.svg" width="520" />
+  </picture>
+</div>
 
 **TsuteFumi** is a web-based contextual translation workspace powered by **backend-managed, OpenAI-compatible LLM providers**. It provides bidirectional streaming translation, structured document translation (`.md`, `.txt`, `.docx`, `.pdf`, `.srt`), auxiliary back-translation, tone and style customization, Markdown saving and AI-assisted formatting, scoped follow-up Q&A with inline selection actions, browser text-to-speech, reasoning-model output separation, frontend UI internationalization, and browser-persisted translation history (IndexedDB) with export support.
 
 A single **Node.js 26 + Hono** server process serves the compiled frontend SPA at `/` and the backend API at `/api/*` on the same hostname and port. Both the frontend (`dist/client/`) and backend (`dist/server/index.mjs`) are bundled at build time, so production deployments need only `dist/` and `providers.json`.
+
+## Screenshots
+
+|                                  Light Mode                                   |                                  Dark Mode                                  |
+| :---------------------------------------------------------------------------: | :-------------------------------------------------------------------------: |
+| ![TsuteFumi main workspace in light mode](./docs/assets/screenshot-light.png) | ![TsuteFumi main workspace in dark mode](./docs/assets/screenshot-dark.png) |
+
+_Main workspace (shown in Japanese UI) featuring two-pane contextual translation, back-translation verification, tone presets with custom instructions, scoped follow-up Q&A, and local browser history._
 
 ## Features
 
