@@ -42,13 +42,17 @@ import {
 import { ProviderRateLimitGuard, type RateLimitBlock } from "../services/providerRateLimitGuard.ts";
 import {
   getProvider,
+  isOpaqueModelId,
   loadProviders,
   type ModelRequestSettings,
   type ProviderConfig,
   type ProviderRegistryOptions,
   ProviderResolutionError,
+  type ResolvedProviderModel,
   resolveProviderAndModel,
+  toPublicMetricsModelName,
   toPublicModelId,
+  toPublicModelLabel,
   toPublicProvider,
 } from "../services/providerRegistry.ts";
 import {
@@ -240,17 +244,24 @@ function buildRateLimitMessage(provider: ProviderConfig, block: RateLimitBlock):
   return `Provider "${provider.name}" is temporarily rate-limited. Please try again in ${block.retryAfterSeconds} seconds.`;
 }
 
-function redactRealModelId(text: string, realModelId: string, publicModelId: string): string {
-  if (!realModelId || realModelId === publicModelId) {
+function redactRealModelId(text: string, realModelId: string, replacement: string): string {
+  if (!realModelId || realModelId === replacement) {
     return text;
   }
-  return text.split(realModelId).join(publicModelId);
+  return text.split(realModelId).join(replacement);
 }
 
-function redactProviderModelIds(provider: ProviderConfig, text: string): string {
+function redactProviderModelIds(
+  provider: ProviderConfig,
+  text: string,
+  skipRealModelId?: string,
+): string {
   let redacted = text;
-  for (const realModelId of provider.models) {
-    redacted = redactRealModelId(redacted, realModelId, toPublicModelId(provider, realModelId));
+  const realModelIds = [...provider.models]
+    .filter((realModelId) => realModelId && realModelId !== skipRealModelId)
+    .sort((a, b) => b.length - a.length);
+  for (const realModelId of realModelIds) {
+    redacted = redactRealModelId(redacted, realModelId, toPublicModelLabel(provider, realModelId));
   }
   return redacted;
 }
@@ -479,27 +490,21 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
   const resolveStreamProviderAndModel = async (
     providerId: string,
     requestedModel: string,
-  ): Promise<{
-    provider: ProviderConfig;
-    model: string;
-    publicModel: string;
-    settings: ModelRequestSettings;
-  }> => {
+  ): Promise<ResolvedProviderModel> => {
     const candidate = getProvider(deps.registry, providerId || null);
     let discoveredIds: ReadonlySet<string> | null = null;
 
     if (candidate?.discoverModels) {
       discoveredIds = getCachedDiscoveredModels(candidate);
       const trimmedModel = requestedModel.trim();
-      const isStaticOrDefault =
+      const shouldSkipDiscovery =
         !trimmedModel ||
-        trimmedModel === candidate.defaultAlias ||
-        trimmedModel === candidate.defaultModel ||
-        candidate.models.includes(trimmedModel) ||
+        !isOpaqueModelId(trimmedModel) ||
+        trimmedModel === candidate.defaultPublicModelId ||
         candidate.modelVariants.some((variant) => variant.publicModelId === trimmedModel);
 
       // Lazily populate discovered model allowlist with singleflight deduplication
-      if (!discoveredIds && !isStaticOrDefault) {
+      if (!discoveredIds && !shouldSkipDiscovery) {
         const discovered = await discoverProviderModels(candidate, 15);
         discoveredIds = new Set(discovered.map((item) => item.id).filter(Boolean));
       }
@@ -530,12 +535,14 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
       let provider: ProviderConfig;
       let model: string;
       let publicModel: string;
+      let displayName: string;
       let modelSettings: ModelRequestSettings;
       try {
         ({
           provider,
           model,
           publicModel,
+          displayName,
           settings: modelSettings,
         } = await resolveStreamProviderAndModel(selection.providerId, selection.model));
       } catch (err) {
@@ -617,7 +624,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
               !recordOutcomeOnce({
                 providerId: provider.id,
                 providerName: provider.name,
-                model,
+                model: publicModel,
                 outcome: "aborted",
                 durationMs,
                 ttftMs,
@@ -645,7 +652,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
               type: "start",
               provider_id: provider.id,
               provider_name: provider.name,
-              model: publicModel,
+              model: displayName,
             });
 
             for await (const evt of streamChatFn({
@@ -681,7 +688,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
                   recordOutcomeOnce({
                     providerId: provider.id,
                     providerName: provider.name,
-                    model,
+                    model: publicModel,
                     outcome: "error",
                     durationMs,
                     ttftMs,
@@ -742,7 +749,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
               recordOutcomeOnce({
                 providerId: provider.id,
                 providerName: provider.name,
-                model,
+                model: publicModel,
                 outcome: "empty",
                 durationMs,
                 ttftMs,
@@ -775,7 +782,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
             recordOutcomeOnce({
               providerId: provider.id,
               providerName: provider.name,
-              model,
+              model: publicModel,
               outcome: "completed",
               durationMs,
               ttftMs,
@@ -803,7 +810,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
             await sendEvent(
               spec.buildDoneEvent({
                 provider,
-                model: publicModel,
+                model: displayName,
                 content: outputText,
                 reasoning: reasoningText,
               }),
@@ -821,7 +828,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
             recordOutcomeOnce({
               providerId: provider.id,
               providerName: provider.name,
-              model,
+              model: publicModel,
               outcome: "error",
               durationMs,
               ttftMs,
@@ -829,8 +836,8 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
               reportedUsage,
             });
             if (err instanceof LLMClientError) {
-              let message = redactRealModelId(err.message, model, publicModel);
-              message = redactProviderModelIds(provider, message);
+              let message = redactRealModelId(err.message, model, displayName);
+              message = redactProviderModelIds(provider, message, model);
               if (err.statusCode === 429) {
                 const block = rateLimitGuard.record(provider, err.retryAfterSeconds);
                 if (block) {
@@ -916,15 +923,15 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
         continue;
       }
       const aliasedModels: typeof providerSnapshot.models = {};
-      for (const [realModelId, stats] of Object.entries(providerSnapshot.models)) {
-        const publicModelId = toPublicModelId(config, realModelId);
-        const existing = aliasedModels[publicModelId];
+      for (const [recordedModelKey, stats] of Object.entries(providerSnapshot.models)) {
+        const publicModelName = toPublicMetricsModelName(config, recordedModelKey);
+        const existing = aliasedModels[publicModelName];
         if (existing) {
           existing.requests += stats.requests;
           existing.reported_tokens += stats.reported_tokens;
           existing.estimated_tokens += stats.estimated_tokens;
         } else {
-          aliasedModels[publicModelId] = { ...stats };
+          aliasedModels[publicModelName] = { ...stats };
         }
       }
       providerSnapshot.models = aliasedModels;
@@ -960,6 +967,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
 
     const staticModels: ModelInfo[] = provider.modelVariants.map((variant) => ({
       id: variant.publicModelId,
+      name: variant.displayName,
       owned_by: "",
     }));
     if (!provider.discoverModels) {
@@ -997,10 +1005,14 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
     );
     const publicDiscovered: ModelInfo[] = discovered
       .filter((item) => !configuredRealModels.has(item.id) && !configuredPublicModels.has(item.id))
-      .map((item) => ({
-        id: toPublicModelId(provider, item.id),
-        owned_by: item.owned_by,
-      }));
+      .map((item) => {
+        const publicId = toPublicModelId(provider, item.id);
+        return {
+          id: publicId,
+          name: publicId,
+          owned_by: item.owned_by,
+        };
+      });
 
     const merged: ModelInfo[] = [];
     const seen = new Set<string>();

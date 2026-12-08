@@ -7,6 +7,7 @@ import {
   loadProviders,
   parseProviderEntries,
   resolveProviderAndModel,
+  toPublicMetricsModelName,
   toPublicModelId,
   toPublicProvider,
 } from "../services/providerRegistry.ts";
@@ -17,58 +18,62 @@ describe("providerRegistry", () => {
   });
 
   it("normalizes base_url, filters invalid/disabled entries, and guarantees one default", () => {
-    const providers = parseProviderEntries([
-      {
-        id: "disabled",
-        name: "Disabled",
-        base_url: "http://127.0.0.1:11434/v1",
-        enabled: false,
-      },
-      {
-        id: "bad-proto",
-        name: "Bad Protocol",
-        base_url: "file:///etc/passwd",
-      },
-      {
-        id: "cred-url",
-        name: "Embedded Creds",
-        base_url: "https://user:secret@llm.internal/v1",
-      },
-      {
-        id: "query-url",
-        name: "Query String",
-        base_url: "https://llm.internal/v1?api_key=leak",
-      },
-      {
-        id: "lm",
-        name: "LM Studio",
-        base_url: "http://localhost:1234/v1/chat/completions/",
-        models: ["model-a"],
-        default_model: "model-default",
-        extra_headers: {
-          "X-Valid": "ok",
-          "X-Bad\r\nHeader": "nope",
-          "X-Injected": "val\r\nEvil: 1",
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const providers = parseProviderEntries([
+        {
+          id: "disabled",
+          name: "Disabled",
+          base_url: "http://127.0.0.1:11434/v1",
+          enabled: false,
         },
-      },
-      {
-        id: "vllm",
-        name: "vLLM",
-        base_url: "https://llm.internal/v1/models",
-        is_default: true,
-      },
-    ]);
+        {
+          id: "bad-proto",
+          name: "Bad Protocol",
+          base_url: "file:///etc/passwd",
+        },
+        {
+          id: "cred-url",
+          name: "Embedded Creds",
+          base_url: "https://user:secret@llm.internal/v1",
+        },
+        {
+          id: "query-url",
+          name: "Query String",
+          base_url: "https://llm.internal/v1?api_key=leak",
+        },
+        {
+          id: "lm",
+          name: "LM Studio",
+          base_url: "http://localhost:1234/v1/chat/completions/",
+          models: ["model-a"],
+          extra_headers: {
+            "X-Valid": "ok",
+            "X-Bad\r\nHeader": "nope",
+            "X-Injected": "val\r\nEvil: 1",
+          },
+        },
+        {
+          id: "vllm",
+          name: "vLLM",
+          base_url: "https://llm.internal/v1/models",
+          is_default: true,
+        },
+      ]);
 
-    expect(providers.map((p) => p.id)).toEqual(["lm", "vllm"]);
-    expect(providers[0]?.baseUrl).toBe("http://localhost:1234/v1");
-    expect(providers[0]?.extraHeaders).toEqual({ "X-Valid": "ok" });
-    expect(providers[0]?.models).toEqual(["model-a"]);
-    expect(providers[0]?.defaultModel).toBe("model-a");
-    expect(providers[0]?.defaultAlias).toBe("model-a");
-    expect(providers[0]?.discoverModels).toBe(false);
-    expect(providers[0]?.isDefault).toBe(false);
-    expect(providers[1]?.baseUrl).toBe("https://llm.internal/v1");
-    expect(providers[1]?.isDefault).toBe(true);
+      expect(providers.map((p) => p.id)).toEqual(["lm", "vllm"]);
+      expect(providers[0]?.baseUrl).toBe("http://localhost:1234/v1");
+      expect(providers[0]?.extraHeaders).toEqual({ "X-Valid": "ok" });
+      expect(providers[0]?.models).toEqual(["model-a"]);
+      expect(providers[0]?.defaultModel).toBe("model-a");
+      expect(providers[0]?.defaultPublicModelId).toMatch(/^m_[0-9a-f]{16}$/);
+      expect(providers[0]?.discoverModels).toBe(false);
+      expect(providers[0]?.isDefault).toBe(false);
+      expect(providers[1]?.baseUrl).toBe("https://llm.internal/v1");
+      expect(providers[1]?.isDefault).toBe(true);
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   it("parses per-model reasoning_effort and extra_body settings", () => {
@@ -77,7 +82,6 @@ describe("providerRegistry", () => {
         id: "per-model",
         name: "Per Model",
         base_url: "https://llm.example/v1",
-        default_model: "model-a",
         models: [
           {
             id: "model-a",
@@ -120,18 +124,23 @@ describe("providerRegistry", () => {
     const publicProvider = toPublicProvider(provider);
     expect(publicProvider).not.toHaveProperty("modelSettings");
     expect(JSON.stringify(publicProvider)).not.toContain("reasoning");
+    expect(JSON.stringify(publicProvider)).not.toContain("model-a");
+    expect(JSON.stringify(publicProvider)).not.toContain("model-c");
   });
 
-  it("hides real model IDs behind explicit aliases and generated opaque IDs", () => {
+  it("always hides real model IDs behind opaque IDs and exposes configured display names", () => {
     const raw = [
       {
-        id: "hidden",
-        name: "Hidden",
+        id: "always-hidden",
+        name: "Always Hidden",
         base_url: "https://llm.example/v1",
         api_key: "sk-hidden-test",
-        default_model: "real-default",
-        hide_model_ids: true,
-        models: [{ id: "real-default", alias: "standard" }, { id: "real-other" }],
+        hide_model_ids: false,
+        models: [
+          { id: "real-default", name: "Standard", default: true },
+          { id: "real-other" },
+          { id: "real-same-name", name: "real-same-name" },
+        ],
         discover_models: false,
       },
     ];
@@ -140,90 +149,72 @@ describe("providerRegistry", () => {
     expect(provider).toBeDefined();
     if (!provider) return;
 
-    expect(provider.hideModelIds).toBe(true);
-    expect(
-      provider.modelVariants.find((variant) => variant.realModelId === "real-default")
-        ?.publicModelId,
-    ).toBe("standard");
-
-    const generated = toPublicModelId(provider, "real-other");
-    expect(generated).toMatch(/^m_[0-9a-f]{16}$/);
-    expect(toPublicModelId(provider, "real-other")).toBe(generated);
+    const defaultId = toPublicModelId(provider, "real-default");
+    const otherId = toPublicModelId(provider, "real-other");
+    const sameNameId = toPublicModelId(provider, "real-same-name");
+    expect(defaultId).toMatch(/^m_[0-9a-f]{16}$/);
+    expect(otherId).toMatch(/^m_[0-9a-f]{16}$/);
+    expect(sameNameId).toMatch(/^m_[0-9a-f]{16}$/);
+    expect(new Set([defaultId, otherId, sameNameId]).size).toBe(3);
+    expect(toPublicModelId(provider, "real-other")).toBe(otherId);
 
     const publicProvider = toPublicProvider(provider);
-    expect(publicProvider.default_model).toBe("standard");
-    expect(publicProvider.models.map((m) => m.id)).toEqual(["standard", generated]);
+    expect(publicProvider.default_model).toBe(defaultId);
+    expect(publicProvider.models).toEqual([
+      { id: defaultId, name: "Standard", owned_by: "" },
+      { id: otherId, name: otherId, owned_by: "" },
+      { id: sameNameId, name: sameNameId, owned_by: "" },
+    ]);
     expect(JSON.stringify(publicProvider)).not.toContain("real-default");
     expect(JSON.stringify(publicProvider)).not.toContain("real-other");
+    expect(JSON.stringify(publicProvider)).not.toContain("real-same-name");
+
+    expect(
+      resolveProviderAndModel({ providers: raw }, "always-hidden", defaultId, null),
+    ).toMatchObject({
+      model: "real-default",
+      publicModel: defaultId,
+      displayName: "Standard",
+    });
+    expect(
+      resolveProviderAndModel({ providers: raw }, "always-hidden", otherId, null),
+    ).toMatchObject({
+      model: "real-other",
+      publicModel: otherId,
+      displayName: otherId,
+    });
+    expect(() =>
+      resolveProviderAndModel({ providers: raw }, "always-hidden", "real-default", null),
+    ).toThrow(/not allowed/);
+    expect(() =>
+      resolveProviderAndModel({ providers: raw }, "always-hidden", "real-other", null),
+    ).toThrow(/not allowed/);
   });
 
-  it("resolves aliases and generated IDs while rejecting real IDs when hiding is enabled", () => {
-    const raw = [
-      {
-        id: "hidden",
-        name: "Hidden",
-        base_url: "https://llm.example/v1",
-        api_key: "sk-hidden-test",
-        default_model: "real-default",
-        hide_model_ids: true,
-        models: [{ id: "real-default", alias: "standard" }, { id: "real-other" }],
-        discover_models: false,
-      },
-    ];
-    const providers = parseProviderEntries(raw);
-    const provider = providers[0];
-    expect(provider).toBeDefined();
-    if (!provider) return;
-    const generated = toPublicModelId(provider, "real-other");
-
-    expect(resolveProviderAndModel({ providers: raw }, "hidden", "standard", null).model).toBe(
-      "real-default",
-    );
-    expect(resolveProviderAndModel({ providers: raw }, "hidden", generated, null).model).toBe(
-      "real-other",
-    );
-    expect(() => resolveProviderAndModel({ providers: raw }, "hidden", "real-other", null)).toThrow(
-      /not allowed/,
-    );
-  });
-
-  it("uses aliases selectively when hide_model_ids is disabled", () => {
-    const raw = [
-      {
-        id: "partial",
-        name: "Partial",
-        base_url: "https://llm.example/v1",
-        models: [{ id: "real-a", alias: "label-a" }, "real-b"],
-        discover_models: false,
-      },
-    ];
-    const providers = parseProviderEntries(raw);
-    const provider = providers[0];
-    expect(provider).toBeDefined();
-    if (!provider) return;
-
-    expect(toPublicProvider(provider).models.map((m) => m.id)).toEqual(["label-a", "real-b"]);
-    expect(resolveProviderAndModel({ providers: raw }, "partial", "label-a", null).model).toBe(
-      "real-a",
-    );
-    expect(resolveProviderAndModel({ providers: raw }, "partial", "real-a", null).model).toBe(
-      "real-a",
-    );
-  });
-
-  it("supports multiple public variants for the same real model", () => {
+  it("supports nested variants with combined display names, inherited settings, and default flag", () => {
     const raw = [
       {
         id: "variant-provider",
         name: "Variants",
         base_url: "https://llm.example/v1",
         api_key: "sk-variant-test",
-        default_model: "qwen4-35b-a3b",
-        default_alias: "standard-high",
-        hide_model_ids: true,
         models: [
-          { id: "qwen4-35b-a3b", alias: "standard-low", reasoning_effort: "low" },
-          { id: "qwen4-35b-a3b", alias: "standard-high", reasoning_effort: "high" },
+          {
+            id: "qwen4-35b-a3b",
+            name: "Standard",
+            reasoning_effort: "medium",
+            extra_body: { verbosity: "low" },
+            variants: [
+              { name: "Off", reasoning_effort: null },
+              { name: "Fast", reasoning_effort: "low" },
+              {
+                name: "Deep",
+                reasoning_effort: "high",
+                extra_body: { enable_thinking: true },
+                default: true,
+              },
+            ],
+          },
         ],
         discover_models: false,
       },
@@ -234,87 +225,235 @@ describe("providerRegistry", () => {
     if (!provider) return;
 
     expect(provider.models).toEqual(["qwen4-35b-a3b"]);
-    expect(provider.defaultAlias).toBe("standard-high");
-    expect(provider.modelVariants).toEqual([
-      {
-        realModelId: "qwen4-35b-a3b",
-        publicModelId: "standard-low",
-        settings: { reasoningEffort: "low" },
+    expect(provider.modelVariants).toHaveLength(3);
+
+    const [off, fast, deep] = provider.modelVariants;
+    expect(off).toMatchObject({
+      realModelId: "qwen4-35b-a3b",
+      displayName: "Standard (Off)",
+      modelDisplayName: "Standard",
+      settings: { extraBody: { verbosity: "low" } },
+    });
+    expect(off?.settings.reasoningEffort).toBeUndefined();
+    expect(fast).toMatchObject({
+      realModelId: "qwen4-35b-a3b",
+      displayName: "Standard (Fast)",
+      modelDisplayName: "Standard",
+      settings: { reasoningEffort: "low", extraBody: { verbosity: "low" } },
+    });
+    expect(deep).toMatchObject({
+      realModelId: "qwen4-35b-a3b",
+      displayName: "Standard (Deep)",
+      modelDisplayName: "Standard",
+      settings: {
+        reasoningEffort: "high",
+        extraBody: { verbosity: "low", enable_thinking: true },
       },
-      {
-        realModelId: "qwen4-35b-a3b",
-        publicModelId: "standard-high",
-        settings: { reasoningEffort: "high" },
-      },
-    ]);
+    });
+
+    const ids = provider.modelVariants.map((v) => v.publicModelId);
+    for (const id of ids) {
+      expect(id).toMatch(/^m_[0-9a-f]{16}$/);
+    }
+    expect(new Set(ids).size).toBe(3);
+
+    expect(provider.defaultModel).toBe("qwen4-35b-a3b");
+    expect(provider.defaultPublicModelId).toBe(deep?.publicModelId);
 
     const publicProvider = toPublicProvider(provider);
-    expect(publicProvider.default_model).toBe("standard-high");
-    expect(publicProvider.models.map((m) => m.id)).toEqual(["standard-low", "standard-high"]);
+    expect(publicProvider.default_model).toBe(deep?.publicModelId);
+    expect(publicProvider.models.map((m) => m.name)).toEqual([
+      "Standard (Off)",
+      "Standard (Fast)",
+      "Standard (Deep)",
+    ]);
     expect(JSON.stringify(publicProvider)).not.toContain("qwen4-35b-a3b");
 
+    // Resolving omitted model selects the default variant
+    expect(resolveProviderAndModel({ providers: raw }, "variant-provider", "", null)).toMatchObject(
+      {
+        model: "qwen4-35b-a3b",
+        publicModel: deep?.publicModelId,
+        displayName: "Standard (Deep)",
+        settings: { reasoningEffort: "high" },
+      },
+    );
+
+    // Resolving each variant by its opaque ID
     expect(
-      resolveProviderAndModel({ providers: raw }, "variant-provider", "standard-low", null),
+      resolveProviderAndModel(
+        { providers: raw },
+        "variant-provider",
+        fast?.publicModelId ?? "",
+        null,
+      ),
     ).toMatchObject({
       model: "qwen4-35b-a3b",
-      publicModel: "standard-low",
+      publicModel: fast?.publicModelId,
+      displayName: "Standard (Fast)",
       settings: { reasoningEffort: "low" },
     });
-    expect(
-      resolveProviderAndModel({ providers: raw }, "variant-provider", "standard-high", null),
-    ).toMatchObject({
-      model: "qwen4-35b-a3b",
-      publicModel: "standard-high",
-      settings: { reasoningEffort: "high" },
-    });
+
+    // Real model ID is always rejected
     expect(() =>
       resolveProviderAndModel({ providers: raw }, "variant-provider", "qwen4-35b-a3b", null),
     ).toThrow(/not allowed/);
+
+    // Metrics mapping maps opaque IDs back to variant display names
+    expect(toPublicMetricsModelName(provider, fast?.publicModelId ?? "")).toBe("Standard (Fast)");
+    expect(toPublicMetricsModelName(provider, deep?.publicModelId ?? "")).toBe("Standard (Deep)");
+    expect(toPublicMetricsModelName(provider, "qwen4-35b-a3b")).toBe("Standard");
   });
 
-  it("does not expose a default_model that is absent from configured models", () => {
-    const providers = parseProviderEntries([
+  it("keeps variant opaque IDs stable when variant order or default flag changes", () => {
+    const baseModel = {
+      id: "reasoner-a",
+      name: "Reasoner",
+    };
+    const [first] = parseProviderEntries([
       {
-        id: "bad-default",
-        name: "Bad Default",
+        id: "stable",
+        name: "Stable",
         base_url: "https://llm.example/v1",
-        default_model: "missing-model",
-        models: [{ id: "real-a", alias: "a" }],
-        discover_models: false,
+        api_key: "sk-stable",
+        models: [
+          {
+            ...baseModel,
+            variants: [
+              { name: "Fast", reasoning_effort: "low", default: true },
+              { name: "Deep", reasoning_effort: "high" },
+            ],
+          },
+        ],
       },
     ]);
-    const provider = providers[0];
-    expect(provider).toBeDefined();
-    if (!provider) return;
+    const [reordered] = parseProviderEntries([
+      {
+        id: "stable",
+        name: "Stable",
+        base_url: "https://llm.example/v1",
+        api_key: "sk-stable",
+        models: [
+          {
+            ...baseModel,
+            variants: [
+              { name: "Deep", reasoning_effort: "high", default: true },
+              { name: "Fast", reasoning_effort: "low" },
+            ],
+          },
+        ],
+      },
+    ]);
 
-    expect(provider.models).toEqual(["real-a"]);
-    expect(provider.modelVariants.map((variant) => variant.publicModelId)).toEqual(["a"]);
-    expect(provider.defaultModel).toBe("real-a");
-    expect(provider.defaultAlias).toBe("a");
-    expect(toPublicProvider(provider).models.map((model) => model.id)).toEqual(["a"]);
-    expect(JSON.stringify(toPublicProvider(provider))).not.toContain("missing-model");
+    const firstByName = new Map(first?.modelVariants.map((v) => [v.displayName, v.publicModelId]));
+    const reorderedByName = new Map(
+      reordered?.modelVariants.map((v) => [v.displayName, v.publicModelId]),
+    );
+    expect(reorderedByName.get("Reasoner (Fast)")).toBe(firstByName.get("Reasoner (Fast)"));
+    expect(reorderedByName.get("Reasoner (Deep)")).toBe(firstByName.get("Reasoner (Deep)"));
   });
 
-  it("accepts a public alias in default_model", () => {
-    const providers = parseProviderEntries([
+  it("hides real model IDs for unnamed models with variants", () => {
+    const raw = [
       {
-        id: "alias-default",
-        name: "Alias Default",
+        id: "unnamed-variants",
+        name: "Unnamed Variants",
         base_url: "https://llm.example/v1",
-        default_model: "a",
+        api_key: "sk-hidden",
         models: [
-          { id: "real-a", alias: "a" },
-          { id: "real-a", alias: "b" },
+          {
+            id: "secret-model",
+            variants: [{ reasoning_effort: "low" }, { reasoning_effort: "high", default: true }],
+          },
         ],
         discover_models: false,
       },
-    ]);
-    const provider = providers[0];
+    ];
+    const [provider] = parseProviderEntries(raw);
     expect(provider).toBeDefined();
     if (!provider) return;
 
-    expect(provider.defaultModel).toBe("real-a");
-    expect(provider.defaultAlias).toBe("a");
+    const publicProvider = toPublicProvider(provider);
+    expect(JSON.stringify(publicProvider)).not.toContain("secret-model");
+    expect(publicProvider.models.map((m) => m.name)).toEqual([
+      expect.stringMatching(/^m_[0-9a-f]{16} \(low\)$/),
+      expect.stringMatching(/^m_[0-9a-f]{16} \(high\)$/),
+    ]);
+    expect(publicProvider.default_model).toBe(publicProvider.models[1]?.id);
+    expect(() =>
+      resolveProviderAndModel({ providers: raw }, "unnamed-variants", "secret-model", null),
+    ).toThrow(/not allowed/);
+  });
+
+  it("supports model-level default flag, skips duplicate top-level IDs, and ignores legacy default_model", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const providers = parseProviderEntries([
+        {
+          id: "model-default",
+          name: "Model Default",
+          base_url: "https://llm.example/v1",
+          models: [
+            { id: "real-a", name: "First" },
+            {
+              id: "real-b",
+              name: "Second",
+              default: true,
+              variants: [
+                { name: "Fast", reasoning_effort: "low" },
+                { name: "Deep", reasoning_effort: "high" },
+              ],
+            },
+            { id: "real-a", name: "Duplicate Ignored" },
+          ],
+          discover_models: false,
+        },
+        {
+          id: "ignored-legacy-default",
+          name: "Ignored Legacy Default",
+          base_url: "https://llm.example/v1",
+          default_model: "legacy-only-model",
+          models: [{ id: "real-a", name: "Alpha" }],
+          discover_models: false,
+        },
+        {
+          id: "discover-only",
+          name: "Discover Only",
+          base_url: "https://llm.example/v1",
+          default_model: "legacy-only-model",
+          models: [],
+          discover_models: true,
+        },
+      ]);
+
+      const firstProvider = providers[0];
+      expect(firstProvider?.models).toEqual(["real-a", "real-b"]);
+      expect(firstProvider?.modelVariants.map((v) => v.displayName)).toEqual([
+        "First",
+        "Second (Fast)",
+        "Second (Deep)",
+      ]);
+      expect(firstProvider?.defaultModel).toBe("real-b");
+      expect(firstProvider?.defaultPublicModelId).toBe(
+        firstProvider?.modelVariants[1]?.publicModelId,
+      );
+
+      const secondProvider = providers[1];
+      expect(secondProvider?.models).toEqual(["real-a"]);
+      expect(secondProvider?.defaultModel).toBe("real-a");
+      expect(secondProvider?.modelVariants.map((v) => v.displayName)).toEqual(["Alpha"]);
+      expect(JSON.stringify(secondProvider ? toPublicProvider(secondProvider) : {})).not.toContain(
+        "legacy-only-model",
+      );
+
+      const thirdProvider = providers[2];
+      expect(thirdProvider?.models).toEqual([]);
+      expect(thirdProvider?.modelVariants).toEqual([]);
+      expect(thirdProvider?.defaultModel).toBe("");
+      expect(thirdProvider?.defaultPublicModelId).toBe("");
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   it("parses and clamps rate_limit_cooldown_seconds", () => {

@@ -36,7 +36,7 @@ A single **Node.js 26 + Hono** server process serves the compiled frontend SPA a
   - Provider endpoints (`base_url`), API keys, and custom HTTP headers are configured exclusively on the backend via `providers.json` (or `LLM_PROVIDERS_FILE` / `LLM_PROVIDERS_JSON`) and are never exposed to frontend clients.
   - Changes to `providers.json` hot-reload automatically without restarting the server.
   - Upstream HTTP `429` responses trigger a per-provider cooldown (honouring `Retry-After` when present) so a rate-limited free-tier provider is skipped temporarily instead of being hammered by every request.
-  - Optional model aliases and `hide_model_ids` keep upstream model IDs on the backend; clients only receive configured aliases or generated opaque IDs.
+  - Real upstream model IDs always stay on the backend; clients receive display names (`name` / nested `variants`) paired with deterministic server-generated opaque IDs (`m_...`).
 - **Usage Telemetry & Structured Logging**
   - Emits structured NDJSON (or `pretty`) logs with `X-Request-Id` correlation, request latency, time-to-first-token (TTFT), provider health events, and token counts while redacting secrets and omitting user text.
   - Exposes optional in-memory metrics at `GET /api/metrics` (JSON or Prometheus exposition format via `?format=prometheus`) when `METRICS_ENABLED=true`, with optional Bearer token protection (`METRICS_AUTH_TOKEN`).
@@ -70,7 +70,6 @@ cp providers.example.json providers.json
     "description": "Local LM Studio OpenAI-compatible server",
     "base_url": "http://localhost:1234/v1",
     "api_key": "",
-    "default_model": "",
     "models": [],
     "discover_models": true,
     "temperature": 0.3,
@@ -87,7 +86,6 @@ cp providers.example.json providers.json
     "description": "Authenticated server with a curated model allowlist",
     "base_url": "http://192.168.1.100:8000/v1",
     "api_key": "sk-replace-with-your-api-key",
-    "default_model": "qwen3-32b",
     "models": ["qwen3-32b", "gemma-3-27b-it"],
     "discover_models": false,
     "temperature": 0.3,
@@ -103,35 +101,44 @@ cp providers.example.json providers.json
 
 Configuration notes:
 
-- Leave `models` empty with `"discover_models": true` to fetch models dynamically from the provider's `/v1/models` endpoint.
+- Leave `models` empty with `"discover_models": true` to fetch models dynamically from the provider's `/v1/models` endpoint (or list specific entries in `models` alongside `"discover_models": true` to pin a default model or customize display names/variants while still discovering remaining models).
 - Specify an explicit `models` list with `"discover_models": false` to restrict frontend users to an approved set of models.
-- `models` entries may be strings or objects. Object entries accept optional per-model request settings:
+- `models` entries may be strings or objects. Object entries accept an optional display `name`, `default: true`, per-model request settings (`reasoning_effort`, `extra_body`), and nested `variants`:
 
   ```json
   "models": [
     "qwen3-32b",
-    { "id": "gemma-3-27b-it", "alias": "standard", "reasoning_effort": "low" },
-    { "id": "qwen3-8b", "extra_body": { "enable_thinking": true } }
+    {
+      "id": "gemma-3-27b-it",
+      "name": "Standard",
+      "reasoning_effort": "low",
+      "default": true
+    },
+    {
+      "id": "qwen3-8b",
+      "extra_body": { "enable_thinking": true }
+    }
   ]
   ```
 
-  `alias` sets the client-facing model ID. `reasoning_effort` is sent as the top-level `reasoning_effort` field (string or number). `extra_body` is merged into the chat completion request for provider-specific options; `model`, `messages`, `temperature`, `stream`, `max_tokens`, and `reasoning_effort` cannot be overridden through `extra_body`. These settings apply only when that model is selected and are never exposed via `/api/providers`.
-- Multiple entries may share the same real `id` to expose selectable variants of one upstream model. Give each variant a unique `alias` and optional settings, then use `default_alias` to choose the default variant:
+  `name` sets the client-facing display name. Real upstream model IDs are always hidden behind stable server-generated opaque IDs (`m_...`) and direct requests using real IDs are rejected; unnamed models (including models discovered via `/v1/models`) display using their opaque ID. `reasoning_effort` is sent as the top-level `reasoning_effort` field (string or number). `extra_body` is merged into the chat completion request for provider-specific options; `model`, `messages`, `temperature`, `stream`, `max_tokens`, and `reasoning_effort` cannot be overridden through `extra_body`. These settings apply only when that model or variant is selected and are never exposed via `/api/providers`.
+- Use nested `variants` inside a model object to expose multiple reasoning-effort or `extra_body` presets for the same upstream model without repeating its `id`:
 
   ```json
-  "default_model": "qwen4-35b-a3b",
-  "default_alias": "standard-low",
-  "hide_model_ids": true,
   "discover_models": false,
   "models": [
-    { "id": "qwen4-35b-a3b", "alias": "standard-low", "reasoning_effort": "low" },
-    { "id": "qwen4-35b-a3b", "alias": "standard-high", "reasoning_effort": "high" }
+    {
+      "id": "qwen4-35b-a3b",
+      "name": "Standard",
+      "variants": [
+        { "name": "Fast", "reasoning_effort": "low", "default": true },
+        { "name": "Deep", "reasoning_effort": "high" }
+      ]
+    }
   ]
   ```
 
-  The real model ID is deduplicated for the provider allowlist; each alias is a separate selectable model. `default_model` may be a real model ID or one of the public aliases. If `default_alias` is omitted, the first variant for `default_model` is used. A `default_model` that does not match any configured model is not added to the catalog; the first variant becomes the default instead.
-- Set `"hide_model_ids": true` to hide upstream model IDs from clients. Models without an explicit `alias` receive a stable opaque ID (for example `m_...`), including models found through discovery. Clients must send the public ID; real IDs are rejected, and `allow_custom_model` is no longer available.
-- When `hide_model_ids` is `false` (default), models without an alias keep their real IDs and models with an alias are still exposed under that alias. Real IDs remain accepted for backward compatibility.
+  Variants appear in the model selector as combined labels (for example `Standard (Fast)` and `Standard (Deep)`) with opaque client IDs. Parent model `extra_body` and `reasoning_effort` are inherited by child variants and can be overridden per variant (set `"reasoning_effort": null` on a variant to clear an inherited effort). Mark any model or variant with `"default": true` to make it the default selection; if omitted, the first configured entry in `models` is used (or the first discovered model when `models` is empty).
 - `temperature` is clamped to `0.0`–`2.0` (default `0.3`); `timeout_seconds` is clamped to `5`–`600` (default `120`).
 - `rate_limit_cooldown_seconds` controls how long a provider is skipped after an upstream `429` response (default `60`, clamped to `0`–`3600`; `0` disables the cooldown). An upstream `Retry-After` header takes precedence when present, and a provider's cooldown is cleared automatically when it expires.
 - `qa_max_tokens` overrides the Q&A completion token limit for that provider. When omitted or `null`, Q&A falls back to `max_tokens` (or leaves `max_tokens` unset when both are `null`, which is recommended for reasoning models so thinking tokens are not truncated before the final answer).

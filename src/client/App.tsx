@@ -46,6 +46,15 @@ export function App() {
     refreshModels,
   } = useProviders();
 
+  const selectedModelDisplayName = useMemo(() => {
+    const activeId = selectedModel || activeProvider?.default_model || "";
+    if (!activeId) return "";
+    const matched =
+      availableModels.find((m) => m.id === activeId) ??
+      activeProvider?.models.find((m) => m.id === activeId);
+    return matched?.name || matched?.id || activeId;
+  }, [availableModels, activeProvider, selectedModel]);
+
   // Sidebar histories (persisted in browser IndexedDB)
   const {
     histories,
@@ -252,7 +261,7 @@ export function App() {
         saveAsNew: true,
         provider_id: activeProvider?.id ?? "",
         provider_name: activeProvider?.name ?? "",
-        model_name: selectedModel || activeProvider?.default_model || "",
+        model_name: selectedModelDisplayName,
         source_lang: sourceLang,
         target_lang: targetLang,
         source_text: nextSource,
@@ -416,7 +425,7 @@ export function App() {
   const activeModelLabel = currentHistory?.model_name
     ? `${currentHistory.provider_name ? `${currentHistory.provider_name} / ` : ""}${currentHistory.model_name}`
     : activeProvider
-      ? `${activeProvider.name}${selectedModel ? ` / ${selectedModel}` : ""}`
+      ? `${activeProvider.name}${selectedModelDisplayName ? ` / ${selectedModelDisplayName}` : ""}`
       : "";
 
   const activeSourceLangLabel =

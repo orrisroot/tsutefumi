@@ -19,6 +19,7 @@ export interface AppMeta {
 
 export interface ModelInfo {
   id: string;
+  name?: string;
   owned_by: string;
 }
 

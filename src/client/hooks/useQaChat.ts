@@ -129,7 +129,7 @@ export function useQaChat({
             past_messages: pastMessages,
             question,
             provider_id: activeProvider?.id || targetHistory.provider_id || null,
-            model: selectedModel || activeProvider?.default_model || targetHistory.model_name || "",
+            model: selectedModel || activeProvider?.default_model || "",
             ui_lang: locale,
           },
           (event) => {

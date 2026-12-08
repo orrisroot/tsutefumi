@@ -15,7 +15,7 @@ const PROVIDERS = [
     name: "Primary LLM",
     base_url: "http://10.0.0.10:8000/v1",
     api_key: "sk-hidden-metrics-secret",
-    default_model: "qwen3-32b",
+    models: ["qwen3-32b"],
     discover_models: true,
     is_default: true,
   },
@@ -23,7 +23,7 @@ const PROVIDERS = [
     id: "idle-llm",
     name: "Idle LLM",
     base_url: "http://10.0.0.11:8000/v1",
-    default_model: "gemma-3",
+    models: ["gemma-3"],
     discover_models: false,
   },
 ];
@@ -270,7 +270,9 @@ describe("/api/metrics endpoint & structured logging integration", () => {
       models: Array<{ id: string }>;
       warning?: string;
     };
-    expect(modBody.models.map((model) => model.id)).toContain("qwen3-32b");
+    expect(modBody.models).toHaveLength(1);
+    expect(modBody.models[0]?.id).toMatch(/^m_[0-9a-f]{16}$/);
+    expect(JSON.stringify(modBody)).not.toContain("qwen3-32b");
     expect(modBody.warning).toBeTruthy();
 
     // Inspect JSON metrics

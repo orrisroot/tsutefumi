@@ -35,7 +35,7 @@ export function ProviderModelSelector({
   const modelOptions = availableModels.some((m) => m.id === selectedModel)
     ? availableModels
     : selectedModel
-      ? [{ id: selectedModel, owned_by: "" }, ...availableModels]
+      ? [{ id: selectedModel, name: selectedModel, owned_by: "" }, ...availableModels]
       : availableModels;
 
   if (variant === "mobile") {
@@ -69,7 +69,7 @@ export function ProviderModelSelector({
               {!selectedModel && <option value="">{h.selectModelPlaceholder}</option>}
               {modelOptions.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.id}
+                  {m.name || m.id}
                 </option>
               ))}
             </select>
@@ -134,7 +134,7 @@ export function ProviderModelSelector({
             )}
             {modelOptions.map((m) => (
               <option key={m.id} value={m.id} className="bg-white dark:bg-slate-800">
-                {m.id}
+                {m.name || m.id}
               </option>
             ))}
           </select>

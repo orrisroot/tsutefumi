@@ -15,7 +15,7 @@ const PROVIDERS = [
     id: "local-lm",
     name: "Local LM",
     base_url: "http://127.0.0.1:1234/v1",
-    default_model: "qwen3",
+    models: ["qwen3"],
     is_default: true,
   },
 ];
