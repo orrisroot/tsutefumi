@@ -1,4 +1,5 @@
 .git
+.github
 .gitignore
 node_modules
 dist
@@ -13,5 +14,7 @@ config/
 .idea
 Dockerfile
 compose.yml
+CHANGELOG.md
+LICENSE
 README.md
 docs/

@@ -225,7 +225,7 @@ In production, a single Node.js 26 process serves compiled frontend assets (`dis
 See [docs/deployment.md](./docs/deployment.md) for production setup instructions, including:
 
 - Direct Node.js deployment and `systemd` service configuration
-- Docker / Podman container deployment (`Dockerfile` and `compose.yml`)
+- Docker / Podman container deployment using prebuilt multi-architecture GHCR images (`ghcr.io/orrisroot/tsutefumi`, `linux/amd64` and `linux/arm64`) or local builds (`Dockerfile` and `compose.yml`)
 - HTTPS reverse proxy configuration for Caddy, Nginx, and Apache HTTP Server (`httpd`) with SSE streaming and subdirectory support
 
 ## Testing, Linting & Formatting

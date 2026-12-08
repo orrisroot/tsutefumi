@@ -1,0 +1,284 @@
+name: Container Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  pull_request:
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "biome.json"
+      - "package.json"
+      - "package-lock.json"
+      - "index.html"
+      - "tsconfig*.json"
+      - "vite*.config.ts"
+      - "vitest.config.ts"
+      - "public/**"
+      - "src/**"
+      - ".github/workflows/container-release.yml"
+  workflow_dispatch:
+    inputs:
+      push:
+        description: "Push multi-architecture image to GHCR (requires running from a vX.Y.Z tag)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: container-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io
+  NODE_VERSION: "26"
+  PLATFORMS: linux/amd64,linux/arm64
+
+jobs:
+  verify:
+    name: Verify code & release metadata
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Validate release tag
+        if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.push)
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "${REF_TYPE}" != "tag" ]; then
+            echo "::error::Publishing to GHCR requires running this workflow from a SemVer release tag (vX.Y.Z)."
+            exit 1
+          fi
+          if [[ ! "${REF_NAME}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "::error::Release tag '${REF_NAME}' is not a valid SemVer tag (expected vX.Y.Z or vX.Y.Z-prerelease)."
+            exit 1
+          fi
+          tag_version="${REF_NAME#v}"
+          pkg_version="$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).version")"
+          if [ "${tag_version}" != "${pkg_version}" ]; then
+            echo "::error::Release tag version (${tag_version}) does not match package.json version (${pkg_version})."
+            exit 1
+          fi
+          echo "Validated release tag ${REF_NAME} matches package.json version ${pkg_version}."
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint and format check
+        run: npm run check
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run tests
+        run: npm test
+
+  verify-container:
+    name: Build & smoke-test container
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build local image for smoke test
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: tsutefumi:smoke-test
+          provenance: false
+          sbom: false
+          cache-from: type=gha
+          cache-to: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.push)) && 'type=gha,mode=max' || '' }}
+
+      - name: Smoke-test hardened container
+        run: |
+          set -euo pipefail
+          config_dir="$(mktemp -d)"
+          chmod 755 "${config_dir}"
+          cp providers.example.json "${config_dir}/providers.json"
+          chmod 644 "${config_dir}/providers.json"
+
+          cleanup() {
+            docker rm -f tsutefumi-smoke >/dev/null 2>&1 || true
+            rm -rf "${config_dir}"
+          }
+          trap cleanup EXIT
+
+          docker run -d \
+            --name tsutefumi-smoke \
+            --init \
+            --read-only \
+            --cap-drop ALL \
+            --security-opt no-new-privileges:true \
+            --tmpfs /tmp:size=16m,noexec,nosuid,nodev \
+            --pids-limit 128 \
+            --memory 512m \
+            -p 127.0.0.1:8000:8000 \
+            -e LLM_PROVIDERS_FILE=/app/config/providers.json \
+            -v "${config_dir}:/app/config:ro" \
+            tsutefumi:smoke-test
+
+          uid="$(docker exec tsutefumi-smoke id -u)"
+          if [ "${uid}" = "0" ]; then
+            echo "::error::Container must not run as root (uid=0)."
+            exit 1
+          fi
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/api/health | jq -e '.status == "ok"' >/dev/null 2>&1; then
+              break
+            fi
+            if [ "${i}" -eq 30 ]; then
+              echo "::error::Container health check timed out."
+              docker logs tsutefumi-smoke || true
+              exit 1
+            fi
+            sleep 1
+          done
+
+          index_html="$(curl -fsS http://127.0.0.1:8000/)"
+          grep -qi '<!doctype html>' <<< "${index_html}"
+          curl -fsS http://127.0.0.1:8000/api/providers | jq -e '
+            type == "array" and
+            length > 0 and
+            any(.[]; .id == "lm-studio") and
+            all(.[]; (has("api_key") | not) and (has("base_url") | not))
+          ' >/dev/null
+          echo "Container smoke test passed (uid=${uid})."
+
+      - name: Verify multi-architecture build (dry run)
+        if: github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.push)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ env.PLATFORMS }}
+          push: false
+          provenance: false
+          sbom: false
+          cache-from: type=gha
+
+  publish:
+    name: Publish multi-arch image to GHCR
+    needs: verify-container
+    if: github.ref_type == 'tag' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.push))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Resolve image name
+        id: image
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          repo_lc="$(printf '%s' "${REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          echo "name=${REGISTRY}/${repo_lc}" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.image.outputs.name }}
+          flavor: |
+            latest=auto
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}},enable=${{ !startsWith(github.ref, 'refs/tags/v0.') }}
+          labels: |
+            org.opencontainers.image.documentation=https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/docs/deployment.md
+
+      - name: Build and push multi-architecture image
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ env.PLATFORMS }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: false
+          sbom: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Generate build provenance attestation
+        if: github.event.repository.private == false
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Verify published multi-architecture manifest
+        env:
+          IMAGE_NAME: ${{ steps.image.outputs.name }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+          REPOSITORY: ${{ github.repository }}
+          IS_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          manifest="$(docker buildx imagetools inspect "${IMAGE_NAME}@${IMAGE_DIGEST}")"
+          echo "${manifest}"
+          grep -q 'linux/amd64' <<< "${manifest}"
+          grep -q 'linux/arm64' <<< "${manifest}"
+
+          {
+            echo "### Published Container Image"
+            echo ""
+            echo "- **Image**: \`${IMAGE_NAME}\`"
+            echo "- **Digest**: \`${IMAGE_DIGEST}\`"
+            echo "- **Platforms**: \`linux/amd64\`, \`linux/arm64\`"
+            echo ""
+            echo "#### Tags"
+            while IFS= read -r tag; do
+              [ -n "${tag}" ] && echo "- \`${tag}\`"
+            done <<< "${IMAGE_TAGS}"
+            if [ "${IS_PRIVATE}" = "false" ]; then
+              echo ""
+              echo "#### Verify Provenance"
+              echo '```bash'
+              echo "gh attestation verify oci://${IMAGE_NAME}@${IMAGE_DIGEST} -R ${REPOSITORY}"
+              echo '```'
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"

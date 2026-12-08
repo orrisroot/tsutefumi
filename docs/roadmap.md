@@ -22,8 +22,3 @@ This document outlines candidate enhancements and future capabilities for **Tsut
 
 - **Authentication & Per-User History**
   Introduce user accounts and single sign-on (SSO) integration so each user has isolated translation and Q&A history, with optional team-shared glossaries.
-
-## 4. Packaging & Deployment
-
-- **Automated Container Releases**
-  Publish versioned multi-architecture container images via CI/CD on tagged releases.

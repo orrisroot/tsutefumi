@@ -83,7 +83,18 @@ sudo systemctl enable --now tsutefumi
 
 ## Option 2: Container Deployment (Docker / Podman)
 
-The multi-stage `Dockerfile` builds on `node:26-slim`, packages the compiled client bundle and server entrypoint into the runtime image as the non-root `node` user, and defines a `HEALTHCHECK` against `/api/health`. `compose.yml` runs the container with `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges`, `init: true`, memory and PID limits, and loopback port binding (`127.0.0.1:8000`).
+The multi-stage `Dockerfile` builds on `node:26-slim`, packages the compiled client bundle and server entrypoint into the runtime image as the non-root `node` user, and defines a `HEALTHCHECK` against `/api/health`. `compose.yml` references the prebuilt GitHub Container Registry image (`ghcr.io/orrisroot/tsutefumi:latest` by default) and runs the container with `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges`, `init: true`, memory and PID limits, and loopback port binding (`127.0.0.1:8000`).
+
+### Prebuilt Container Images (GHCR)
+
+Multi-architecture images (`linux/amd64` and `linux/arm64`) are published automatically to **GitHub Container Registry** (`ghcr.io/orrisroot/tsutefumi`) via [`.github/workflows/container-release.yml`](../.github/workflows/container-release.yml) whenever a SemVer release tag (`v*.*.*`) is pushed:
+
+| Tag pattern               | Example                              | Behavior                                                           |
+| ------------------------- | ------------------------------------ | ------------------------------------------------------------------ |
+| `latest`                  | `ghcr.io/orrisroot/tsutefumi:latest` | Latest stable release (not updated by prereleases)                 |
+| `<major>.<minor>.<patch>` | `ghcr.io/orrisroot/tsutefumi:0.3.0`  | Exact release version (including prereleases such as `1.0.0-rc.1`) |
+| `<major>.<minor>`         | `ghcr.io/orrisroot/tsutefumi:0.3`    | Latest patch within a minor release line (stable releases only)    |
+| `<major>`                 | `ghcr.io/orrisroot/tsutefumi:1`      | Latest minor within a stable major release line (`>= 1.0.0` only)  |
 
 1. Place `providers.json` inside a dedicated `./config/` directory so mounting `./config:/app/config:ro` preserves hot-reloading across atomic editor saves:
 
@@ -94,13 +105,64 @@ chmod 640 config/providers.json
 ```
 
 To reach an LLM server running on the host machine from inside the container, uncomment `extra_hosts: ["host.docker.internal:host-gateway"]` in `compose.yml` and use `http://host.docker.internal:1234/v1` in `config/providers.json`.
-2. Build and start the container:
+
+2. Start the prebuilt multi-architecture image with Compose (downloads from GHCR automatically without cloning the source tree):
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 # or with Podman:
-podman compose up -d --build
+podman compose up -d
 ```
+
+To upgrade to a newer published image later, run `docker compose pull && docker compose up -d` (or `podman compose pull && podman compose up -d`). To pin a specific release version (or use a custom registry mirror), override `TSUTEFUMI_IMAGE`:
+
+```bash
+TSUTEFUMI_IMAGE=ghcr.io/orrisroot/tsutefumi:0.3.0 docker compose up -d
+```
+
+Alternatively, run the prebuilt image directly without Compose:
+
+```bash
+docker run -d \
+  --name tsutefumi \
+  --restart unless-stopped \
+  --init \
+  --read-only \
+  --cap-drop ALL \
+  --security-opt no-new-privileges:true \
+  --tmpfs /tmp:size=16m,noexec,nosuid,nodev \
+  --pids-limit 128 \
+  --memory 512m \
+  -p 127.0.0.1:8000:8000 \
+  -e LLM_PROVIDERS_FILE=/app/config/providers.json \
+  -v "$(pwd)/config:/app/config:ro" \
+  ghcr.io/orrisroot/tsutefumi:latest
+```
+
+To verify the signed SLSA build provenance attestation attached to a published GHCR image (using the GitHub CLI):
+
+```bash
+gh attestation verify oci://ghcr.io/orrisroot/tsutefumi:latest -R orrisroot/tsutefumi
+```
+
+### Building Locally from Source
+
+To build a container image locally from your working tree instead of using GHCR:
+
+```bash
+docker build -t tsutefumi:local .
+TSUTEFUMI_IMAGE=tsutefumi:local docker compose up -d
+# or with Podman:
+podman build -t tsutefumi:local .
+TSUTEFUMI_IMAGE=tsutefumi:local podman compose up -d
+```
+
+### Automated Container Releases (CI/CD)
+
+[`.github/workflows/container-release.yml`](../.github/workflows/container-release.yml) automates verification and multi-architecture publishing:
+
+- **On tagged releases (`v*.*.*`)**: Verifies that the tag is valid SemVer and matches `package.json` `"version"`, runs Biome checks, TypeScript typecheck, and Vitest tests, builds and smoke-tests the hardened container image (`read_only`, `cap_drop: ALL`, non-root `node` user, `/api/health`, `/`, `/api/providers`), publishes the multi-architecture (`linux/amd64`, `linux/arm64`) image to `ghcr.io/<owner>/<repo>`, attaches GitHub Artifact Attestations on public repositories, and verifies both architectures in the published manifest.
+- **On pull requests & manual dispatch (`workflow_dispatch`)**: Runs code verification, the hardened container smoke test, and a multi-architecture dry-run build without pushing. Passing `push=true` to `workflow_dispatch` on a SemVer tag explicitly publishes that tag to GHCR.
 
 Container configuration notes:
 

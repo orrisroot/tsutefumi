@@ -1,9 +1,6 @@
 services:
   tsutefumi:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: tsutefumi:latest
+    image: ${TSUTEFUMI_IMAGE:-ghcr.io/orrisroot/tsutefumi:latest}
     restart: unless-stopped
     init: true
     read_only: true

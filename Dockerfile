@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1
 
-FROM node:26-slim AS builder
+FROM --platform=$BUILDPLATFORM node:26-slim AS builder
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci
 
 COPY index.html tsconfig*.json vite*.config.ts vitest.config.ts ./
 COPY public ./public
@@ -14,6 +14,13 @@ RUN npm run build
 
 FROM node:26-slim AS runner
 WORKDIR /app
+
+LABEL org.opencontainers.image.title="TsuteFumi" \
+      org.opencontainers.image.description="Contextual translation workspace with backend-managed OpenAI-compatible local LLM providers" \
+      org.opencontainers.image.url="https://github.com/orrisroot/tsutefumi" \
+      org.opencontainers.image.source="https://github.com/orrisroot/tsutefumi" \
+      org.opencontainers.image.documentation="https://github.com/orrisroot/tsutefumi/blob/main/docs/deployment.md" \
+      org.opencontainers.image.licenses="MIT"
 
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
