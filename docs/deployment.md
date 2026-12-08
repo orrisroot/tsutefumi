@@ -13,8 +13,10 @@ Because `npm run build` bundles both the frontend (`dist/client/`) and the Hono 
 
 ## Prerequisites
 
-- **Provider Configuration**: Create `providers.json` from `providers.example.json` (or prepare `LLM_PROVIDERS_JSON`). See [Backend Provider Configuration](./README.md#backend-provider-configuration) and [Environment Variables](./README.md#environment-variables) in `README.md` for all available options.
+- **Provider Configuration**: Create `providers.json` from `providers.example.json` (or prepare `LLM_PROVIDERS_JSON`). See [Backend Provider Configuration](../README.md#backend-provider-configuration), the full [Provider Configuration Reference](./providers.md), and [Environment Variables](../README.md#environment-variables) in `README.md` for all available options.
 - **Runtime**: Node.js 26+ for direct deployment, or Docker / Podman with Compose for container deployment.
+
+> Run the commands below from the repository root so the relative `providers.example.json`, `dist/`, and `config/` paths resolve correctly.
 
 ## Option 1: Direct Deployment (Node.js)
 
@@ -251,4 +253,4 @@ ProxyPassReverse /translate/ http://127.0.0.1:8000/translate/
 - **Structured Logging**: The server writes NDJSON logs to stdout/stderr by default (`LOG_FORMAT=json`, `LOG_LEVEL=info`), recording request latency, TTFT, provider status, and token counts without logging secrets or user text. Use `LOG_FORMAT=pretty` for human-readable terminal logs.
 - **Metrics Endpoint**: Set `METRICS_ENABLED=true` (and optionally `METRICS_AUTH_TOKEN=<secret>`) to enable `GET /api/metrics` for JSON snapshots or `GET /api/metrics?format=prometheus` for Prometheus scraping (`Authorization: Bearer <secret>` when protected).
 - **Hot-Reloading Providers**: Edits to `providers.json` (or `LLM_PROVIDERS_FILE`) reload automatically without restarting the server.
-- **Rate & Stream Limits**: Tune `RATE_LIMIT_WINDOW_SECONDS`, `RATE_LIMIT_MAX_REQUESTS`, `MAX_CONCURRENT_STREAMS`, and `MAX_CONCURRENT_STREAMS_PER_IP` as documented in [README.md](./README.md#environment-variables).
+- **Rate & Stream Limits**: Tune `RATE_LIMIT_WINDOW_SECONDS`, `RATE_LIMIT_MAX_REQUESTS`, `MAX_CONCURRENT_STREAMS`, and `MAX_CONCURRENT_STREAMS_PER_IP` as documented in [README.md](../README.md#environment-variables).

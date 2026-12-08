@@ -207,7 +207,7 @@ node --inspect --watch src/server/index.ts
 
 In production, a single Node.js 26 process serves compiled frontend assets (`dist/client/`) at `/` and the backend API at `/api/*` on the same hostname and port (`PORT`, default `8000`), requiring only `dist/` and `providers.json`.
 
-See [DEPLOYMENT.md](./DEPLOYMENT.md) for full production setup instructions, including:
+See [docs/deployment.md](./docs/deployment.md) for full production setup instructions, including:
 
 - Direct Node.js deployment and `systemd` service configuration
 - Docker / Podman container deployment (`Dockerfile` and `compose.yml`)
@@ -231,6 +231,12 @@ npm test
 # Full production build (dist/client + dist/server/index.mjs)
 npm run build
 ```
+
+## Documentation
+
+- [docs/deployment.md](./docs/deployment.md) — production deployment (Node.js, `systemd`, Docker / Podman, reverse proxies)
+- [docs/providers.md](./docs/providers.md) — complete `providers.json` field reference, validation rules, and examples
+- [docs/roadmap.md](./docs/roadmap.md) — candidate enhancements and future capabilities
 
 ## Changelog
 

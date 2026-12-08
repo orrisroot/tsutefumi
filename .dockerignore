@@ -14,4 +14,4 @@ config/
 Dockerfile
 compose.yml
 README.md
-ROADMAP.md
+docs/
