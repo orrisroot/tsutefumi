@@ -17,3 +17,12 @@ export function safeSetStorageItem(key: string, value: string): void {
     // Ignore storage errors in restricted or quota-exhausted contexts
   }
 }
+
+export function safeRemoveStorageItem(key: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
+}

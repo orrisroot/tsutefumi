@@ -3,20 +3,12 @@ import { DEFAULT_APP_META } from "../../shared/constants.ts";
 import { api } from "../api/client";
 import { interpolate, useI18n } from "../i18n";
 import type { AppMeta, LLMProvider, ModelInfo } from "../types";
-import { safeGetStorageItem, safeSetStorageItem } from "../utils/safeStorage";
-
-const STORAGE_PROVIDER_KEY = "translate_selected_provider_id";
-const STORAGE_MODEL_PREFIX = "translate_selected_model:";
-
-function getSavedModel(providerId: string): string {
-  return safeGetStorageItem(`${STORAGE_MODEL_PREFIX}${providerId}`) || "";
-}
-
-function saveSelectedModel(providerId: string, model: string): void {
-  if (model) {
-    safeSetStorageItem(`${STORAGE_MODEL_PREFIX}${providerId}`, model);
-  }
-}
+import {
+  loadSelectedModelPreference,
+  loadSelectedProviderPreference,
+  saveSelectedModelPreference,
+  saveSelectedProviderPreference,
+} from "../utils/preferences";
 
 export function useProviders() {
   const { messages } = useI18n();
@@ -62,7 +54,7 @@ export function useProviders() {
       return;
     }
 
-    const saved = getSavedModel(provider.id);
+    const saved = loadSelectedModelPreference(provider.id);
     const staticModels = provider.models || [];
     setAvailableModels(staticModels);
 
@@ -94,7 +86,7 @@ export function useProviders() {
       const chosen = pickModel(res.models);
       setSelectedModel(chosen);
       if (chosen) {
-        saveSelectedModel(provider.id, chosen);
+        saveSelectedModelPreference(provider.id, chosen);
       }
       if (res.warning) {
         setModelNotice(res.warning);
@@ -122,7 +114,7 @@ export function useProviders() {
     const list = await api.listProviders();
     setProviders(list);
 
-    const savedProviderId = safeGetStorageItem(STORAGE_PROVIDER_KEY);
+    const savedProviderId = loadSelectedProviderPreference();
     const chosen =
       (savedProviderId ? list.find((p) => p.id === savedProviderId) : null) ||
       list.find((p) => p.is_default) ||
@@ -165,7 +157,7 @@ export function useProviders() {
     (providerId: string) => {
       const chosen = providers.find((p) => p.id === providerId) || null;
       setSelectedProviderId(providerId);
-      safeSetStorageItem(STORAGE_PROVIDER_KEY, providerId);
+      saveSelectedProviderPreference(providerId);
       void loadModelsForProvider(chosen);
     },
     [providers, loadModelsForProvider],
@@ -175,7 +167,7 @@ export function useProviders() {
     (model: string) => {
       setSelectedModel(model);
       if (activeProvider) {
-        saveSelectedModel(activeProvider.id, model);
+        saveSelectedModelPreference(activeProvider.id, model);
       }
     },
     [activeProvider],

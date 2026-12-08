@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { LanguageOption, TonePreset } from "../types";
+import { STORAGE_KEYS } from "../utils/preferences";
 import { safeGetStorageItem, safeSetStorageItem } from "../utils/safeStorage";
 import en from "./locales/en.json";
 import ja from "./locales/ja.json";
@@ -12,8 +13,6 @@ export const SUPPORTED_LOCALES = [
 ] as const;
 
 export type Locale = (typeof SUPPORTED_LOCALES)[number]["code"];
-
-const STORAGE_LOCALE_KEY = "tsutefumi_locale";
 
 // Compile-time guarantee that every locale matches the English schema.
 export const LOCALE_MESSAGES: Record<Locale, Messages> = {
@@ -99,12 +98,12 @@ const I18nContext = createContext<I18nContextValue | null>(null);
 
 export function I18nProvider({ children }: { children: React.ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>(() => {
-    return detectInitialLocale(safeGetStorageItem(STORAGE_LOCALE_KEY));
+    return detectInitialLocale(safeGetStorageItem(STORAGE_KEYS.locale));
   });
 
   const setLocale = useCallback((next: Locale) => {
     setLocaleState(next);
-    safeSetStorageItem(STORAGE_LOCALE_KEY, next);
+    safeSetStorageItem(STORAGE_KEYS.locale, next);
   }, []);
 
   const messages = LOCALE_MESSAGES[locale];

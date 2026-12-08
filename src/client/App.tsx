@@ -17,7 +17,22 @@ import { useTextTranslation } from "./hooks/useTextTranslation";
 import { useI18n } from "./i18n";
 import { historyStore } from "./storage/historyStore";
 import type { TranslationHistoryRecord } from "./types";
-import { safeGetStorageItem, safeSetStorageItem } from "./utils/safeStorage";
+import {
+  loadCustomInstructionPreference,
+  loadSidebarOpenPreference,
+  loadSourceLangPreference,
+  loadTargetLangPreference,
+  loadThemePreference,
+  loadTonePreference,
+  loadWorkspaceModePreference,
+  saveCustomInstructionPreference,
+  saveSidebarOpenPreference,
+  saveSourceLangPreference,
+  saveTargetLangPreference,
+  saveThemePreference,
+  saveTonePreference,
+  saveWorkspaceModePreference,
+} from "./utils/preferences";
 
 export function App() {
   const { messages, localizeLanguage, localizeTone } = useI18n();
@@ -25,10 +40,8 @@ export function App() {
   messagesRef.current = messages;
 
   // App theme & layout
-  const [darkMode, setDarkMode] = useState<boolean>(
-    () => safeGetStorageItem("translate_theme") === "dark",
-  );
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [darkMode, setDarkMode] = useState<boolean>(() => loadThemePreference());
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => loadSidebarOpenPreference());
 
   // Providers & backend metadata
   const {
@@ -69,14 +82,18 @@ export function App() {
   } = useHistoryManager();
 
   // Shared workspace state read across text, back-translation, document, and Q&A hooks
-  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("text");
-  const [sourceLang, setSourceLang] = useState("auto");
-  const [targetLang, setTargetLang] = useState("en");
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() =>
+    loadWorkspaceModePreference(),
+  );
+  const [sourceLang, setSourceLang] = useState(() => loadSourceLangPreference());
+  const [targetLang, setTargetLang] = useState(() => loadTargetLangPreference());
   const [sourceText, setSourceText] = useState("");
   const [translatedText, setTranslatedText] = useState("");
   const [reasoningText, setReasoningText] = useState("");
-  const [selectedTone, setSelectedTone] = useState("standard");
-  const [customInstruction, setCustomInstruction] = useState("");
+  const [selectedTone, setSelectedTone] = useState(() => loadTonePreference());
+  const [customInstruction, setCustomInstruction] = useState(() =>
+    loadCustomInstructionPreference(),
+  );
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [currentHistory, setCurrentHistory] = useState<TranslationHistoryRecord | null>(null);
 
@@ -92,12 +109,36 @@ export function App() {
     const root = document.documentElement;
     if (darkMode) {
       root.classList.add("dark");
-      safeSetStorageItem("translate_theme", "dark");
     } else {
       root.classList.remove("dark");
-      safeSetStorageItem("translate_theme", "light");
     }
+    saveThemePreference(darkMode);
   }, [darkMode]);
+
+  // Persist sidebar and workspace preferences in localStorage
+  useEffect(() => {
+    saveSidebarOpenPreference(sidebarOpen);
+  }, [sidebarOpen]);
+
+  useEffect(() => {
+    saveWorkspaceModePreference(workspaceMode);
+  }, [workspaceMode]);
+
+  useEffect(() => {
+    saveSourceLangPreference(sourceLang);
+  }, [sourceLang]);
+
+  useEffect(() => {
+    saveTargetLangPreference(targetLang);
+  }, [targetLang]);
+
+  useEffect(() => {
+    saveTonePreference(selectedTone);
+  }, [selectedTone]);
+
+  useEffect(() => {
+    saveCustomInstructionPreference(customInstruction);
+  }, [customInstruction]);
 
   // Auxiliary back-translation verification
   const {

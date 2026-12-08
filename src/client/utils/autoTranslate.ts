@@ -1,7 +1,8 @@
+import { STORAGE_KEYS } from "./preferences";
 import { safeGetStorageItem, safeSetStorageItem } from "./safeStorage";
 
 export const AUTO_TRANSLATE_DEBOUNCE_MS = 700;
-export const STORAGE_AUTO_TRANSLATE_KEY = "tsutefumi_auto_translate";
+export const STORAGE_AUTO_TRANSLATE_KEY = STORAGE_KEYS.autoTranslate;
 
 export interface AutoTranslateSignatureInput {
   sourceLang: string;
