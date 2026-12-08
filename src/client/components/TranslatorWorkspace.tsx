@@ -529,9 +529,9 @@ export function TranslatorWorkspace({
                     <button
                       type="button"
                       onClick={translation.onStopTranslate}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-rose-600 px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-rose-700"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-rose-600 px-4.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-rose-700"
                     >
-                      <Square className="h-3.5 w-3.5 fill-current" />
+                      <Square className="h-4 w-4 fill-current" />
                       <span>{w.stop}</span>
                     </button>
                   ) : (
@@ -540,9 +540,9 @@ export function TranslatorWorkspace({
                       onClick={translation.onTranslate}
                       disabled={!translation.sourceText.trim()}
                       title="Ctrl / ⌘ + Enter"
-                      className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-emerald-600 px-4.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:hover:bg-emerald-600"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-4.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:hover:bg-emerald-600"
                     >
-                      <Sparkles className="h-3.5 w-3.5" />
+                      <Sparkles className="h-4 w-4" />
                       <span>{w.translate}</span>
                     </button>
                   )}

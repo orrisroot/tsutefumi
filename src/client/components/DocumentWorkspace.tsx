@@ -294,9 +294,9 @@ export const DocumentWorkspace = memo(function DocumentWorkspace({
                 <button
                   type="button"
                   onClick={onStopDocumentTranslate}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-rose-600 px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-rose-700"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-rose-600 px-4.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-rose-700"
                 >
-                  <Square className="h-3.5 w-3.5 fill-current" />
+                  <Square className="h-4 w-4 fill-current" />
                   <span>{d.stopButton}</span>
                 </button>
               ) : output ? (
@@ -316,9 +316,9 @@ export const DocumentWorkspace = memo(function DocumentWorkspace({
                   <button
                     type="button"
                     onClick={() => triggerDocumentDownload(output)}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-600"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-4.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-600"
                   >
-                    <Download className="h-3.5 w-3.5" />
+                    <Download className="h-4 w-4" />
                     <span>{interpolate(d.downloadButton, { ext: output.outputExtension })}</span>
                   </button>
                 </>
@@ -326,9 +326,9 @@ export const DocumentWorkspace = memo(function DocumentWorkspace({
                 <button
                   type="button"
                   onClick={onTranslateDocument}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-600"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-4.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 dark:bg-emerald-500 dark:hover:bg-emerald-600"
                 >
-                  <Sparkles className="h-3.5 w-3.5" />
+                  <Sparkles className="h-4 w-4" />
                   <span>{d.translateButton}</span>
                 </button>
               )}

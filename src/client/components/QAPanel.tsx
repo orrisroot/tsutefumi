@@ -352,7 +352,7 @@ export const QAPanel = memo(function QAPanel({
 
               {/* Question input */}
               <div className="space-y-1.5">
-                <div className="flex items-end gap-2">
+                <div className="flex flex-col gap-2 min-[426px]:flex-row min-[426px]:items-end">
                   <textarea
                     ref={textareaRef}
                     rows={2}
@@ -367,16 +367,16 @@ export const QAPanel = memo(function QAPanel({
                     }}
                     disabled={isStreaming}
                     placeholder={qa.inputPlaceholder}
-                    className="min-h-[46px] flex-1 resize-none rounded-xl border border-slate-200/90 bg-white/65 px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-emerald-400 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800/55 dark:text-slate-100 dark:focus:bg-slate-900"
+                    className="min-h-[46px] w-full min-w-0 resize-none rounded-xl border border-slate-200/90 bg-white/65 px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 focus:border-emerald-400 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:outline-none disabled:opacity-60 min-[426px]:w-auto min-[426px]:flex-1 dark:border-slate-700 dark:bg-slate-800/55 dark:text-slate-100 dark:focus:bg-slate-900"
                   />
 
                   {isStreaming ? (
                     <button
                       type="button"
                       onClick={onStopStreaming}
-                      className="inline-flex h-[46px] shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-rose-700"
+                      className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 self-end rounded-xl bg-rose-600 px-4.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-rose-700"
                     >
-                      <Square className="h-3.5 w-3.5 fill-current" />
+                      <Square className="h-4 w-4 fill-current" />
                       <span>{qa.stop}</span>
                     </button>
                   ) : (
@@ -384,7 +384,7 @@ export const QAPanel = memo(function QAPanel({
                       type="button"
                       onClick={handleSubmit}
                       disabled={!question.trim()}
-                      className="inline-flex h-[46px] shrink-0 items-center gap-1.5 rounded-xl bg-teal-600 px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-45"
+                      className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 self-end rounded-xl bg-emerald-600 px-4.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:hover:bg-emerald-600"
                     >
                       <SendHorizontal className="h-4 w-4" />
                       <span>{qa.ask}</span>
