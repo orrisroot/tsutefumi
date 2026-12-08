@@ -1,5 +1,6 @@
 import { AlertCircle, Server } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DisclaimerModal } from "./components/DisclaimerModal";
 import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { HistorySidebar } from "./components/HistorySidebar";
@@ -104,6 +105,7 @@ export function App() {
     loadCustomInstructionPreference(),
   );
   const [saveModalOpen, setSaveModalOpen] = useState(false);
+  const [disclaimerModalOpen, setDisclaimerModalOpen] = useState(false);
   const [currentHistory, setCurrentHistory] = useState<TranslationHistoryRecord | null>(null);
   const [textAppliedSettings, setTextAppliedSettings] =
     useState<TranslationSettingsSnapshot | null>(null);
@@ -174,6 +176,14 @@ export function App() {
 
   const handleCloseSidebar = useCallback(() => {
     setSidebarOpen(false);
+  }, []);
+
+  const handleOpenDisclaimer = useCallback(() => {
+    setDisclaimerModalOpen(true);
+  }, []);
+
+  const handleCloseDisclaimer = useCallback(() => {
+    setDisclaimerModalOpen(false);
   }, []);
 
   // Auxiliary back-translation verification
@@ -673,7 +683,7 @@ export function App() {
               />
             </div>
 
-            <Footer className="mt-6 w-full" />
+            <Footer className="mt-6 w-full" onOpenDisclaimer={handleOpenDisclaimer} />
           </main>
         </div>
       </div>
@@ -694,6 +704,8 @@ export function App() {
           onClose={() => setSaveModalOpen(false)}
         />
       )}
+
+      {disclaimerModalOpen && <DisclaimerModal onClose={handleCloseDisclaimer} />}
     </div>
   );
 }

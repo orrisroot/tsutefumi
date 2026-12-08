@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../i18n";
 import type { HistorySummaryRecord, LanguageOption, TonePreset } from "../types";
 import { parsePlainTextDocument } from "../utils/documents/plainTextDoc";
+import { DisclaimerModal } from "./DisclaimerModal";
 import { DocumentWorkspace } from "./DocumentWorkspace";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Footer } from "./Footer";
@@ -224,11 +225,26 @@ describe("React component rendering & security invariants", () => {
     expect(html).toContain("Discard");
   });
 
-  it("renders Footer with version badge and safe external links", () => {
-    const html = renderWithI18n(<Footer />);
+  it("renders Footer with site disclaimer on the left and software info on the right", () => {
+    const html = renderWithI18n(<Footer onOpenDisclaimer={() => {}} />);
     expect(html).toContain("TsuteFumi");
+    expect(html).toContain("Disclaimer");
+    expect(html).toContain('aria-haspopup="dialog"');
     expect(html).toContain("License");
     expect(html).toContain("GitHub");
     expect(html).toContain('rel="noopener noreferrer"');
+    expect(html.indexOf("Disclaimer")).toBeLessThan(html.indexOf("Powered by"));
+  });
+
+  it("renders DisclaimerModal with accessible dialog semantics and usage notices", () => {
+    const html = renderWithI18n(<DisclaimerModal onClose={() => {}} />);
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('aria-modal="true"');
+    expect(html).toContain("Disclaimer &amp; Usage Notice");
+    expect(html).toContain("without warranty of any kind");
+    expect(html).toContain("1. No Warranty on Generated Output");
+    expect(html).toContain("2. Limitation of Liability");
+    expect(html).toContain("3. Input Data &amp; Browser History");
+    expect(html).toContain("4. User Responsibility &amp; Service Availability");
   });
 });

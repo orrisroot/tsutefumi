@@ -1,4 +1,4 @@
-import { Scale } from "lucide-react";
+import { Scale, ShieldAlert } from "lucide-react";
 import { memo } from "react";
 import { interpolate, useI18n } from "../i18n";
 
@@ -18,9 +18,10 @@ function GitHubIcon({ className }: { className?: string }) {
 
 interface FooterProps {
   className?: string;
+  onOpenDisclaimer?: () => void;
 }
 
-export const Footer = memo(function Footer({ className = "" }: FooterProps) {
+export const Footer = memo(function Footer({ className = "", onOpenDisclaimer }: FooterProps) {
   const { messages } = useI18n();
   const f = messages.footer;
 
@@ -31,28 +32,41 @@ export const Footer = memo(function Footer({ className = "" }: FooterProps) {
       className={`border-t border-slate-200/75 pt-4 text-xs text-slate-600 dark:border-slate-800/80 dark:text-slate-400 ${className}`}
     >
       <div className="flex flex-col items-center justify-between gap-2.5 sm:flex-row">
-        <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 sm:justify-start">
-          <span>
-            {f.poweredBy}{" "}
-            <a
-              href={APP_REPO_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={f.githubLinkTitle}
-              className="font-semibold tracking-tight text-slate-700 transition-colors hover:text-teal-700 dark:text-slate-300 dark:hover:text-teal-400"
-            >
-              TsuteFumi
-            </a>
-          </span>
-          <span
-            title={interpolate(f.versionTitle, { version: APP_VERSION })}
-            className="rounded-full border border-slate-200/85 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums backdrop-blur-xs dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-300"
+        <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 sm:justify-start">
+          <button
+            type="button"
+            onClick={onOpenDisclaimer}
+            aria-haspopup="dialog"
+            title={f.disclaimerLinkTitle}
+            className="inline-flex cursor-pointer items-center gap-1.5 transition-colors hover:text-teal-700 dark:hover:text-teal-400"
           >
-            v{APP_VERSION}
-          </span>
+            <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{f.disclaimerLabel}</span>
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 sm:justify-end">
+        <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 sm:justify-end">
+          <div className="flex items-center gap-x-2">
+            <span>
+              {f.poweredBy}{" "}
+              <a
+                href={APP_REPO_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={f.githubLinkTitle}
+                className="font-semibold tracking-tight text-slate-700 transition-colors hover:text-teal-700 dark:text-slate-300 dark:hover:text-teal-400"
+              >
+                TsuteFumi
+              </a>
+            </span>
+            <span
+              title={interpolate(f.versionTitle, { version: APP_VERSION })}
+              className="rounded-full border border-slate-200/85 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums backdrop-blur-xs dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-300"
+            >
+              v{APP_VERSION}
+            </span>
+          </div>
+
           <a
             href={licenseUrl}
             target="_blank"
@@ -60,7 +74,7 @@ export const Footer = memo(function Footer({ className = "" }: FooterProps) {
             title={f.licenseLinkTitle}
             className="inline-flex items-center gap-1.5 transition-colors hover:text-teal-700 dark:hover:text-teal-400"
           >
-            <Scale className="h-3.5 w-3.5" />
+            <Scale className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{f.licenseLabel}</span>
           </a>
 
