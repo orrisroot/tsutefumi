@@ -261,11 +261,11 @@ describe("React component rendering & security invariants", () => {
     const html = renderWithI18n(<DisclaimerModal onClose={() => {}} />);
     expect(html).toContain('role="dialog"');
     expect(html).toContain('aria-modal="true"');
-    expect(html).toContain("Disclaimer &amp; Usage Notice");
+    expect(html).toContain("Disclaimer and Usage Notice");
     expect(html).toContain("without warranty of any kind");
-    expect(html).toContain("1. No Warranty on Generated Output");
+    expect(html).toContain("1. Disclaimer of Warranties");
     expect(html).toContain("2. Limitation of Liability");
-    expect(html).toContain("3. Input Data &amp; Browser History");
-    expect(html).toContain("4. User Responsibility &amp; Service Availability");
+    expect(html).toContain("3. Input Data and Browser History");
+    expect(html).toContain("4. User Responsibility and Service Changes");
   });
 });
