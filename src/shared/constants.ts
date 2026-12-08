@@ -99,6 +99,7 @@ export const MAX_MODEL_NAME_CHARS = 256;
 export const MAX_API_BODY_BYTES = 512 * 1024;
 export const MAX_STREAM_OUTPUT_CHARS = 120000;
 export const MAX_STREAM_TOTAL_SECONDS = 600;
+export const MAX_DISCOVERED_MODELS = 2000;
 
 export const DEFAULT_APP_META: AppMeta = {
   source_languages: SOURCE_LANGUAGES,

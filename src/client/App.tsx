@@ -1,6 +1,5 @@
 import { AlertCircle, Server } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MAX_SOURCE_TEXT_CHARS } from "../shared/constants.ts";
 import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { HistorySidebar } from "./components/HistorySidebar";
@@ -14,11 +13,14 @@ import { useHistoryManager } from "./hooks/useHistoryManager";
 import { useProviders } from "./hooks/useProviders";
 import { useQaChat } from "./hooks/useQaChat";
 import { useTextTranslation } from "./hooks/useTextTranslation";
+import { useWorkspaceActions } from "./hooks/useWorkspaceActions";
 import { useI18n } from "./i18n";
-import { historyStore } from "./storage/historyStore";
+import { documentCheckpointStore } from "./storage/documentCheckpointStore";
+import { isPrivateHistoryId } from "./storage/historyStore";
 import type { TranslationHistoryRecord } from "./types";
 import {
   loadCustomInstructionPreference,
+  loadPrivateModePreference,
   loadSidebarOpenPreference,
   loadSourceLangPreference,
   loadTargetLangPreference,
@@ -26,6 +28,7 @@ import {
   loadTonePreference,
   loadWorkspaceModePreference,
   saveCustomInstructionPreference,
+  savePrivateModePreference,
   saveSidebarOpenPreference,
   saveSourceLangPreference,
   saveTargetLangPreference,
@@ -41,12 +44,11 @@ import {
 
 export function App() {
   const { messages, localizeLanguage, localizeTone } = useI18n();
-  const messagesRef = useRef(messages);
-  messagesRef.current = messages;
 
-  // App theme & layout
+  // App theme, privacy & layout
   const [darkMode, setDarkMode] = useState<boolean>(() => loadThemePreference());
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => loadSidebarOpenPreference());
+  const [privateMode, setPrivateMode] = useState<boolean>(() => loadPrivateModePreference());
 
   // Providers & backend metadata
   const {
@@ -73,17 +75,19 @@ export function App() {
     return matched?.name || matched?.id || activeId;
   }, [availableModels, activeProvider, selectedModel]);
 
-  // Sidebar histories (persisted in browser IndexedDB)
+  // Sidebar histories (lightweight summaries persisted in browser IndexedDB)
   const {
     histories,
     setHistories,
     historyTotal,
+    usingMemoryFallback,
     loadingHistories,
     searchQuery,
     setSearchQuery,
     onlyFavorites,
     setOnlyFavorites,
     loadHistories,
+    fetchFullHistoriesForExport,
   } = useHistoryManager();
 
   // Shared workspace state read across text, back-translation, document, and Q&A hooks
@@ -122,10 +126,17 @@ export function App() {
     saveThemePreference(darkMode);
   }, [darkMode]);
 
-  // Persist sidebar and workspace preferences in localStorage
+  // Persist layout & workspace preferences in localStorage
   useEffect(() => {
     saveSidebarOpenPreference(sidebarOpen);
   }, [sidebarOpen]);
+
+  useEffect(() => {
+    savePrivateModePreference(privateMode);
+    if (privateMode) {
+      documentCheckpointStore.clearAll();
+    }
+  }, [privateMode]);
 
   useEffect(() => {
     saveWorkspaceModePreference(workspaceMode);
@@ -144,8 +155,26 @@ export function App() {
   }, [selectedTone]);
 
   useEffect(() => {
-    saveCustomInstructionPreference(customInstruction);
-  }, [customInstruction]);
+    if (!privateMode) {
+      saveCustomInstructionPreference(customInstruction);
+    }
+  }, [customInstruction, privateMode]);
+
+  const handleToggleSidebar = useCallback(() => {
+    setSidebarOpen((prev) => !prev);
+  }, []);
+
+  const handleToggleDarkMode = useCallback(() => {
+    setDarkMode((prev) => !prev);
+  }, []);
+
+  const handleTogglePrivateMode = useCallback(() => {
+    setPrivateMode((prev) => !prev);
+  }, []);
+
+  const handleCloseSidebar = useCallback(() => {
+    setSidebarOpen(false);
+  }, []);
 
   // Auxiliary back-translation verification
   const {
@@ -169,7 +198,7 @@ export function App() {
     translatedText,
   });
 
-  // Document translation workflow
+  // Document translation workflow (with resumable session checkpoints when not in Private Mode)
   const {
     parsedDoc,
     isParsingDoc,
@@ -179,9 +208,12 @@ export function App() {
     docOutput,
     docAppliedSettings,
     docError,
+    resumableChunks,
     selectDocumentFile,
     clearDocument,
     translateDocument,
+    resumeDocument,
+    discardCheckpoint,
     stopDocumentTranslate,
   } = useDocumentTranslation({
     activeProvider,
@@ -191,6 +223,7 @@ export function App() {
     targetLang,
     selectedTone,
     customInstruction,
+    privateMode,
   });
 
   // Scoped follow-up Q&A chat
@@ -217,6 +250,7 @@ export function App() {
     currentHistoryIdRef,
     activeProvider,
     selectedModel,
+    privateMode,
     onUpdateCurrentHistory: setCurrentHistory,
     onRefreshHistories: refreshHistoriesSync,
   });
@@ -244,6 +278,7 @@ export function App() {
     translatedText,
     selectedTone,
     customInstruction,
+    privateMode,
     currentHistory,
     onSetTranslatedText: setTranslatedText,
     onSetReasoningText: setReasoningText,
@@ -300,202 +335,60 @@ export function App() {
     [docOutput, isTranslatingDoc, docAppliedSettings, currentTranslationSettings],
   );
 
-  const handleSelectTone = (toneId: string) => {
-    setSelectedTone(normalizeTonePreset(toneId));
-  };
-
-  const handleSubmitCustomInstruction = () => {
-    if (workspaceMode === "document") {
-      if (!parsedDoc || isTranslatingDoc) return;
-      void translateDocument();
-      return;
-    }
-
-    if (!sourceText.trim() || isTranslating) return;
-    void executeTranslation({ usePreviousTranslation: false });
-  };
-
-  const handleSendDocumentToTextWorkspace = async () => {
-    if (!parsedDoc || !docOutput) return;
-    resetBackTranslation();
-    const nextSource = parsedDoc.sourcePreview.slice(0, MAX_SOURCE_TEXT_CHARS);
-    const nextTranslated = docOutput.previewText;
-    const transferredSettings: TranslationSettingsSnapshot =
-      docAppliedSettings ?? currentTranslationSettings;
-    const transferredProviderName =
-      providers.find((p) => p.id === transferredSettings.providerId)?.name ??
-      activeProvider?.name ??
-      "";
-    markAutoTranslated({
-      sourceLang,
-      targetLang,
-      sourceText: nextSource,
-    });
-    setSourceText(nextSource);
-    setTranslatedText(nextTranslated);
-    setReasoningText("");
-    setTextAppliedSettings(transferredSettings);
-    setTranslateError(null);
-    setQaError(null);
-
-    try {
-      const saved = await historyStore.upsertTranslation({
-        saveAsNew: true,
-        provider_id: transferredSettings.providerId,
-        provider_name: transferredProviderName,
-        model_name: transferredSettings.modelName,
-        source_lang: transferredSettings.sourceLang,
-        target_lang: transferredSettings.targetLang,
-        source_text: nextSource,
-        translated_text: nextTranslated,
-        reasoning_text: "",
-        tone: transferredSettings.tone,
-        custom_instruction: transferredSettings.customInstruction,
-      });
-      setCurrentHistory(saved);
-      setQaMessages(saved.qa_messages);
-      void loadHistories();
-    } catch {
-      // Fall back gracefully without blocking mode switch
-    }
-
-    setWorkspaceMode("text");
-    qaPanelRef.current?.focusInput();
-  };
-
-  const handleSwapLanguages = () => {
-    if (isTranslating) return;
-    resetBackTranslation();
-    markAutoTranslated();
-    const prevSource = sourceLang;
-    const prevTarget = targetLang;
-    const nextSource = prevTarget;
-    const nextTarget = prevSource === "auto" ? (prevTarget === "ja" ? "en" : "ja") : prevSource;
-
-    setSourceLang(nextSource);
-    setTargetLang(nextTarget);
-
-    if (translatedText.trim()) {
-      setSourceText(translatedText.slice(0, MAX_SOURCE_TEXT_CHARS));
-      setTranslatedText("");
-      setReasoningText("");
-      setCurrentHistory(null);
-      setTextAppliedSettings(null);
-      resetQaState([]);
-    }
-  };
-
-  const handleNewTranslation = () => {
-    abortTranslation();
-    resetBackTranslation();
-    markAutoTranslated();
-    setSourceText("");
-    setTranslatedText("");
-    setReasoningText("");
-    setSelectedTone("standard");
-    setCustomInstruction("");
-    setTranslateError(null);
-    setCurrentHistory(null);
-    setTextAppliedSettings(null);
-    resetQaState([]);
-  };
-
-  const handleSelectHistory = async (id: string) => {
-    abortTranslation();
-    resetBackTranslation();
-    setTranslateError(null);
-    setQaError(null);
-    try {
-      const detail = await historyStore.get(id);
-      if (!detail) {
-        setTranslateError(messagesRef.current.app.historyNotFound);
-        void loadHistories();
-        return;
-      }
-      markAutoTranslated({
-        sourceLang: detail.source_lang,
-        targetLang: detail.target_lang,
-        sourceText: detail.source_text,
-      });
-      const normalizedTone = normalizeTonePreset(detail.tone);
-      setCurrentHistory(detail);
-      setWorkspaceMode("text");
-      setSourceLang(detail.source_lang);
-      setTargetLang(detail.target_lang);
-      setSourceText(detail.source_text);
-      setTranslatedText(detail.translated_text);
-      setReasoningText(detail.reasoning_text || "");
-      setSelectedTone(normalizedTone);
-      setCustomInstruction(detail.custom_instruction || "");
-      setTextAppliedSettings({
-        providerId: detail.provider_id,
-        modelName: detail.model_name,
-        sourceLang: detail.source_lang,
-        targetLang: detail.target_lang,
-        tone: normalizedTone,
-        customInstruction: detail.custom_instruction || "",
-      });
-      resetQaState(detail.qa_messages || []);
-      if (window.innerWidth < 1024) {
-        setSidebarOpen(false);
-      }
-    } catch (err) {
-      setTranslateError(
-        err instanceof Error ? err.message : messagesRef.current.app.historyLoadFailed,
-      );
-    }
-  };
-
-  const handleToggleFavorite = async (id: string, nextValue: boolean) => {
-    try {
-      const updated = await historyStore.toggleFavorite(id, nextValue);
-      if (!updated) return;
-      setHistories((prev) =>
-        prev.map((h) => (h.id === id ? { ...h, is_favorite: updated.is_favorite } : h)),
-      );
-      if (currentHistory?.id === id) {
-        setCurrentHistory((prev) => (prev ? { ...prev, is_favorite: updated.is_favorite } : null));
-      }
-      if (onlyFavorites && !nextValue) {
-        void loadHistories();
-      }
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleDeleteHistory = async (id: string) => {
-    try {
-      await historyStore.delete(id);
-      if (currentHistory?.id === id) {
-        handleNewTranslation();
-      }
-      void loadHistories();
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleClearHistories = async (keepFavorites: boolean) => {
-    try {
-      await historyStore.clear(keepFavorites);
-      if (currentHistory && (!keepFavorites || !currentHistory.is_favorite)) {
-        handleNewTranslation();
-      }
-      void loadHistories();
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleFocusQA = () => {
-    qaPanelRef.current?.focusInput();
-  };
-
-  const handleAskSelection = (question: string) => {
-    void sendQuestion(question);
-    qaPanelRef.current?.scrollIntoView();
-  };
+  const {
+    handleSelectTone,
+    handleSubmitCustomInstruction,
+    handleSendDocumentToTextWorkspace,
+    handleSwapLanguages,
+    handleNewTranslation,
+    handleSelectHistory,
+    handleToggleFavorite,
+    handleDeleteHistory,
+    handleClearHistories,
+    handleFocusQA,
+    handleAskSelection,
+  } = useWorkspaceActions({
+    workspaceMode,
+    setWorkspaceMode,
+    privateMode,
+    providers,
+    activeProvider,
+    sourceLang,
+    setSourceLang,
+    targetLang,
+    setTargetLang,
+    sourceText,
+    setSourceText,
+    translatedText,
+    setTranslatedText,
+    setReasoningText,
+    setSelectedTone,
+    setCustomInstruction,
+    currentHistory,
+    setCurrentHistory,
+    setTextAppliedSettings,
+    currentTranslationSettings,
+    isTranslating,
+    setTranslateError,
+    executeTranslation,
+    abortTranslation,
+    markAutoTranslated,
+    resetBackTranslation,
+    parsedDoc,
+    docOutput,
+    docAppliedSettings,
+    isTranslatingDoc,
+    translateDocument,
+    setQaMessages,
+    setQaError,
+    resetQaState,
+    sendQuestion,
+    qaPanelRef,
+    setHistories,
+    onlyFavorites,
+    loadHistories,
+    setSidebarOpen,
+  });
 
   const localizedSourceLanguages = useMemo(
     () => meta.source_languages.map(localizeLanguage),
@@ -506,8 +399,11 @@ export function App() {
     [meta.target_languages, localizeLanguage],
   );
   const localizedTones = useMemo(() => meta.tones.map(localizeTone), [meta.tones, localizeTone]);
-  const localizedQaSuggestions =
-    messages.qa.suggestions.length > 0 ? messages.qa.suggestions : meta.quick_qa_suggestions;
+  const localizedQaSuggestions = useMemo(
+    () =>
+      messages.qa.suggestions.length > 0 ? messages.qa.suggestions : meta.quick_qa_suggestions,
+    [messages.qa.suggestions, meta.quick_qa_suggestions],
+  );
 
   const activeModelLabel = currentHistory?.model_name
     ? `${currentHistory.provider_name ? `${currentHistory.provider_name} / ` : ""}${currentHistory.model_name}`
@@ -521,6 +417,47 @@ export function App() {
     localizedTargetLanguages.find((l) => l.code === targetLang)?.label ?? targetLang;
   const activeToneLabel = localizedTones.find((t) => t.id === selectedTone)?.label ?? selectedTone;
 
+  const canFavoriteCurrent = currentHistory !== null && !isPrivateHistoryId(currentHistory.id);
+
+  const handleSelectHistorySync = useCallback(
+    (id: string) => {
+      void handleSelectHistory(id);
+    },
+    [handleSelectHistory],
+  );
+
+  const handleToggleFavoriteSync = useCallback(
+    (id: string, val: boolean) => {
+      void handleToggleFavorite(id, val);
+    },
+    [handleToggleFavorite],
+  );
+
+  const handleDeleteHistorySync = useCallback(
+    (id: string) => {
+      void handleDeleteHistory(id);
+    },
+    [handleDeleteHistory],
+  );
+
+  const handleClearHistoriesSync = useCallback(
+    (keepFav: boolean) => {
+      void handleClearHistories(keepFav);
+    },
+    [handleClearHistories],
+  );
+
+  const handleSendQuestionSync = useCallback(
+    (q: string) => {
+      void sendQuestion(q);
+    },
+    [sendQuestion],
+  );
+
+  const handleClearQaSync = useCallback(() => {
+    void clearQA();
+  }, [clearQA]);
+
   return (
     <div className="relative min-h-screen text-slate-900 dark:text-slate-100">
       <div aria-hidden="true" className="app-backdrop" />
@@ -533,8 +470,10 @@ export function App() {
           loadingModels={loadingModels}
           sidebarOpen={sidebarOpen}
           darkMode={darkMode}
-          onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
-          onToggleDarkMode={() => setDarkMode((prev) => !prev)}
+          privateMode={privateMode}
+          onToggleSidebar={handleToggleSidebar}
+          onToggleDarkMode={handleToggleDarkMode}
+          onTogglePrivateMode={handleTogglePrivateMode}
           onSelectProvider={selectProvider}
           onSelectModel={selectModel}
           onRefreshModels={refreshModels}
@@ -549,16 +488,19 @@ export function App() {
             selectedHistoryId={currentHistory?.id ?? null}
             searchQuery={searchQuery}
             onlyFavorites={onlyFavorites}
+            privateMode={privateMode}
+            usingMemoryFallback={usingMemoryFallback}
             languages={localizedSourceLanguages}
             tones={localizedTones}
-            onClose={() => setSidebarOpen(false)}
+            onClose={handleCloseSidebar}
             onSearchChange={setSearchQuery}
             onOnlyFavoritesChange={setOnlyFavorites}
-            onSelectHistory={(id) => void handleSelectHistory(id)}
+            onSelectHistory={handleSelectHistorySync}
             onNewTranslation={handleNewTranslation}
-            onToggleFavorite={(id, val) => void handleToggleFavorite(id, val)}
-            onDeleteHistory={(id) => void handleDeleteHistory(id)}
-            onClearHistories={(keepFav) => void handleClearHistories(keepFav)}
+            onToggleFavorite={handleToggleFavoriteSync}
+            onDeleteHistory={handleDeleteHistorySync}
+            onClearHistories={handleClearHistoriesSync}
+            onFetchFullHistories={fetchFullHistoriesForExport}
           />
 
           <main className="flex min-h-[calc(100vh-3rem)] min-w-0 flex-1 flex-col px-4 pt-3 pb-4 sm:px-6 lg:px-8 2xl:px-10">
@@ -653,6 +595,7 @@ export function App() {
                   isAutoTranslatePending,
                   isFavorite: Boolean(currentHistory?.is_favorite),
                   hasHistory: currentHistory !== null,
+                  canFavorite: canFavoriteCurrent,
                   activeModelLabel,
                   staleSettings: textStaleSettings,
                   error: translateError,
@@ -663,7 +606,7 @@ export function App() {
                   onToggleAutoTranslate: toggleAutoTranslate,
                   onSourceCompositionChange: setIsSourceComposing,
                   onToggleFavorite: () => {
-                    if (currentHistory) {
+                    if (currentHistory && canFavoriteCurrent) {
                       void handleToggleFavorite(currentHistory.id, !currentHistory.is_favorite);
                     }
                   },
@@ -700,11 +643,14 @@ export function App() {
                   isTranslating: isTranslatingDoc,
                   progress: docProgress,
                   output: docOutput,
+                  resumableChunks,
                   staleSettings: docStaleSettings,
                   error: docError,
                   onSelectFile: (file) => void selectDocumentFile(file),
                   onClear: clearDocument,
                   onTranslate: () => void translateDocument(),
+                  onResume: resumeDocument,
+                  onDiscardCheckpoint: discardCheckpoint,
                   onStop: stopDocumentTranslate,
                   onSendToTextWorkspace: () => void handleSendDocumentToTextWorkspace(),
                 }}
@@ -721,9 +667,9 @@ export function App() {
                 streamingReasoning={qaStreamingReasoning}
                 error={qaError}
                 draftQuestion={qaDraftQuestion}
-                onSendQuestion={(q) => void sendQuestion(q)}
+                onSendQuestion={handleSendQuestionSync}
                 onStopStreaming={stopQaStreaming}
-                onClearQA={() => void clearQA()}
+                onClearQA={handleClearQaSync}
               />
             </div>
 

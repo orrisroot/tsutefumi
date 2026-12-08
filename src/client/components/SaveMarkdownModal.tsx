@@ -24,7 +24,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { MAX_FORMAT_INSTRUCTION_CHARS } from "../../shared/constants.ts";
+import {
+  MAX_FORMAT_INSTRUCTION_CHARS,
+  MAX_SOURCE_TEXT_CHARS,
+  MAX_TRANSLATED_TEXT_CHARS,
+} from "../../shared/constants.ts";
 import { api } from "../api/client";
 import { interpolate, useI18n } from "../i18n";
 import type { MarkdownFormatTemplate } from "../types";
@@ -36,6 +40,7 @@ import {
   suggestMarkdownFilename,
   unwrapOuterMarkdownFence,
 } from "../utils/markdownSave";
+import { createRafBatcher } from "../utils/rafBatch";
 import { createStreamAccumulator } from "../utils/streamAccumulator";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { ThinkingDisclosure } from "./ThinkingDisclosure";
@@ -144,7 +149,7 @@ export function SaveMarkdownModal({
 
   const [viewMode, setViewMode] = useState<ViewMode>("preview");
   const [filename, setFilename] = useState<string>(defaultFallbackFilename);
-  const [filenameEdited, setFilenameEdited] = useState(false);
+  const filenameEditedRef = useRef(false);
   const [copied, setCopied] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
 
@@ -184,7 +189,7 @@ export function SaveMarkdownModal({
     setDirectVariant(variant);
     const next = buildDirectForVariant(variant);
     setDirectMarkdown(next);
-    if (!filenameEdited) {
+    if (!filenameEditedRef.current) {
       setFilename(suggestMarkdownFilename(next, "tsutefumi"));
     }
   };
@@ -212,16 +217,21 @@ export function SaveMarkdownModal({
       setViewMode("preview");
 
       const accumulator = createStreamAccumulator();
+      const streamBatcher = createRafBatcher<{ content: string; reasoning: string }>((next) => {
+        if (controller.signal.aborted) return;
+        setAiReasoning(next.reasoning);
+        setAiMarkdown(next.content);
+      });
 
       try {
         await api.streamFormat(
           {
-            source_text: sourceText,
-            translated_text: translatedText,
+            source_text: sourceText.slice(0, MAX_SOURCE_TEXT_CHARS),
+            translated_text: translatedText.slice(0, MAX_TRANSLATED_TEXT_CHARS),
             source_lang: sourceLang,
             target_lang: targetLang,
             template: selectedTemplate,
-            custom_instruction: customInstruction.trim(),
+            custom_instruction: customInstruction.trim().slice(0, MAX_FORMAT_INSTRUCTION_CHARS),
             provider_id: activeProviderId,
             model: activeModel,
             ui_lang: locale,
@@ -233,21 +243,22 @@ export function SaveMarkdownModal({
               case "promote_to_reasoning":
               case "content": {
                 const next = accumulator.applyDelta(event);
-                setAiReasoning(next.reasoning);
-                setAiMarkdown(next.content);
+                streamBatcher.schedule(next);
                 break;
               }
               case "done": {
+                streamBatcher.cancel();
                 const cleaned = unwrapOuterMarkdownFence(event.result.formatted_text);
                 const next = accumulator.setFinal(cleaned, event.result.reasoning_text);
                 setAiMarkdown(next.content);
                 setAiReasoning(next.reasoning);
-                if (!filenameEdited) {
+                if (!filenameEditedRef.current) {
                   setFilename(suggestMarkdownFilename(cleaned, "tsutefumi"));
                 }
                 break;
               }
               case "error":
+                streamBatcher.flush();
                 setFormatError(event.message);
                 break;
             }
@@ -262,6 +273,7 @@ export function SaveMarkdownModal({
           setFormatError(err instanceof Error ? err.message : s.formatErrorFallback);
         }
       } finally {
+        streamBatcher.cancel();
         if (abortRef.current === controller) {
           abortRef.current = null;
           setIsFormatting(false);
@@ -283,7 +295,6 @@ export function SaveMarkdownModal({
       activeProviderId,
       activeModel,
       locale,
-      filenameEdited,
     ],
   );
 
@@ -638,7 +649,7 @@ export function SaveMarkdownModal({
                 value={filename}
                 onChange={(e) => {
                   setFilename(e.target.value);
-                  setFilenameEdited(true);
+                  filenameEditedRef.current = true;
                 }}
                 aria-label={s.filenameAria}
                 placeholder={defaultFallbackFilename}

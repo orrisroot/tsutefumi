@@ -67,6 +67,18 @@ describe("structured logger", () => {
       error: { name: string; message: string };
     };
     expect(parsedErr.error).toEqual({ name: "Error", message: "boom" });
+
+    // Secrets embedded in Error.message must be scrubbed as well
+    logger.error("server.secret_err", {
+      error: new Error(
+        "Failed with Bearer topsecret123 sk-abcdef123456 https://user:pass@llm.local/v1",
+      ),
+    });
+    const secretErrLine = errorLines[1] ?? "";
+    expect(secretErrLine).not.toContain("topsecret123");
+    expect(secretErrLine).not.toContain("sk-abcdef123456");
+    expect(secretErrLine).not.toContain("user:pass");
+    expect(secretErrLine).toContain("[REDACTED]");
   });
 
   it("supports pretty format and silent level", () => {

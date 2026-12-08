@@ -1,4 +1,5 @@
 import { Scale } from "lucide-react";
+import { memo } from "react";
 import { interpolate, useI18n } from "../i18n";
 
 const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.2.0";
@@ -19,7 +20,7 @@ interface FooterProps {
   className?: string;
 }
 
-export function Footer({ className = "" }: FooterProps) {
+export const Footer = memo(function Footer({ className = "" }: FooterProps) {
   const { messages } = useI18n();
   const f = messages.footer;
 
@@ -77,4 +78,4 @@ export function Footer({ className = "" }: FooterProps) {
       </div>
     </footer>
   );
-}
+});

@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../api/client";
 import { buildChunkCustomInstruction } from "../../hooks/useDocumentTranslation";
+import {
+  buildDocumentFingerprint,
+  createDocumentCheckpointStore,
+} from "../../storage/documentCheckpointStore";
 import { decodeSegmentBatch, encodeSegmentBatch, SEGMENT_BATCH_INSTRUCTION } from "./chunking";
 import {
   applyTranslatedParagraphsToXml,
@@ -138,12 +142,14 @@ describe("SRT subtitle translation", () => {
       doc,
       targetLang: "ja",
       translateChunk: async ({ text }) => {
-        const decoded = decodeSegmentBatch(text, 2);
+        const nonce = /\[\[\[SEG_([0-9a-f]+)_0\]\]\]/.exec(text)?.[1];
+        expect(nonce).toBeTruthy();
+        const decoded = decodeSegmentBatch(text, 2, nonce);
         expect(decoded).toEqual(["Hello, everyone.", "Welcome to TsuteFumi.\nLet's begin."]);
-        return encodeSegmentBatch([
-          "皆さん、こんにちは。",
-          "TsuteFumi へようこそ。\n始めましょう。",
-        ]);
+        return encodeSegmentBatch(
+          ["皆さん、こんにちは。", "TsuteFumi へようこそ。\n始めましょう。"],
+          nonce,
+        );
       },
     });
 
@@ -231,12 +237,13 @@ describe("DOCX OOXML ZIP & XML preservation", () => {
     const output = await translateParsedDocument({
       doc,
       targetLang: "ja",
-      translateChunk: async () =>
-        encodeSegmentBatch([
-          "プロジェクト計画 & 範囲",
-          "<高品質>な成果を提供します。",
-          "社外秘ドラフト",
-        ]),
+      translateChunk: async ({ text }) => {
+        const nonce = /\[\[\[SEG_([0-9a-f]+)_0\]\]\]/.exec(text)?.[1];
+        return encodeSegmentBatch(
+          ["プロジェクト計画 & 範囲", "<高品質>な成果を提供します。", "社外秘ドラフト"],
+          nonce,
+        );
+      },
     });
 
     expect(output.filename).toBe("proposal.ja.docx");
@@ -394,5 +401,114 @@ describe("document translation cancellation", () => {
 
     expect(attempts).toBe(2);
     expect(output.previewText).toContain("こんにちは世界。");
+  });
+
+  it("persists checkpoints and resumes interrupted multi-chunk document translations", async () => {
+    const backing = new Map<string, string>();
+    const memoryStorage: Storage = {
+      get length() {
+        return backing.size;
+      },
+      clear: () => backing.clear(),
+      getItem: (key) => backing.get(key) ?? null,
+      key: (index) => Array.from(backing.keys())[index] ?? null,
+      removeItem: (key) => {
+        backing.delete(key);
+      },
+      setItem: (key, value) => {
+        backing.set(key, value);
+      },
+    };
+
+    let nowMs = 1_000_000;
+    const cpStore = createDocumentCheckpointStore({
+      storage: memoryStorage,
+      now: () => nowMs,
+      maxCheckpoints: 2,
+      ttlMs: 60_000,
+    });
+
+    const doc = parsePlainTextDocument(
+      "First paragraph.\n\nSecond paragraph.\n\nThird paragraph.",
+      "guide.txt",
+      54,
+      20,
+    );
+    expect(doc.chunks.length).toBeGreaterThanOrEqual(3);
+
+    const fingerprint = buildDocumentFingerprint({
+      fileName: doc.filename,
+      fileSizeBytes: doc.fileSizeBytes,
+      format: doc.format,
+      sourceLang: "en",
+      targetLang: "ja",
+      tone: "standard",
+      customInstruction: "",
+      chunkTexts: doc.chunks.map((c) => (c.kind === "text" ? c.text : c.segments.join("\u001e"))),
+    });
+
+    // Different target language yields a different fingerprint
+    const differentFingerprint = buildDocumentFingerprint({
+      fileName: doc.filename,
+      fileSizeBytes: doc.fileSizeBytes,
+      format: doc.format,
+      sourceLang: "en",
+      targetLang: "fr",
+      tone: "standard",
+      customInstruction: "",
+      chunkTexts: doc.chunks.map((c) => (c.kind === "text" ? c.text : c.segments.join("\u001e"))),
+    });
+    expect(differentFingerprint).not.toBe(fingerprint);
+
+    // First run aborts after chunk 1 completes
+    const controller = new AbortController();
+    const firstRunSeen: string[] = [];
+    await expect(
+      translateParsedDocument({
+        doc,
+        targetLang: "ja",
+        signal: controller.signal,
+        onChunkCompleted: (completed) => {
+          cpStore.save({
+            fingerprint,
+            fileName: doc.filename,
+            totalChunks: doc.chunks.length,
+            completedChunks: completed.map((c) => (Array.isArray(c) ? [...c] : c)),
+          });
+          if (completed.length === 1) {
+            controller.abort();
+          }
+        },
+        translateChunk: async ({ text }) => {
+          firstRunSeen.push(text);
+          return `[JA] ${text}`;
+        },
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+
+    expect(firstRunSeen).toHaveLength(1);
+    const savedCheckpoint = cpStore.load(fingerprint);
+    expect(savedCheckpoint?.completedChunks).toHaveLength(1);
+
+    // Second run resumes from checkpoint and only translates the remaining chunks
+    const resumedSeen: string[] = [];
+    const output = await translateParsedDocument({
+      doc,
+      targetLang: "ja",
+      initialCompletedChunks: savedCheckpoint?.completedChunks,
+      translateChunk: async ({ text }) => {
+        resumedSeen.push(text);
+        return `[JA] ${text}`;
+      },
+    });
+
+    expect(resumedSeen).toHaveLength(doc.chunks.length - 1);
+    expect(output.previewText).toContain("[JA] First paragraph.");
+    expect(output.previewText).toContain("[JA] Second paragraph.");
+    expect(output.previewText).toContain("[JA] Third paragraph.");
+
+    // TTL expiration purges stale checkpoints
+    nowMs += 61_000;
+    expect(cpStore.load(fingerprint)).toBeNull();
   });
 });

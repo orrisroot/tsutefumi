@@ -31,7 +31,10 @@
     "refreshModelsTitle": "このプロバイダーのモデル一覧を再取得",
     "switchToLightMode": "ライトモードへ切替",
     "switchToDarkMode": "ダークモードへ切替",
-    "languageSwitcherAria": "表示言語"
+    "languageSwitcherAria": "表示言語",
+    "privateModeEnable": "プライベートモードを有効化（翻訳履歴をブラウザに保存しない）",
+    "privateModeDisable": "プライベートモードを解除（翻訳履歴の自動保存を再開）",
+    "privateModeBadge": "非保存"
   },
   "workspace": {
     "modeSwitcherAria": "入力モード切替",
@@ -122,7 +125,10 @@
     "pdfOutputNote": "PDF の翻訳結果は、見出し・段落構造を保持した Markdown（.md）としてダウンロードされます。",
     "docxOutputNote": "DOCX の翻訳結果は、元のスタイル・見出し・表・画像を保持した .docx としてダウンロードされます。",
     "parseErrorFallback": "選択したドキュメントの読み込みに失敗しました。",
-    "translateErrorFallback": "ドキュメントの翻訳中にエラーが発生しました。"
+    "translateErrorFallback": "ドキュメントの翻訳中にエラーが発生しました。",
+    "resumeBanner": "前回の途中経過が見つかりました（{completed} / {total} チャンク完了済み）。",
+    "resumeButton": "続きから再開",
+    "discardCheckpointButton": "破棄"
   },
   "toneBar": {
     "label": "トーン調整",
@@ -191,7 +197,9 @@
     "exportDone": "{format} を保存しました",
     "justNow": "たった今",
     "minutesAgo": "{count}分前",
-    "hoursAgo": "{count}時間前"
+    "hoursAgo": "{count}時間前",
+    "privateModeBanner": "プライベートモード有効中 — 新しい翻訳と質疑はメモリ上のみで保持され、ブラウザに保存されません。",
+    "memoryFallbackNotice": "ブラウザ保存（IndexedDB）を利用できないため、履歴はこのタブ内のみ一時保持されます。"
   },
   "languages": {
     "auto": "自動検出",
@@ -293,5 +301,11 @@
     "licenseLinkTitle": "GitHub でライセンスを表示",
     "githubLabel": "GitHub",
     "githubLinkTitle": "GitHub で TsuteFumi リポジトリを開く"
+  },
+  "errorBoundary": {
+    "title": "表示中にエラーが発生しました",
+    "description": "予期しない画面エラーが発生しました。保存済みの翻訳履歴には影響ありません。",
+    "retryButton": "再試行",
+    "reloadButton": "ページを再読み込み"
   }
 }

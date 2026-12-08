@@ -31,7 +31,10 @@
     "refreshModelsTitle": "Refresh models for this provider",
     "switchToLightMode": "Switch to light mode",
     "switchToDarkMode": "Switch to dark mode",
-    "languageSwitcherAria": "Display language"
+    "languageSwitcherAria": "Display language",
+    "privateModeEnable": "Enable Private Mode (do not save translations to browser history)",
+    "privateModeDisable": "Disable Private Mode (resume saving to browser history)",
+    "privateModeBadge": "Private"
   },
   "workspace": {
     "modeSwitcherAria": "Input mode",
@@ -122,7 +125,10 @@
     "pdfOutputNote": "PDF translations download as structured Markdown (.md) preserving inferred headings and paragraphs.",
     "docxOutputNote": "DOCX downloads preserve original Word styles, headings, tables, and embedded media.",
     "parseErrorFallback": "Failed to read the selected document.",
-    "translateErrorFallback": "An error occurred while translating the document."
+    "translateErrorFallback": "An error occurred while translating the document.",
+    "resumeBanner": "Interrupted translation found ({completed} / {total} chunks saved in this tab).",
+    "resumeButton": "Resume",
+    "discardCheckpointButton": "Discard"
   },
   "toneBar": {
     "label": "Tone",
@@ -191,7 +197,9 @@
     "exportDone": "Exported {format}",
     "justNow": "Just now",
     "minutesAgo": "{count}m ago",
-    "hoursAgo": "{count}h ago"
+    "hoursAgo": "{count}h ago",
+    "privateModeBanner": "Private Mode is active — new translations and Q&A are kept only in memory and not saved to this browser.",
+    "memoryFallbackNotice": "Browser storage (IndexedDB) is unavailable; history is kept only for this tab session."
   },
   "languages": {
     "auto": "Auto Detect",
@@ -293,5 +301,11 @@
     "licenseLinkTitle": "View License on GitHub",
     "githubLabel": "GitHub",
     "githubLinkTitle": "Open TsuteFumi repository on GitHub"
+  },
+  "errorBoundary": {
+    "title": "Something went wrong",
+    "description": "An unexpected display error occurred. Your saved browser history is unaffected.",
+    "retryButton": "Try again",
+    "reloadButton": "Reload page"
   }
 }

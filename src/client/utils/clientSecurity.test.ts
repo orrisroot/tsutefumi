@@ -1,7 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  MAX_QA_PAST_MESSAGE_CHARS,
+  MAX_QA_PAST_MESSAGES_TOTAL_CHARS,
+} from "../../shared/constants.ts";
+import { ApiError, api } from "../api/client";
 import { sanitizeMarkdownUrl } from "../components/MarkdownPreview";
 import { buildValidPastMessages } from "../hooks/useQaChat";
 import type { QAMessage } from "../types";
+import { createRafBatcher } from "./rafBatch";
 import { createStreamAccumulator } from "./streamAccumulator";
 
 describe("sanitizeMarkdownUrl", () => {
@@ -77,5 +83,164 @@ describe("buildValidPastMessages", () => {
       { role: "user", content: "q2 replaces unpaired q1" },
       { role: "assistant", content: "a2" },
     ]);
+  });
+
+  it("clamps oversized past messages and trims older pairs to satisfy server character budgets", () => {
+    const raw: QAMessage[] = [
+      makeMsg("user", "u1", 0),
+      makeMsg("assistant", "a".repeat(12_000), 1),
+      makeMsg("user", "u2", 2),
+      makeMsg("assistant", "b".repeat(12_000), 3),
+      makeMsg("user", "u3", 4),
+      makeMsg("assistant", "c".repeat(12_000), 5),
+      makeMsg("user", "u4", 6),
+      makeMsg("assistant", "d".repeat(12_000), 7),
+    ];
+
+    const result = buildValidPastMessages(raw);
+    expect(result.length % 2).toBe(0);
+    expect(result.length).toBeGreaterThanOrEqual(2);
+    for (const msg of result) {
+      expect(msg.content.length).toBeLessThanOrEqual(MAX_QA_PAST_MESSAGE_CHARS);
+    }
+    const total = result.reduce((sum, item) => sum + item.content.length, 0);
+    expect(total).toBeLessThanOrEqual(MAX_QA_PAST_MESSAGES_TOTAL_CHARS);
+    // Most recent pair is preserved
+    expect(result.at(-2)?.content).toBe("u4");
+    expect(result.at(-1)?.content.startsWith("ddd")).toBe(true);
+  });
+});
+
+describe("createRafBatcher", () => {
+  it("coalesces multiple rapid updates into one scheduled frame and supports flush/cancel", () => {
+    const frames = new Map<number, () => void>();
+    let nextHandle = 1;
+    const applied: string[] = [];
+
+    const batcher = createRafBatcher<string>((value) => applied.push(value), {
+      scheduleFrame: (cb) => {
+        const handle = nextHandle++;
+        frames.set(handle, cb);
+        return handle;
+      },
+      cancelFrame: (handle) => {
+        frames.delete(handle);
+      },
+    });
+
+    batcher.schedule("a");
+    batcher.schedule("ab");
+    batcher.schedule("abc");
+    expect(applied).toEqual([]);
+    expect(frames.size).toBe(1);
+
+    // Executing the single scheduled frame delivers only the latest coalesced value
+    for (const cb of frames.values()) {
+      cb();
+    }
+    frames.clear();
+    expect(applied).toEqual(["abc"]);
+
+    // flush() commits immediately and cancels the scheduled frame
+    batcher.schedule("final");
+    expect(frames.size).toBe(1);
+    batcher.flush();
+    expect(applied).toEqual(["abc", "final"]);
+    expect(frames.size).toBe(0);
+
+    // cancel() discards pending updates without invoking apply
+    batcher.schedule("dropped");
+    batcher.cancel();
+    expect(frames.size).toBe(0);
+    expect(applied).toEqual(["abc", "final"]);
+  });
+});
+
+describe("api streaming idle timeout", () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("aborts and throws ApiError(504) when an SSE stream stalls beyond idleTimeoutMs", async () => {
+    globalThis.fetch = vi.fn(async () => {
+      const stalledStream = new ReadableStream<Uint8Array>({
+        start() {
+          // Intentionally never enqueue chunks or close
+        },
+      });
+      return new Response(stalledStream, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    }) as typeof fetch;
+
+    await expect(
+      api.streamTranslate(
+        {
+          provider_id: "local-lm",
+          model: "m_test",
+          source_text: "Hello",
+          source_lang: "en",
+          target_lang: "ja",
+          tone: "standard",
+          custom_instruction: "",
+          previous_translation: "",
+        },
+        () => {},
+        undefined,
+        40,
+      ),
+    ).rejects.toSatisfy((err: unknown) => {
+      expect(err).toBeInstanceOf(ApiError);
+      expect((err as ApiError).status).toBe(504);
+      expect((err as ApiError).message).toContain("timed out");
+      return true;
+    });
+  });
+
+  it("resets the idle timer on SSE keepalive comments so slow streams succeed", async () => {
+    const encoder = new TextEncoder();
+    const events: string[] = [];
+
+    globalThis.fetch = vi.fn(async () => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          setTimeout(() => controller.enqueue(encoder.encode(": keepalive\n\n")), 25);
+          setTimeout(() => controller.enqueue(encoder.encode(": keepalive\n\n")), 50);
+          setTimeout(() => {
+            controller.enqueue(encoder.encode('data: {"type":"content","delta":"こんにちは"}\n\n'));
+            controller.close();
+          }, 75);
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    }) as typeof fetch;
+
+    await api.streamTranslate(
+      {
+        provider_id: "local-lm",
+        model: "m_test",
+        source_text: "Hello",
+        source_lang: "en",
+        target_lang: "ja",
+        tone: "standard",
+        custom_instruction: "",
+        previous_translation: "",
+      },
+      (evt) => {
+        if (evt.type === "content") {
+          events.push(evt.delta);
+        }
+      },
+      undefined,
+      60,
+    );
+
+    expect(events).toEqual(["こんにちは"]);
   });
 });

@@ -1,10 +1,16 @@
-import type { QAMessage, TranslationHistoryRecord } from "../types";
+import type { HistorySummaryRecord, QAMessage, TranslationHistoryRecord } from "../types";
 
 const DEFAULT_DB_NAME = "tsutefumi_db";
 const DB_VERSION = 1;
 const STORE_NAME = "translation_histories";
 const SYNC_CHANNEL_NAME = "tsutefumi_history_sync";
 const DEFAULT_MAX_NON_FAVORITE_RECORDS = 500;
+const HISTORY_PREVIEW_MAX_CHARS = 240;
+export const PRIVATE_HISTORY_ID_PREFIX = "private:";
+
+export function isPrivateHistoryId(id: string | null | undefined): boolean {
+  return typeof id === "string" && id.startsWith(PRIVATE_HISTORY_ID_PREFIX);
+}
 
 export interface HistoryListParams {
   q?: string;
@@ -15,6 +21,12 @@ export interface HistoryListParams {
 export interface HistoryListResult {
   results: TranslationHistoryRecord[];
   total: number;
+}
+
+export interface HistorySummaryListResult {
+  results: HistorySummaryRecord[];
+  total: number;
+  usingMemoryFallback: boolean;
 }
 
 export interface UpsertTranslationParams {
@@ -34,6 +46,8 @@ export interface UpsertTranslationParams {
 
 export interface HistoryStore {
   list(params?: HistoryListParams): Promise<HistoryListResult>;
+  listSummaries(params?: HistoryListParams): Promise<HistorySummaryListResult>;
+  isUsingMemoryFallback(): boolean;
   get(id: string): Promise<TranslationHistoryRecord | null>;
   upsertTranslation(params: UpsertTranslationParams): Promise<TranslationHistoryRecord>;
   toggleFavorite(id: string, isFavorite: boolean): Promise<TranslationHistoryRecord | null>;
@@ -109,7 +123,36 @@ function cloneRecord(record: TranslationHistoryRecord): TranslationHistoryRecord
   };
 }
 
-function compareRecordsDesc(a: TranslationHistoryRecord, b: TranslationHistoryRecord): number {
+function truncatePreview(text: string, maxChars = HISTORY_PREVIEW_MAX_CHARS): string {
+  if (text.length <= maxChars) return text;
+  return `${text.slice(0, maxChars)}…`;
+}
+
+export function toHistorySummary(record: TranslationHistoryRecord): HistorySummaryRecord {
+  return {
+    id: record.id,
+    provider_id: record.provider_id,
+    provider_name: record.provider_name,
+    model_name: record.model_name,
+    source_lang: record.source_lang,
+    target_lang: record.target_lang,
+    source_preview: truncatePreview(record.source_text),
+    translated_preview: truncatePreview(record.translated_text),
+    tone: record.tone,
+    is_favorite: record.is_favorite,
+    qa_count: record.qa_messages.length,
+    created_at: record.created_at,
+    updated_at: record.updated_at,
+  };
+}
+
+interface SortableHistoryMeta {
+  id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+function compareRecordsDesc(a: SortableHistoryMeta, b: SortableHistoryMeta): number {
   if (a.updated_at !== b.updated_at) {
     return a.updated_at < b.updated_at ? 1 : -1;
   }
@@ -122,6 +165,26 @@ function compareRecordsDesc(a: TranslationHistoryRecord, b: TranslationHistoryRe
   return 0;
 }
 
+function matchesHistoryFilter(
+  item: TranslationHistoryRecord,
+  query: string,
+  onlyFavorites: boolean,
+): boolean {
+  if (onlyFavorites && !item.is_favorite) {
+    return false;
+  }
+  if (!query) {
+    return true;
+  }
+  return (
+    item.source_text.toLowerCase().includes(query) ||
+    item.translated_text.toLowerCase().includes(query) ||
+    item.custom_instruction.toLowerCase().includes(query) ||
+    item.model_name.toLowerCase().includes(query) ||
+    item.provider_name.toLowerCase().includes(query)
+  );
+}
+
 function filterAndSortRecords(
   records: TranslationHistoryRecord[],
   params?: HistoryListParams,
@@ -129,21 +192,7 @@ function filterAndSortRecords(
   const query = (params?.q ?? "").trim().toLowerCase();
   const onlyFavorites = Boolean(params?.favorite);
 
-  const filtered = records.filter((item) => {
-    if (onlyFavorites && !item.is_favorite) {
-      return false;
-    }
-    if (!query) {
-      return true;
-    }
-    return (
-      item.source_text.toLowerCase().includes(query) ||
-      item.translated_text.toLowerCase().includes(query) ||
-      item.custom_instruction.toLowerCase().includes(query) ||
-      item.model_name.toLowerCase().includes(query) ||
-      item.provider_name.toLowerCase().includes(query)
-    );
-  });
+  const filtered = records.filter((item) => matchesHistoryFilter(item, query, onlyFavorites));
 
   filtered.sort(compareRecordsDesc);
 
@@ -245,6 +294,10 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
   };
 
   return {
+    isUsingMemoryFallback(): boolean {
+      return useMemoryFallback;
+    },
+
     async list(params?: HistoryListParams): Promise<HistoryListResult> {
       const db = await openDb();
       if (!db) {
@@ -260,6 +313,78 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
 
       const normalized = rawItems.map(normalizeRecord);
       return filterAndSortRecords(normalized, params);
+    },
+
+    async listSummaries(params?: HistoryListParams): Promise<HistorySummaryListResult> {
+      const query = (params?.q ?? "").trim().toLowerCase();
+      const onlyFavorites = Boolean(params?.favorite);
+      const maxLimit =
+        typeof params?.limit === "number" && Number.isFinite(params.limit)
+          ? Math.max(1, Math.floor(params.limit))
+          : undefined;
+
+      const db = await openDb();
+      if (!db) {
+        const all = Array.from(memoryFallback.values(), cloneRecord);
+        const filtered = filterAndSortRecords(all, params);
+        return {
+          results: filtered.results.map(toHistorySummary),
+          total: filtered.total,
+          usingMemoryFallback: useMemoryFallback,
+        };
+      }
+
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const done = transactionDone(tx);
+      const store = tx.objectStore(STORE_NAME);
+
+      // Stream via the updated_at index cursor when supported so full translation
+      // payloads, reasoning logs, and Q&A threads are projected immediately and GC-eligible.
+      const hasUpdatedAtIndex =
+        typeof store.index === "function" &&
+        (!store.indexNames || store.indexNames.contains("updated_at"));
+
+      if (hasUpdatedAtIndex) {
+        const summaries: HistorySummaryRecord[] = [];
+        const cursorReq = store.index("updated_at").openCursor(null, "prev");
+        await new Promise<void>((resolve, reject) => {
+          cursorReq.onsuccess = () => {
+            const cursor = cursorReq.result;
+            if (!cursor) {
+              resolve();
+              return;
+            }
+            const normalized = normalizeRecord(cursor.value as TranslationHistoryRecord);
+            if (matchesHistoryFilter(normalized, query, onlyFavorites)) {
+              summaries.push(toHistorySummary(normalized));
+            }
+            cursor.continue();
+          };
+          cursorReq.onerror = () =>
+            reject(cursorReq.error ?? new Error("IndexedDB cursor iteration failed"));
+        });
+        await done;
+
+        summaries.sort(compareRecordsDesc);
+        const total = summaries.length;
+        const results = maxLimit !== undefined ? summaries.slice(0, maxLimit) : summaries;
+        return {
+          results,
+          total,
+          usingMemoryFallback: useMemoryFallback,
+        };
+      }
+
+      const rawItems = await requestToPromise<TranslationHistoryRecord[]>(store.getAll());
+      await done;
+
+      const normalized = rawItems.map(normalizeRecord);
+      const filtered = filterAndSortRecords(normalized, params);
+      return {
+        results: filtered.results.map(toHistorySummary),
+        total: filtered.total,
+        usingMemoryFallback: useMemoryFallback,
+      };
     },
 
     async get(id: string): Promise<TranslationHistoryRecord | null> {

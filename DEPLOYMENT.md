@@ -6,7 +6,7 @@ This guide covers production deployment options for **TsuteFumi**, including dir
 
 In production, a single **Node.js 26+** process serves both:
 
-- Compiled frontend static assets (`dist/client/`) at `/` (`Cache-Control: public, max-age=31536000, immutable` for `/assets/*` and `no-cache` for `index.html`)
+- Compiled frontend static assets (`dist/client/`) at `/` (`Cache-Control: public, max-age=31536000, immutable` for `/assets/*`, `no-cache` for `index.html`, weak `ETag`/`304 Not Modified`, and on-the-fly `gzip` compression for compressible assets)
 - Backend API routes at `/api/*` on the same hostname and port (`PORT`, default `8000`)
 
 Because `npm run build` bundles both the frontend (`dist/client/`) and the Hono backend (`dist/server/index.mjs`), production runtimes require only `dist/` and provider configuration (`providers.json` or `LLM_PROVIDERS_JSON`)—no `node_modules` and no database.
@@ -37,7 +37,7 @@ Open `http://<server-host>:8000` (the API is available at `http://<server-host>:
 
 ### Running with `systemd`
 
-Bind `HOST=127.0.0.1` when placing TsuteFumi behind a local reverse proxy, and enable `TRUST_PROXY=true` so per-IP rate limiting and concurrent stream caps read `X-Forwarded-For` / `X-Real-IP`:
+Create a dedicated non-privileged system user (e.g. `sudo useradd --system --home-dir /opt/tsutefumi --shell /usr/sbin/nologin tsutefumi`), restrict `providers.json` permissions (`chmod 640` / owned by `root:tsutefumi`), bind `HOST=127.0.0.1` behind your reverse proxy, and configure `ALLOWED_HOSTS` and `TRUST_PROXY=true`:
 
 ```ini
 [Unit]
@@ -46,14 +46,27 @@ After=network.target
 
 [Service]
 Type=simple
+User=tsutefumi
+Group=tsutefumi
 WorkingDirectory=/opt/tsutefumi
 Environment=NODE_ENV=production
 Environment=HOST=127.0.0.1
 Environment=PORT=8000
+Environment=ALLOWED_HOSTS=translate.example.com
 Environment=TRUST_PROXY=true
+Environment=TRUSTED_PROXY_IPS=127.0.0.1/8,::1/128
 Environment=LLM_PROVIDERS_FILE=/opt/tsutefumi/providers.json
 ExecStart=/usr/bin/node /opt/tsutefumi/dist/server/index.mjs
 Restart=on-failure
+
+# Service sandboxing
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/opt/tsutefumi
+RestrictAddressFamilies=AF_INET AF_INET6
+LockPersonality=true
 
 [Install]
 WantedBy=multi-user.target
@@ -68,9 +81,17 @@ sudo systemctl enable --now tsutefumi
 
 ## Option 2: Container Deployment (Docker / Podman)
 
-The multi-stage `Dockerfile` builds on `node:26-slim`, copies only `dist/` (without `node_modules`) into the runtime image, runs as the non-root `node` user, and defines a built-in `HEALTHCHECK` against `/api/health`.
+The multi-stage `Dockerfile` builds on `node:26-slim`, copies only the production client bundle and server entrypoint (without `node_modules` or sourcemaps) into the runtime image, runs as the non-root `node` user, and defines a built-in `HEALTHCHECK` against `/api/health`. `compose.yml` further hardens the container with `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges`, `init: true`, resource limits, and loopback-only port binding (`127.0.0.1:8000`).
 
-1. Create `providers.json` in the repository root. To reach an LLM server running on the host machine from inside the container, use `http://host.docker.internal:1234/v1` (mapped via `extra_hosts: host.docker.internal:host-gateway` in `compose.yml`).
+1. Place `providers.json` inside a dedicated `./config/` directory so mounting `./config:/app/config:ro` preserves hot-reloading across atomic editor saves:
+
+```bash
+mkdir -p config
+cp providers.example.json config/providers.json # edit with your LLM endpoints
+chmod 640 config/providers.json
+```
+
+To reach an LLM server running on the host machine from inside the container, uncomment `extra_hosts: ["host.docker.internal:host-gateway"]` in `compose.yml` and use `http://host.docker.internal:1234/v1` in `config/providers.json`.
 2. Build and start the container:
 
 ```bash
@@ -81,22 +102,23 @@ podman compose up -d --build
 
 Container configuration notes:
 
-- **Custom Port**: Override the published host port with `PORT=8080 docker compose up -d`.
-- **SELinux Hosts (Podman)**: Append `,Z` to the read-only volume mount in `compose.yml`:
-  `./providers.json:/app/providers.json:ro,Z`.
-- **Environment-Only Provider Config**: Alternatively, pass `LLM_PROVIDERS_JSON` in `compose.yml` instead of mounting `providers.json`.
-- **Reverse Proxy**: Add `TRUST_PROXY: "true"` under `environment` in `compose.yml` when serving the container behind Caddy, Nginx, or Apache.
+- **Bind Address & Port**: By default `compose.yml` binds `127.0.0.1:${PORT:-8000}:8000` so the unauthenticated service is not exposed directly on your LAN (note Docker bypasses host UFW rules when binding `0.0.0.0`). Override with `PORT=8080` or `BIND_HOST=0.0.0.0` only on a trusted private network.
+- **SELinux Hosts (Podman)**: Append `,Z` to the read-only directory mount in `compose.yml`:
+  `./config:/app/config:ro,Z`.
+- **Provider Secrets**: Prefer mounting `./config/providers.json` (or Docker/Podman secrets pointed to by `LLM_PROVIDERS_FILE`) over `LLM_PROVIDERS_JSON` so API keys are not visible in container environment metadata (`docker inspect` / `/proc`).
+- **Reverse Proxy**: Uncomment `TRUST_PROXY: "true"`, `TRUSTED_PROXY_IPS`, and `ALLOWED_HOSTS` under `environment` in `compose.yml` when serving behind Caddy, Nginx, or Apache.
 
 ## HTTPS Reverse Proxy
 
 Because `/api/translate/stream`, `/api/qa/stream`, and `/api/format/stream` use Server-Sent Events (SSE), disable proxy response buffering and set a generous upstream read timeout (`600s`) so streamed tokens flush immediately. Also set `TRUST_PROXY=true` on the TsuteFumi server when running behind a trusted reverse proxy, preserve the incoming `Host` header, and set `TRUST_PROXY_HOPS` if more than one trusted proxy sits in front of TsuteFumi.
 
-> **Access Control Note:** TsuteFumi does not include built-in user authentication. Before exposing an instance on the public internet, enforce authentication at the reverse proxy or network layer (for example Basic Auth, OAuth2 Proxy, Tailscale, or Cloudflare Access) so unauthorized visitors cannot consume backend LLM capacity or API keys configured in `providers.json`.
+> **Access Control & Trusted Auth Header Integration:** TsuteFumi delegates user authentication to your reverse proxy or network layer (for example Basic Auth, OAuth2 Proxy, Authelia, Tailscale, or Cloudflare Access) so unauthorized visitors cannot consume backend LLM capacity or API keys configured in `providers.json`. When your authenticating proxy injects a verified user header (such as `X-Forwarded-User` or `Cf-Access-Authenticated-User-Email`), set `TRUST_PROXY=true`, `TRUSTED_PROXY_IPS`, `TRUSTED_AUTH_USER_HEADER=<header>`, and optionally `TRUSTED_AUTH_REQUIRED=true` to reject unauthenticated API calls with `401` and scope rate/concurrency limits per hashed user identity.
 
 ### Caddy
 
 ```caddyfile
 translate.example.com {
+    header Strict-Transport-Security "max-age=31536000; includeSubDomains"
     reverse_proxy 127.0.0.1:8000
 }
 ```

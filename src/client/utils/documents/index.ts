@@ -2,9 +2,10 @@ import { MAX_SOURCE_TEXT_CHARS } from "../../../shared/constants.ts";
 import { ApiError } from "../../api/client";
 import { triggerBlobDownload } from "../download";
 import {
+  buildSegmentBatchInstruction,
+  createBatchMarkerNonce,
   decodeSegmentBatch,
   encodeSegmentBatch,
-  SEGMENT_BATCH_INSTRUCTION,
   splitTextIntoChunks,
 } from "./chunking";
 import { parseDocxDocument } from "./docxDoc";
@@ -91,7 +92,18 @@ export interface TranslateDocumentParams {
   targetLang: string;
   translateChunk: (params: TranslateChunkFnParams) => Promise<string>;
   onProgress?: (progress: DocumentTranslationProgress) => void;
+  initialCompletedChunks?: ReadonlyArray<string | string[]>;
+  onChunkCompleted?: (completedChunks: ReadonlyArray<string | string[]>) => void;
   signal?: AbortSignal;
+}
+
+const MAX_LIVE_PREVIEW_CHARS = 24_000;
+
+function boundLivePreview(text: string): string {
+  if (text.length <= MAX_LIVE_PREVIEW_CHARS) {
+    return text;
+  }
+  return `…\n\n${text.slice(-MAX_LIVE_PREVIEW_CHARS)}`;
 }
 
 function buildPartialPreview(completedResults: ReadonlyArray<string | string[]>): string {
@@ -103,7 +115,37 @@ function buildPartialPreview(completedResults: ReadonlyArray<string | string[]>)
       parts.push(item);
     }
   }
-  return parts.join("\n\n");
+  return boundLivePreview(parts.join("\n\n"));
+}
+
+function sanitizeInitialCompletedChunks(
+  doc: ParsedDocument,
+  initialCompletedChunks?: ReadonlyArray<string | string[]>,
+): Array<string | string[]> {
+  if (!initialCompletedChunks || initialCompletedChunks.length === 0) {
+    return [];
+  }
+  const restored: Array<string | string[]> = [];
+  const limit = Math.min(initialCompletedChunks.length, doc.chunks.length);
+  for (let i = 0; i < limit; i++) {
+    const chunk = doc.chunks[i];
+    const entry = initialCompletedChunks[i];
+    if (!chunk || entry === undefined) break;
+    if (chunk.kind === "text") {
+      if (typeof entry !== "string") break;
+      restored.push(entry);
+    } else {
+      if (
+        !Array.isArray(entry) ||
+        entry.length !== chunk.segments.length ||
+        !entry.every((item) => typeof item === "string")
+      ) {
+        break;
+      }
+      restored.push([...entry]);
+    }
+  }
+  return restored;
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
@@ -187,19 +229,22 @@ export async function translateParsedDocument({
   targetLang,
   translateChunk,
   onProgress,
+  initialCompletedChunks,
+  onChunkCompleted,
   signal,
 }: TranslateDocumentParams): Promise<DocumentTranslationOutput> {
   const totalChunks = doc.chunks.length;
-  const translatedChunks: Array<string | string[]> = [];
+  const translatedChunks = sanitizeInitialCompletedChunks(doc, initialCompletedChunks);
+  const startIndex = translatedChunks.length;
 
   onProgress?.({
-    completedChunks: 0,
+    completedChunks: startIndex,
     totalChunks,
     activeChunkStreamingText: "",
-    partialPreview: "",
+    partialPreview: buildPartialPreview(translatedChunks),
   });
 
-  for (let i = 0; i < totalChunks; i++) {
+  for (let i = startIndex; i < totalChunks; i++) {
     throwIfAborted(signal);
     const chunk = doc.chunks[i];
     if (!chunk) continue;
@@ -216,7 +261,9 @@ export async function translateParsedDocument({
             completedChunks: i,
             totalChunks,
             activeChunkStreamingText: streamingText,
-            partialPreview: previewPrefix ? `${previewPrefix}\n\n${streamingText}` : streamingText,
+            partialPreview: boundLivePreview(
+              previewPrefix ? `${previewPrefix}\n\n${streamingText}` : streamingText,
+            ),
           });
         },
       );
@@ -233,34 +280,39 @@ export async function translateParsedDocument({
             completedChunks: i,
             totalChunks,
             activeChunkStreamingText: streamingText,
-            partialPreview: previewPrefix ? `${previewPrefix}\n\n${streamingText}` : streamingText,
+            partialPreview: boundLivePreview(
+              previewPrefix ? `${previewPrefix}\n\n${streamingText}` : streamingText,
+            ),
           });
         },
       );
       throwIfAborted(signal);
       translatedChunks.push([translated]);
     } else {
-      const encodedBatch = encodeSegmentBatch(chunk.segments);
+      const batchNonce = createBatchMarkerNonce();
+      const encodedBatch = encodeSegmentBatch(chunk.segments, batchNonce);
       const rawBatchOutput =
         encodedBatch.length <= MAX_SOURCE_TEXT_CHARS
           ? await runChunkWithRateLimitRetry(translateChunk, {
               text: encodedBatch,
-              extraInstruction: SEGMENT_BATCH_INSTRUCTION,
+              extraInstruction: buildSegmentBatchInstruction(batchNonce),
               signal,
               onDelta: (streamingText) => {
                 const cleanDisplay = streamingText
-                  .replace(/\[\[\[\/?SEG_\d+\]\]\]/g, "")
+                  .replace(/\[\[\[\/?SEG_(?:[0-9a-f]+_)?\d+\]\]\]/gi, "")
                   .replace(/\n{3,}/g, "\n\n")
                   .trim();
                 onProgress?.({
                   completedChunks: i,
                   totalChunks,
                   activeChunkStreamingText: cleanDisplay,
-                  partialPreview: previewPrefix
-                    ? cleanDisplay
-                      ? `${previewPrefix}\n\n${cleanDisplay}`
-                      : previewPrefix
-                    : cleanDisplay,
+                  partialPreview: boundLivePreview(
+                    previewPrefix
+                      ? cleanDisplay
+                        ? `${previewPrefix}\n\n${cleanDisplay}`
+                        : previewPrefix
+                      : cleanDisplay,
+                  ),
                 });
               },
             })
@@ -268,7 +320,7 @@ export async function translateParsedDocument({
       throwIfAborted(signal);
 
       let decoded = rawBatchOutput
-        ? decodeSegmentBatch(rawBatchOutput, chunk.segments.length)
+        ? decodeSegmentBatch(rawBatchOutput, chunk.segments.length, batchNonce)
         : null;
       if (!decoded) {
         // Safe per-segment fallback when the model did not preserve batch delimiters or batch was oversized
@@ -281,6 +333,8 @@ export async function translateParsedDocument({
       }
       translatedChunks.push(decoded);
     }
+
+    onChunkCompleted?.(translatedChunks.slice());
 
     onProgress?.({
       completedChunks: i + 1,

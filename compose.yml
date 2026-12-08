@@ -5,17 +5,36 @@ services:
       dockerfile: Dockerfile
     image: tsutefumi:latest
     restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid,nodev
+    pids_limit: 128
+    mem_limit: 512m
     ports:
-      - "${PORT:-8000}:8000"
+      # Bind loopback by default so the unauthenticated service is not exposed directly on the LAN.
+      # Override with BIND_HOST=0.0.0.0 only on a trusted private network.
+      - "${BIND_HOST:-127.0.0.1}:${PORT:-8000}:8000"
     environment:
       HOST: "0.0.0.0"
       PORT: "8000"
       # Optional subpath prefix when serving under a subdirectory (e.g., /translate) without stripping it at the proxy:
       # BASE_PATH: "/translate"
-      LLM_PROVIDERS_FILE: /app/providers.json
-      # Alternatively, pass providers directly via JSON env var instead of mounting providers.json:
-      # LLM_PROVIDERS_JSON: '[{"id":"lm-studio","name":"LM Studio","base_url":"http://host.docker.internal:1234/v1","discover_models":true,"is_default":true}]'
+      # Restrict allowed Host headers to mitigate DNS rebinding (recommended when exposing behind a proxy):
+      # ALLOWED_HOSTS: "translate.example.com"
+      # Enable when running behind a trusted reverse proxy (Caddy/Nginx/Apache):
+      # TRUST_PROXY: "true"
+      # TRUSTED_PROXY_IPS: "127.0.0.1/8,::1/128,172.16.0.0/12"
+      # Optional stable HMAC secret for opaque model IDs across restarts / replicas:
+      # MODEL_ID_SECRET: "replace-with-random-hex-secret"
+      # Mounted from a directory rather than a single file so atomic editor saves hot-reload cleanly.
+      LLM_PROVIDERS_FILE: /app/config/providers.json
     volumes:
-      - ./providers.json:/app/providers.json:ro
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      - ./config:/app/config:ro
+    # Uncomment if connecting to a local LLM server (LM Studio / Ollama) running on the container host:
+    # extra_hosts:
+    #   - "host.docker.internal:host-gateway"

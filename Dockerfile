@@ -21,12 +21,13 @@ ENV NODE_ENV=production \
     LLM_PROVIDERS_FILE=/app/providers.json \
     STATIC_DIR=/app/dist/client
 
-COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/dist/client ./dist/client
+COPY --from=builder /app/dist/server/index.mjs ./dist/server/index.mjs
 
 USER node
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD node -e "const bp=(process.env.BASE_PATH||'').trim().replace(/^\/+|\/+$/g,'');fetch('http://127.0.0.1:'+(process.env.PORT||8000)+(bp?'/'+bp:'')+'/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "const bp=(process.env.BASE_PATH||'').trim().replace(/^\/+|\/+$/g,'');fetch('http://127.0.0.1:'+(process.env.PORT||8000)+(bp?'/'+bp:'')+'/api/health',{signal:AbortSignal.timeout(4000)}).then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 CMD ["node", "dist/server/index.mjs"]

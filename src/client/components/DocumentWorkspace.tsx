@@ -9,12 +9,13 @@ import {
   Info,
   Loader2,
   MessageSquareText,
+  Play,
   RotateCcw,
   Sparkles,
   Square,
   X,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { MAX_SOURCE_TEXT_CHARS, MAX_TRANSLATED_TEXT_CHARS } from "../../shared/constants.ts";
 import { interpolate, useI18n } from "../i18n";
 import {
@@ -28,36 +29,42 @@ import {
 } from "../utils/documents";
 import { formatStaleSettingItems, type StaleSettingKey } from "../utils/translationSettings";
 
-interface DocumentWorkspaceProps {
+export interface DocumentWorkspaceProps {
   doc: ParsedDocument | null;
   isParsing: boolean;
   parseError: string | null;
   isTranslating: boolean;
   progress: DocumentTranslationProgress | null;
   output: DocumentTranslationOutput | null;
+  resumableChunks?: number;
   staleSettings: StaleSettingKey[];
   translateError: string | null;
   onSelectFile: (file: File) => void;
   onClearDocument: () => void;
   onTranslateDocument: () => void;
+  onResumeDocument?: () => void;
+  onDiscardCheckpoint?: () => void;
   onStopDocumentTranslate: () => void;
   onSendToTextWorkspace: () => void;
 }
 
 const FORMAT_BADGES = [".md", ".txt", ".docx", ".pdf", ".srt"] as const;
 
-export function DocumentWorkspace({
+export const DocumentWorkspace = memo(function DocumentWorkspace({
   doc,
   isParsing,
   parseError,
   isTranslating,
   progress,
   output,
+  resumableChunks = 0,
   staleSettings,
   translateError,
   onSelectFile,
   onClearDocument,
   onTranslateDocument,
+  onResumeDocument,
+  onDiscardCheckpoint,
   onStopDocumentTranslate,
   onSendToTextWorkspace,
 }: DocumentWorkspaceProps) {
@@ -328,6 +335,45 @@ export function DocumentWorkspace({
             </div>
           </div>
 
+          {/* Resumable checkpoint banner */}
+          {resumableChunks > 0 && !isTranslating && !output && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200/90 bg-teal-50/80 px-3 py-2 text-xs text-teal-900 dark:border-teal-800/70 dark:bg-teal-950/40 dark:text-teal-200"
+            >
+              <span className="flex min-w-0 items-center gap-1.5 font-medium">
+                <Info className="h-3.5 w-3.5 shrink-0 text-teal-600 dark:text-teal-400" />
+                <span>
+                  {interpolate(d.resumeBanner, {
+                    completed: formatNumber(resumableChunks),
+                    total: formatNumber(doc.stats.chunkCount),
+                  })}
+                </span>
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {onDiscardCheckpoint && (
+                  <button
+                    type="button"
+                    onClick={onDiscardCheckpoint}
+                    className="rounded-lg border border-teal-300/80 bg-white/85 px-2.5 py-1 text-[11px] font-medium text-teal-800 transition-colors hover:bg-teal-100/80 dark:border-teal-700/80 dark:bg-teal-950/70 dark:text-teal-200 dark:hover:bg-teal-900/60"
+                  >
+                    {d.discardCheckpointButton}
+                  </button>
+                )}
+                {onResumeDocument && (
+                  <button
+                    type="button"
+                    onClick={onResumeDocument}
+                    className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1 text-[11px] font-semibold text-white shadow-2xs transition-colors hover:bg-teal-700 dark:bg-teal-500 dark:hover:bg-teal-600"
+                  >
+                    <Play className="h-3 w-3 fill-current" />
+                    <span>{d.resumeButton}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Chunk progress bar */}
           {(isTranslating || output) && progress && (
             <div className="space-y-1.5">
@@ -455,4 +501,4 @@ export function DocumentWorkspace({
       )}
     </div>
   );
-}
+});

@@ -10,7 +10,7 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
-import { useEffect, useImperativeHandle, useRef, useState } from "react";
+import { memo, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { MAX_QA_QUESTION_CHARS } from "../../shared/constants.ts";
 import { interpolate, useI18n } from "../i18n";
 import type { QAMessage } from "../types";
@@ -47,7 +47,7 @@ interface QAPanelProps {
   ref?: React.Ref<QAPanelHandle>;
 }
 
-export function QAPanel({
+export const QAPanel = memo(function QAPanel({
   historyId,
   messages,
   suggestions,
@@ -407,4 +407,4 @@ export function QAPanel({
       )}
     </section>
   );
-}
+});

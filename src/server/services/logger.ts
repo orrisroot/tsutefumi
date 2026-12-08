@@ -14,6 +14,20 @@ const LOG_LEVEL_WEIGHT: Record<LogLevel, number> = {
 const SENSITIVE_KEY_RE =
   /(?:^|[_-])(api[_-]?key|authorization|auth[_-]?token|access[_-]?token|refresh[_-]?token|bearer[_-]?token|secret|password|cookie|extra[_-]?headers|base[_-]?url|source[_-]?text|translated[_-]?text|formatted[_-]?text|previous[_-]?translation|custom[_-]?instruction|past[_-]?messages|reasoning[_-]?text)$|^(token|question)$/i;
 
+/** Scrub common secret/credential patterns from free-form error messages before logging. */
+export function scrubLogSecrets(text: string): string {
+  return text
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
+    .replace(/Basic\s+[A-Za-z0-9+/=]{8,}/gi, "Basic [REDACTED]")
+    .replace(/\b(?:sk|gsk|hf|xai|nvapi|or|r8|ghp|github_pat)[-_][A-Za-z0-9_-]{8,}\b/g, "[REDACTED]")
+    .replace(/\bAIza[A-Za-z0-9_-]{20,}\b/g, "[REDACTED]")
+    .replace(
+      /\b(api[_-]?key|access[_-]?token|auth[_-]?token|secret|password|token)\s*([:=])\s*["']?[^\s"',;]+["']?/gi,
+      "$1$2[REDACTED]",
+    )
+    .replace(/(https?:\/\/)([^/\s@:]+(?::[^/\s@]+)?@)/gi, "$1[REDACTED]@");
+}
+
 export interface LogFields {
   [key: string]: unknown;
 }
@@ -62,7 +76,7 @@ function sanitizeValue(value: unknown): unknown {
   if (value instanceof Error) {
     return {
       name: value.name,
-      message: value.message,
+      message: scrubLogSecrets(value.message),
     };
   }
   if (Array.isArray(value)) {

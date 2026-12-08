@@ -130,4 +130,19 @@ describe("ProviderRateLimitGuard", () => {
     guard.clear(first);
     expect(guard.check(first)).toBeNull();
   });
+
+  it("isolates per-model scopes on the same provider and caps default cooldown at 300s", () => {
+    let now = 1_000_000;
+    const guard = new ProviderRateLimitGuard({ now: () => now });
+    const target = provider();
+
+    const capped = guard.record(target, 7200, undefined, "model-a");
+    expect(capped).toEqual({ retryAfterSeconds: 300, reason: "upstream_rate_limited" });
+    expect(guard.check(target, "model-a")?.retryAfterSeconds).toBe(300);
+    expect(guard.check(target, "model-b")).toBeNull();
+    expect(guard.check(target, "__models__")).toBeNull();
+
+    now += 301_000;
+    expect(guard.check(target, "model-a")).toBeNull();
+  });
 });

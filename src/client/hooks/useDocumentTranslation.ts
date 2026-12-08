@@ -1,7 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MAX_CUSTOM_INSTRUCTION_CHARS } from "../../shared/constants.ts";
 import { api } from "../api/client";
 import { useI18n } from "../i18n";
+import {
+  buildDocumentFingerprint,
+  type DocumentCheckpoint,
+  documentCheckpointStore,
+} from "../storage/documentCheckpointStore";
 import type { LLMProvider } from "../types";
 import {
   type DocumentTranslationOutput,
@@ -10,7 +15,7 @@ import {
   parseDocumentFile,
   translateParsedDocument,
 } from "../utils/documents";
-
+import { createRafBatcher } from "../utils/rafBatch";
 import {
   normalizeTonePreset,
   type TranslationSettingsSnapshot,
@@ -24,6 +29,26 @@ export interface UseDocumentTranslationParams {
   targetLang: string;
   selectedTone: string;
   customInstruction: string;
+  privateMode?: boolean;
+}
+
+function computeDocumentFingerprint(
+  doc: ParsedDocument,
+  sourceLang: string,
+  targetLang: string,
+  tone: string,
+  customInstruction: string,
+): string {
+  return buildDocumentFingerprint({
+    fileName: doc.filename,
+    fileSizeBytes: doc.fileSizeBytes,
+    format: doc.format,
+    sourceLang,
+    targetLang,
+    tone,
+    customInstruction,
+    chunkTexts: doc.chunks.map((c) => (c.kind === "text" ? c.text : c.segments.join("\u001e"))),
+  });
 }
 
 /**
@@ -57,6 +82,7 @@ export function useDocumentTranslation({
   targetLang,
   selectedTone,
   customInstruction,
+  privateMode = false,
 }: UseDocumentTranslationParams) {
   const { messages } = useI18n();
   const messagesRef = useRef(messages);
@@ -72,9 +98,30 @@ export function useDocumentTranslation({
     null,
   );
   const [docError, setDocError] = useState<string | null>(null);
+  const [resumableCheckpoint, setResumableCheckpoint] = useState<DocumentCheckpoint | null>(null);
 
   const docAbortRef = useRef<AbortController | null>(null);
   const parseSeqRef = useRef(0);
+
+  const normalizedTone = normalizeTonePreset(selectedTone);
+  const currentFingerprint = useMemo(() => {
+    if (!parsedDoc) return null;
+    return computeDocumentFingerprint(
+      parsedDoc,
+      sourceLang,
+      targetLang,
+      normalizedTone,
+      customInstruction.trim(),
+    );
+  }, [parsedDoc, sourceLang, targetLang, normalizedTone, customInstruction]);
+
+  useEffect(() => {
+    if (privateMode || !currentFingerprint) {
+      setResumableCheckpoint(null);
+      return;
+    }
+    setResumableCheckpoint(documentCheckpointStore.load(currentFingerprint));
+  }, [privateMode, currentFingerprint]);
 
   useEffect(() => {
     return () => {
@@ -123,15 +170,23 @@ export function useDocumentTranslation({
     setDocOutput(null);
     setDocAppliedSettings(null);
     setDocProgress(null);
+    setResumableCheckpoint(null);
     setIsTranslatingDoc(false);
   }, []);
+
+  const discardCheckpoint = useCallback(() => {
+    if (currentFingerprint) {
+      documentCheckpointStore.clear(currentFingerprint);
+    }
+    setResumableCheckpoint(null);
+  }, [currentFingerprint]);
 
   const stopDocumentTranslate = useCallback(() => {
     docAbortRef.current?.abort();
   }, []);
 
   const translateDocument = useCallback(
-    async (overrideTone?: string, overrideInstruction?: string) => {
+    async (overrideTone?: string, overrideInstruction?: string, options?: { resume?: boolean }) => {
       if (!parsedDoc) return;
       if (!activeProvider) {
         setDocError(messagesRef.current.app.noProvidersTranslateError);
@@ -152,6 +207,25 @@ export function useDocumentTranslation({
       };
       let resolvedModelName = requestedSnapshot.modelName;
 
+      const activeFingerprint = computeDocumentFingerprint(
+        parsedDoc,
+        sourceLang,
+        targetLang,
+        toneToUse,
+        baseInstruction,
+      );
+
+      let initialCompletedChunks: ReadonlyArray<string | string[]> | undefined;
+      if (options?.resume && !privateMode) {
+        const saved = documentCheckpointStore.load(activeFingerprint);
+        if (saved && saved.completedChunks.length > 0) {
+          initialCompletedChunks = saved.completedChunks;
+        }
+      } else {
+        documentCheckpointStore.clear(activeFingerprint);
+        setResumableCheckpoint(null);
+      }
+
       docAbortRef.current?.abort();
       const controller = new AbortController();
       docAbortRef.current = controller;
@@ -161,14 +235,34 @@ export function useDocumentTranslation({
       setDocOutput(null);
       setDocAppliedSettings(null);
 
+      const progressBatcher = createRafBatcher<DocumentTranslationProgress>((prog) => {
+        if (!controller.signal.aborted) {
+          setDocProgress(prog);
+        }
+      });
+
       try {
         const result = await translateParsedDocument({
           doc: parsedDoc,
           targetLang,
           signal: controller.signal,
+          initialCompletedChunks,
+          onChunkCompleted: (completedChunks) => {
+            if (privateMode || controller.signal.aborted) return;
+            documentCheckpointStore.save({
+              fingerprint: activeFingerprint,
+              fileName: parsedDoc.filename,
+              totalChunks: parsedDoc.chunks.length,
+              completedChunks: completedChunks.map((entry) =>
+                Array.isArray(entry) ? [...entry] : entry,
+              ),
+            });
+          },
           onProgress: (prog) => {
-            if (!controller.signal.aborted) {
-              setDocProgress(prog);
+            if (controller.signal.aborted) return;
+            progressBatcher.schedule(prog);
+            if (!prog.activeChunkStreamingText) {
+              progressBatcher.flush();
             }
           },
           translateChunk: async ({ text, extraInstruction, onDelta, signal }) => {
@@ -225,6 +319,9 @@ export function useDocumentTranslation({
         });
 
         if (!controller.signal.aborted) {
+          progressBatcher.flush();
+          documentCheckpointStore.clear(activeFingerprint);
+          setResumableCheckpoint(null);
           setDocOutput(result);
           setDocAppliedSettings({
             ...requestedSnapshot,
@@ -243,6 +340,10 @@ export function useDocumentTranslation({
           );
         }
       } finally {
+        progressBatcher.cancel();
+        if (!privateMode) {
+          setResumableCheckpoint(documentCheckpointStore.load(activeFingerprint));
+        }
         if (docAbortRef.current === controller) {
           docAbortRef.current = null;
           setIsTranslatingDoc(false);
@@ -258,8 +359,13 @@ export function useDocumentTranslation({
       selectedModel,
       selectedModelDisplayName,
       sourceLang,
+      privateMode,
     ],
   );
+
+  const resumeDocument = useCallback(() => {
+    void translateDocument(undefined, undefined, { resume: true });
+  }, [translateDocument]);
 
   return {
     parsedDoc,
@@ -270,9 +376,12 @@ export function useDocumentTranslation({
     docOutput,
     docAppliedSettings,
     docError,
+    resumableChunks: resumableCheckpoint?.completedChunks.length ?? 0,
     selectDocumentFile,
     clearDocument,
     translateDocument,
+    resumeDocument,
+    discardCheckpoint,
     stopDocumentTranslate,
   };
 }

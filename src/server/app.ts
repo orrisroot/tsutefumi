@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { normalizeBasePath } from "./config.ts";
 import { type ApiDeps, createApiRoutes } from "./routes/api.ts";
+import { isAllowedHost } from "./security.ts";
+import { createLogger } from "./services/logger.ts";
 import { createStaticSpaHandler } from "./staticFiles.ts";
 
 const CONTENT_SECURITY_POLICY = [
@@ -22,6 +24,7 @@ export interface CreateAppOptions extends ApiDeps {
   basePath?: string;
   staticDir?: string;
   serveStaticFiles?: boolean;
+  allowedHosts?: readonly string[];
   corsAllowedOrigins?: string[];
   corsAllowAllOrigins?: boolean;
 }
@@ -29,6 +32,25 @@ export interface CreateAppOptions extends ApiDeps {
 export function createApp(options: CreateAppOptions): Hono {
   const app = new Hono();
   const basePath = normalizeBasePath(options.basePath);
+  const logger = options.logger ?? createLogger({ level: "warn" });
+  const apiPrefix = `${basePath}/api`;
+  const healthPath = `${apiPrefix}/health`;
+  const allowedHosts = options.allowedHosts ?? [];
+
+  const isApiPath = (pathname: string): boolean =>
+    pathname === apiPrefix || pathname.startsWith(`${apiPrefix}/`);
+
+  app.onError((err, c) => {
+    logger.error("http.unhandled_error", {
+      method: c.req.method,
+      path: c.req.path,
+      error: err,
+    });
+    if (isApiPath(c.req.path)) {
+      return c.json({ detail: "Internal Server Error" }, 500);
+    }
+    return c.text("Internal Server Error", 500);
+  });
 
   // Security headers for all responses
   app.use("*", async (c, next) => {
@@ -40,6 +62,20 @@ export function createApp(options: CreateAppOptions): Hono {
     c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
     c.header("Content-Security-Policy", CONTENT_SECURITY_POLICY);
   });
+
+  // Host header allowlist check (DNS rebinding defense)
+  if (allowedHosts.length > 0) {
+    app.use("*", async (c, next) => {
+      const hostCheck = isAllowedHost(c, { allowedHosts, healthPath });
+      if (!hostCheck.allowed) {
+        if (isApiPath(c.req.path)) {
+          return c.json({ detail: hostCheck.reason }, 403);
+        }
+        return c.text(hostCheck.reason, 403);
+      }
+      await next();
+    });
+  }
 
   // Redirect exact base path without trailing slash (e.g. /translate -> /translate/)
   // so relative asset and API URLs resolve consistently beneath the subpath.
@@ -58,7 +94,7 @@ export function createApp(options: CreateAppOptions): Hono {
   const allowAllOrigins = options.corsAllowAllOrigins ?? false;
   if (allowAllOrigins || allowedOrigins.length > 0) {
     app.use(
-      `${basePath}/api/*`,
+      `${apiPrefix}/*`,
       cors({
         origin: allowAllOrigins ? "*" : allowedOrigins,
         allowMethods: ["GET", "POST", "OPTIONS"],
@@ -72,20 +108,26 @@ export function createApp(options: CreateAppOptions): Hono {
     registry: options.registry,
     fetchModels: options.fetchModels,
     streamChatCompletion: options.streamChatCompletion,
-    logger: options.logger,
+    logger,
     telemetry: options.telemetry,
     metrics: options.metrics,
+    rateLimiter: options.rateLimiter,
+    concurrencyLimiter: options.concurrencyLimiter,
     rateLimitGuard: options.rateLimitGuard,
+    authProvider: options.authProvider,
+    shutdownSignal: options.shutdownSignal,
+    isShuttingDown: options.isShuttingDown,
+    sseHeartbeatIntervalMs: options.sseHeartbeatIntervalMs,
     security: {
       ...options.security,
       corsAllowedOrigins: options.security?.corsAllowedOrigins ?? allowedOrigins,
       corsAllowAllOrigins: options.security?.corsAllowAllOrigins ?? allowAllOrigins,
     },
   });
-  app.route(`${basePath}/api`, api);
+  app.route(apiPrefix, api);
 
   // Return JSON 404 for exact API root path
-  app.all(`${basePath}/api`, (c) => c.json({ detail: "Not Found" }, 404));
+  app.all(apiPrefix, (c) => c.json({ detail: "Not Found" }, 404));
 
   // Serve built frontend static assets and SPA fallback
   if (options.serveStaticFiles !== false && options.staticDir) {

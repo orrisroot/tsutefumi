@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 import type { Context } from "hono";
 import { normalizeBasePath } from "./config.ts";
 
@@ -24,9 +26,31 @@ const MIME_TYPES: Record<string, string> = {
   ".map": "application/json; charset=utf-8",
 };
 
+const COMPRESSIBLE_EXTENSIONS = new Set([
+  ".html",
+  ".js",
+  ".mjs",
+  ".css",
+  ".json",
+  ".svg",
+  ".txt",
+  ".webmanifest",
+]);
+const MIN_GZIP_BYTES = 1024;
+const MAX_GZIP_CACHE_ENTRIES = 32;
+
 function getMimeType(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
   return MIME_TYPES[ext] ?? "application/octet-stream";
+}
+
+function isCompressible(filePath: string): boolean {
+  return COMPRESSIBLE_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+}
+
+function acceptsGzip(c: Context): boolean {
+  const encoding = (c.req.header("accept-encoding") ?? "").toLowerCase();
+  return /\bgzip\b/.test(encoding);
 }
 
 function getCacheControl(requestPath: string, filePath: string): string {
@@ -40,38 +64,40 @@ function getCacheControl(requestPath: string, filePath: string): string {
   return "public, max-age=3600";
 }
 
+function matchesIfNoneMatch(ifNoneMatch: string | undefined, etag: string): boolean {
+  if (!ifNoneMatch) return false;
+  const trimmed = ifNoneMatch.trim();
+  if (trimmed === "*") return true;
+  const normalizedTarget = etag.replace(/^W\//, "");
+  return trimmed.split(",").some((candidate) => {
+    const clean = candidate.trim().replace(/^W\//, "");
+    return clean === normalizedTarget;
+  });
+}
+
+function buildFileEtag(size: number, mtimeMs: number, variant = ""): string {
+  const base = `${size.toString(16)}-${Math.trunc(mtimeMs).toString(16)}`;
+  if (!variant) {
+    return `W/"${base}"`;
+  }
+  const suffix = createHash("sha256").update(variant, "utf-8").digest("hex").slice(0, 8);
+  return `W/"${base}-${suffix}"`;
+}
+
 async function resolveContainedFile(
   realRootPrefix: string,
   candidatePath: string,
-): Promise<string | null> {
+): Promise<{ path: string; size: number; mtimeMs: number } | null> {
   try {
     const resolved = await realpath(candidatePath);
     if (!resolved.startsWith(realRootPrefix)) {
       return null;
     }
     const info = await stat(resolved);
-    return info.isFile() ? resolved : null;
+    return info.isFile() ? { path: resolved, size: info.size, mtimeMs: info.mtimeMs } : null;
   } catch {
     return null;
   }
-}
-
-async function serveFile(c: Context, filePath: string, cacheControl: string): Promise<Response> {
-  const contentType = getMimeType(filePath);
-  const headers: Record<string, string> = {
-    "Content-Type": contentType,
-    "Cache-Control": cacheControl,
-  };
-
-  if (c.req.method === "HEAD") {
-    const info = await stat(filePath);
-    headers["Content-Length"] = String(info.size);
-    return new Response(null, { status: 200, headers });
-  }
-
-  const body = await readFile(filePath);
-  headers["Content-Length"] = String(body.byteLength);
-  return new Response(body, { status: 200, headers });
 }
 
 export interface StaticSpaHandlerOptions {
@@ -89,31 +115,29 @@ export function injectBaseHref(html: string, basePath: string): string {
   return `${baseTag}${html}`;
 }
 
-async function serveIndexHtml(c: Context, filePath: string, basePath: string): Promise<Response> {
-  if (!basePath) {
-    return serveFile(c, filePath, "no-cache");
-  }
-  const rawHtml = await readFile(filePath, "utf-8");
-  const html = injectBaseHref(rawHtml, basePath);
-  const body = Buffer.from(html, "utf-8");
-  const headers: Record<string, string> = {
-    "Content-Type": "text/html; charset=utf-8",
-    "Cache-Control": "no-cache",
-    "Content-Length": String(body.byteLength),
-  };
-
-  if (c.req.method === "HEAD") {
-    return new Response(null, { status: 200, headers });
-  }
-  return new Response(body, { status: 200, headers });
-}
-
 export function createStaticSpaHandler(staticDir: string, options: StaticSpaHandlerOptions = {}) {
   const rootDir = path.resolve(staticDir);
   const rootPrefix = rootDir.endsWith(path.sep) ? rootDir : `${rootDir}${path.sep}`;
   const indexHtmlPath = path.join(rootDir, "index.html");
   const basePath = normalizeBasePath(options.basePath);
   let cachedRealRootPrefix: string | null = null;
+  const gzipCache = new Map<string, { etag: string; body: Uint8Array }>();
+
+  const getCachedGzip = (key: string, etag: string, rawBody: Buffer): Uint8Array => {
+    const existing = gzipCache.get(key);
+    if (existing && existing.etag === etag) {
+      return existing.body;
+    }
+    const compressed = new Uint8Array(gzipSync(rawBody, { level: 6 }));
+    if (!gzipCache.has(key) && gzipCache.size >= MAX_GZIP_CACHE_ENTRIES) {
+      const oldest = gzipCache.keys().next().value;
+      if (oldest !== undefined) {
+        gzipCache.delete(oldest);
+      }
+    }
+    gzipCache.set(key, { etag, body: compressed });
+    return compressed;
+  };
 
   const getRealRootPrefix = async (): Promise<string | null> => {
     if (cachedRealRootPrefix) return cachedRealRootPrefix;
@@ -126,8 +150,109 @@ export function createStaticSpaHandler(staticDir: string, options: StaticSpaHand
     }
   };
 
+  const serveBuffer = (
+    c: Context,
+    params: {
+      cacheKey: string;
+      filePath: string;
+      rawBody: Buffer | null;
+      rawSize: number;
+      etag: string;
+      cacheControl: string;
+    },
+  ): Response => {
+    const contentType = getMimeType(params.filePath);
+    const compressible = isCompressible(params.filePath) && params.rawSize >= MIN_GZIP_BYTES;
+    const headers: Record<string, string> = {
+      "Content-Type": contentType,
+      "Cache-Control": params.cacheControl,
+      ETag: params.etag,
+    };
+    if (compressible) {
+      headers.Vary = "Accept-Encoding";
+    }
+
+    if (matchesIfNoneMatch(c.req.header("if-none-match"), params.etag)) {
+      return new Response(null, { status: 304, headers });
+    }
+
+    if (compressible && acceptsGzip(c) && params.rawBody) {
+      const compressed = getCachedGzip(params.cacheKey, params.etag, params.rawBody);
+      headers["Content-Encoding"] = "gzip";
+      headers["Content-Length"] = String(compressed.byteLength);
+      if (c.req.method === "HEAD") {
+        return new Response(null, { status: 200, headers });
+      }
+      return new Response(compressed.buffer as ArrayBuffer, { status: 200, headers });
+    }
+
+    headers["Content-Length"] = String(params.rawSize);
+    if (c.req.method === "HEAD" || !params.rawBody) {
+      return new Response(null, { status: 200, headers });
+    }
+    return new Response(new Uint8Array(params.rawBody), { status: 200, headers });
+  };
+
+  const serveStaticFile = async (
+    c: Context,
+    file: { path: string; size: number; mtimeMs: number },
+    cacheControl: string,
+  ): Promise<Response> => {
+    const etag = buildFileEtag(file.size, file.mtimeMs);
+    const needsBody =
+      !matchesIfNoneMatch(c.req.header("if-none-match"), etag) &&
+      (c.req.method !== "HEAD" ||
+        (isCompressible(file.path) && file.size >= MIN_GZIP_BYTES && acceptsGzip(c)));
+
+    let rawBody: Buffer | null = null;
+    if (needsBody) {
+      try {
+        rawBody = await readFile(file.path);
+      } catch {
+        return c.text("Not Found", 404);
+      }
+    }
+
+    return serveBuffer(c, {
+      cacheKey: file.path,
+      filePath: file.path,
+      rawBody,
+      rawSize: rawBody ? rawBody.byteLength : file.size,
+      etag,
+      cacheControl,
+    });
+  };
+
+  const serveIndexHtml = async (
+    c: Context,
+    file: { path: string; size: number; mtimeMs: number },
+  ): Promise<Response> => {
+    if (!basePath) {
+      return serveStaticFile(c, file, "no-cache");
+    }
+    let rawHtml: string;
+    try {
+      rawHtml = await readFile(file.path, "utf-8");
+    } catch {
+      return c.text("Not Found", 404);
+    }
+    const html = injectBaseHref(rawHtml, basePath);
+    const body = Buffer.from(html, "utf-8");
+    const etag = buildFileEtag(body.byteLength, file.mtimeMs, basePath);
+
+    return serveBuffer(c, {
+      cacheKey: `${file.path}\0${basePath}`,
+      filePath: file.path,
+      rawBody: body,
+      rawSize: body.byteLength,
+      etag,
+      cacheControl: "no-cache",
+    });
+  };
+
   return async (c: Context): Promise<Response> => {
     if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+      c.header("Allow", "GET, HEAD");
       return c.text("Method Not Allowed", 405);
     }
 
@@ -173,10 +298,10 @@ export function createStaticSpaHandler(staticDir: string, options: StaticSpaHand
       if (candidatePath.startsWith(rootPrefix)) {
         const safeFile = await resolveContainedFile(realRootPrefix, candidatePath);
         if (safeFile) {
-          if (path.basename(safeFile) === "index.html") {
-            return serveIndexHtml(c, safeFile, basePath);
+          if (path.basename(safeFile.path) === "index.html") {
+            return serveIndexHtml(c, safeFile);
           }
-          return serveFile(c, safeFile, getCacheControl(subPath, safeFile));
+          return serveStaticFile(c, safeFile, getCacheControl(subPath, safeFile.path));
         }
       }
 
@@ -188,7 +313,7 @@ export function createStaticSpaHandler(staticDir: string, options: StaticSpaHand
 
     const safeIndex = await resolveContainedFile(realRootPrefix, indexHtmlPath);
     if (safeIndex) {
-      return serveIndexHtml(c, safeIndex, basePath);
+      return serveIndexHtml(c, safeIndex);
     }
 
     return c.text(

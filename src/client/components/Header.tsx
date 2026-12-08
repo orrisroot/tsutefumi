@@ -1,9 +1,10 @@
-import { Globe, History, Moon, Sun } from "lucide-react";
+import { EyeOff, Globe, History, Moon, Sun } from "lucide-react";
+import { memo } from "react";
 import { type Locale, SUPPORTED_LOCALES, useI18n } from "../i18n";
 import type { LLMProvider, ModelInfo } from "../types";
 import { ProviderModelSelector } from "./ProviderModelSelector";
 
-interface HeaderProps {
+export interface HeaderProps {
   providers: LLMProvider[];
   activeProvider: LLMProvider | null;
   selectedModel: string;
@@ -11,14 +12,16 @@ interface HeaderProps {
   loadingModels: boolean;
   sidebarOpen: boolean;
   darkMode: boolean;
+  privateMode: boolean;
   onToggleSidebar: () => void;
   onToggleDarkMode: () => void;
+  onTogglePrivateMode: () => void;
   onSelectProvider: (providerId: string) => void;
   onSelectModel: (model: string) => void;
   onRefreshModels: () => void;
 }
 
-export function Header({
+export const Header = memo(function Header({
   providers,
   activeProvider,
   selectedModel,
@@ -26,8 +29,10 @@ export function Header({
   loadingModels,
   sidebarOpen,
   darkMode,
+  privateMode,
   onToggleSidebar,
   onToggleDarkMode,
+  onTogglePrivateMode,
   onSelectProvider,
   onSelectModel,
   onRefreshModels,
@@ -73,7 +78,7 @@ export function Header({
           </div>
         </div>
 
-        {/* Right: Provider & model selector (backend-configured) + language + theme */}
+        {/* Right: Provider & model selector + private mode + language + theme */}
         <div className="flex items-center gap-2">
           <ProviderModelSelector
             variant="desktop"
@@ -86,6 +91,22 @@ export function Header({
             onSelectModel={onSelectModel}
             onRefreshModels={onRefreshModels}
           />
+
+          <button
+            type="button"
+            onClick={onTogglePrivateMode}
+            aria-pressed={privateMode}
+            aria-label={privateMode ? h.privateModeDisable : h.privateModeEnable}
+            title={privateMode ? h.privateModeDisable : h.privateModeEnable}
+            className={`inline-flex h-8 items-center justify-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors ${
+              privateMode
+                ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100/80 dark:border-amber-700/80 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-900/50"
+                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+            }`}
+          >
+            <EyeOff className="h-3.5 w-3.5 shrink-0" />
+            {privateMode && <span className="hidden sm:inline">{h.privateModeBadge}</span>}
+          </button>
 
           <div className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-slate-600 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700">
             <Globe className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
@@ -115,4 +136,4 @@ export function Header({
       </div>
     </header>
   );
-}
+});

@@ -2,9 +2,11 @@ import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createLogger } from "../services/logger.ts";
 import {
   clearProviderCache,
   loadProviders,
+  loadProvidersAsync,
   parseProviderEntries,
   resolveProviderAndModel,
   toPublicMetricsModelName,
@@ -471,7 +473,55 @@ describe("providerRegistry", () => {
       },
     ]);
 
-    expect(providers.map((p) => p.rateLimitCooldownSeconds)).toEqual([60, 0, 3600, 0, 60]);
+    expect(providers.map((p) => p.rateLimitCooldownSeconds)).toEqual([60, 0, 300, 0, 60]);
+  });
+
+  it("derives opaque model IDs from MODEL_ID_SECRET independently of api_key and caches LLM_PROVIDERS_JSON", async () => {
+    const baseEntry = {
+      id: "local-lm",
+      name: "Local LM",
+      base_url: "http://127.0.0.1:1234/v1",
+      models: ["qwen3-32b"],
+      discover_models: false,
+    };
+
+    // Changing api_key must not change opaque IDs when modelIdSecret is fixed
+    const [pKeyA] = parseProviderEntries([{ ...baseEntry, api_key: "sk-key-a" }], {
+      modelIdSecret: "stable-secret-1",
+    });
+    const [pKeyB] = parseProviderEntries([{ ...baseEntry, api_key: "sk-key-b" }], {
+      modelIdSecret: "stable-secret-1",
+    });
+    const [pOtherSecret] = parseProviderEntries([{ ...baseEntry, api_key: "sk-key-a" }], {
+      modelIdSecret: "stable-secret-2",
+    });
+    expect(pKeyA?.defaultPublicModelId).toBe(pKeyB?.defaultPublicModelId);
+    expect(pKeyA?.defaultPublicModelId).not.toBe(pOtherSecret?.defaultPublicModelId);
+
+    // Even with empty api_key, opaque IDs do not use public providerId as HMAC key
+    const [emptyKeyProvider] = parseProviderEntries([{ ...baseEntry, api_key: "" }]);
+    expect(emptyKeyProvider?.defaultPublicModelId).toMatch(/^m_[0-9a-f]{16}$/);
+
+    // Invalid LLM_PROVIDERS_JSON logs via structured logger without echoing secret substrings
+    const errorLines: string[] = [];
+    const logger = createLogger({
+      level: "error",
+      format: "json",
+      writeError: (line) => errorLines.push(line),
+    });
+    const bad = loadProviders({
+      providersJson: '[{"id":"x","api_key":"sk-super-secret-json-value", invalid}]',
+      logger,
+    });
+    expect(bad).toEqual([]);
+    expect(errorLines).toHaveLength(1);
+    expect(errorLines[0]).not.toContain("sk-super-secret-json-value");
+
+    // Valid LLM_PROVIDERS_JSON is cached and returned consistently via async loader
+    const jsonStr = JSON.stringify([baseEntry]);
+    const first = await loadProvidersAsync({ providersJson: jsonStr, modelIdSecret: "s1" });
+    const second = await loadProvidersAsync({ providersJson: jsonStr, modelIdSecret: "s1" });
+    expect(first[0]?.defaultPublicModelId).toBe(second[0]?.defaultPublicModelId);
   });
 
   it("hot-reloads providers.json when modified on disk", () => {

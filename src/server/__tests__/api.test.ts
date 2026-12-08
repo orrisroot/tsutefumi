@@ -979,7 +979,8 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     const sentCall = mockStream.mock.calls[0]?.[0];
     const sentMessages = sentCall?.messages ?? [];
     expect(sentCall?.maxTokens).toBeNull();
-    expect(sentMessages).toHaveLength(1 + 12 + 1);
+    // Client-supplied past_messages are enclosed in a nonced untrusted block inside the user turn
+    expect(sentMessages).toHaveLength(2);
     expect(sentMessages[0]?.role).toBe("system");
     expect(sentMessages[0]?.content).toContain("Japanese (日本語)");
     expect(sentMessages[0]?.content).toContain("Strict scope policy:");
@@ -989,9 +990,10 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     expect(sentMessages[1]?.role).toBe("user");
     expect(sentMessages[1]?.content).toContain("勝手なお願いですが");
     expect(sentMessages[1]?.content).toContain("社外向け");
+    expect(sentMessages[1]?.content).not.toContain("msg-3");
     expect(sentMessages[1]?.content).toContain("msg-4");
-    expect(sentMessages[12]?.content).toBe("msg-15");
-    expect(sentMessages[13]?.content).toContain("この訳のニュアンスを教えてください。");
+    expect(sentMessages[1]?.content).toContain("msg-15");
+    expect(sentMessages[1]?.content).toContain("この訳のニュアンスを教えてください。");
 
     // Verify English ui_lang sets English display language in Q&A system prompt
     const resEn = await app.request("/api/qa/stream", {
@@ -1586,5 +1588,190 @@ describe("Single-server static frontend & SPA fallback", () => {
     expect(() => normalizeBasePath("/translate?x=1")).toThrow(/Invalid BASE_PATH/);
     expect(() => normalizeBasePath("/translate/../etc")).toThrow(/Invalid BASE_PATH/);
     expect(() => normalizeBasePath('/translate/"onload')).toThrow(/Invalid BASE_PATH/);
+  });
+
+  it("isolates per-model 429 cooldowns, strips upstream owned_by, rejects blank providerId, sends SSE heartbeats, and drains on shutdown", async () => {
+    const now = 1_000_000;
+    const guard = new ProviderRateLimitGuard({ now: () => now });
+    const multiProviders = [
+      {
+        id: "multi",
+        name: "Multi Provider",
+        base_url: "http://127.0.0.1:9999/v1",
+        models: [
+          { id: "model-limited", name: "Limited", default: true },
+          { id: "model-healthy", name: "Healthy" },
+        ],
+        discover_models: true,
+        is_default: true,
+      },
+    ];
+    const [parsedMulti] = parseProviderEntries(multiProviders);
+    expect(parsedMulti).toBeDefined();
+    if (!parsedMulti) return;
+    const limitedId = parsedMulti.modelVariants[0]?.publicModelId ?? "";
+    const healthyId = parsedMulti.modelVariants[1]?.publicModelId ?? "";
+
+    const mockFetchModels = vi.fn(async () => [{ id: "upstream-secret", owned_by: "secret-corp" }]);
+    const mockStream = vi.fn(async function* (
+      params: StreamChatCompletionParams,
+    ): AsyncGenerator<StreamEvent> {
+      if (params.model === "model-limited") {
+        throw new LLMClientError("Error (429): rate limit", 429, "upstream_http", 30);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 45));
+      yield { kind: "content", text: "OK" };
+    });
+
+    let shuttingDown = false;
+    const app = createApp({
+      registry: { providers: multiProviders },
+      fetchModels: mockFetchModels,
+      streamChatCompletion: mockStream,
+      rateLimitGuard: guard,
+      isShuttingDown: () => shuttingDown,
+      sseHeartbeatIntervalMs: 15,
+    });
+
+    // Blank providerId (%20) returns 404 instead of falling back to default provider
+    const blankRes = await app.request("/api/providers/%20/models");
+    expect(blankRes.status).toBe(404);
+
+    // Discovered models strip upstream owned_by
+    const modelsRes = await app.request("/api/providers/multi/models");
+    expect(modelsRes.status).toBe(200);
+    const modelsBody = (await modelsRes.json()) as { models: Array<{ owned_by: string }> };
+    expect(modelsBody.models.every((m) => m.owned_by === "")).toBe(true);
+
+    // 429 on model-limited does NOT block model-healthy on the same provider
+    const firstLimited = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "multi",
+        model: limitedId,
+        source_text: "Hi",
+        target_lang: "ja",
+      }),
+    });
+    expect(firstLimited.status).toBe(200);
+    await firstLimited.text();
+
+    const blockedLimited = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "multi",
+        model: limitedId,
+        source_text: "Hi",
+        target_lang: "ja",
+      }),
+    });
+    expect(blockedLimited.status).toBe(429);
+
+    const healthyRes = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "multi",
+        model: healthyId,
+        source_text: "Hi",
+        target_lang: "ja",
+      }),
+    });
+    expect(healthyRes.status).toBe(200);
+    const healthyRaw = await healthyRes.text();
+    // Heartbeat comment is emitted during slow streams and stream still completes cleanly
+    expect(healthyRaw).toContain(": keepalive");
+    expect(healthyRaw).toContain('"type":"done"');
+
+    // Graceful shutdown returns 503 on /api/health and new stream requests
+    shuttingDown = true;
+    const drainingHealth = await app.request("/api/health");
+    expect(drainingHealth.status).toBe(503);
+    expect(await drainingHealth.json()).toEqual({ status: "shutting_down" });
+
+    const drainingStream = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "multi",
+        model: healthyId,
+        source_text: "Hi",
+        target_lang: "ja",
+      }),
+    });
+    expect(drainingStream.status).toBe(503);
+  });
+
+  it("redacts configured model IDs on lazy model-discovery failures and handles unexpected errors as JSON 500", async () => {
+    const mockFetchModels = vi.fn(async () => {
+      throw new LLMClientError(
+        'Failed to fetch models from "Dyn" (400): secret-model-xyz unavailable',
+        400,
+        "upstream_http",
+      );
+    });
+    const app = createApp({
+      registry: {
+        providers: [
+          {
+            id: "dyn",
+            name: "Dyn",
+            base_url: "http://127.0.0.1:9999/v1",
+            models: [{ id: "secret-model-xyz", name: "Public Alias" }],
+            discover_models: true,
+            is_default: true,
+          },
+        ],
+      },
+      fetchModels: mockFetchModels,
+    });
+
+    const res = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "dyn",
+        model: "m_0000000000000000",
+        source_text: "Hello",
+        target_lang: "ja",
+      }),
+    });
+    expect(res.status).toBe(502);
+    const body = (await res.json()) as { detail: string };
+    expect(body.detail).not.toContain("secret-model-xyz");
+    expect(body.detail).toContain("Public Alias");
+
+    // Unhandled exceptions in API routes return structured JSON 500 via app.onError
+    const boomApp = createApp({
+      registry: {
+        providers: [
+          {
+            id: "dyn",
+            name: "Dyn",
+            base_url: "http://127.0.0.1:9999/v1",
+            models: ["m1"],
+            discover_models: true,
+            is_default: true,
+          },
+        ],
+      },
+      fetchModels: async () => {
+        throw new Error("unexpected boom");
+      },
+    });
+    const errRes = await boomApp.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "dyn",
+        model: "m_1111111111111111",
+        source_text: "Hello",
+        target_lang: "ja",
+      }),
+    });
+    expect(errRes.status).toBe(500);
+    expect(await errRes.json()).toEqual({ detail: "Internal Server Error" });
   });
 });

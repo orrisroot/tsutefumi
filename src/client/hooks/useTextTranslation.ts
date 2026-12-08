@@ -2,7 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { WorkspaceMode } from "../components/TranslatorWorkspace";
 import { useI18n } from "../i18n";
-import { historyStore } from "../storage/historyStore";
+import {
+  generateHistoryId,
+  historyStore,
+  isPrivateHistoryId,
+  PRIVATE_HISTORY_ID_PREFIX,
+} from "../storage/historyStore";
 import type {
   LLMProvider,
   QAMessage,
@@ -16,6 +21,7 @@ import {
   saveAutoTranslatePreference,
   shouldScheduleAutoTranslate,
 } from "../utils/autoTranslate";
+import { createRafBatcher } from "../utils/rafBatch";
 import { createStreamAccumulator } from "../utils/streamAccumulator";
 import {
   normalizeTonePreset,
@@ -32,6 +38,7 @@ export interface UseTextTranslationParams {
   translatedText: string;
   selectedTone: string;
   customInstruction: string;
+  privateMode?: boolean;
   currentHistory: TranslationHistoryRecord | null;
   onSetTranslatedText: (text: string) => void;
   onSetReasoningText: (text: string) => void;
@@ -60,6 +67,7 @@ export function useTextTranslation({
   translatedText,
   selectedTone,
   customInstruction,
+  privateMode = false,
   currentHistory,
   onSetTranslatedText,
   onSetReasoningText,
@@ -155,6 +163,11 @@ export function useTextTranslation({
       }
 
       const accumulator = createStreamAccumulator();
+      const streamBatcher = createRafBatcher<{ content: string; reasoning: string }>((next) => {
+        if (controller.signal.aborted) return;
+        onSetReasoningText(next.reasoning);
+        onSetTranslatedText(next.content);
+      });
       let completedResult: TranslateStreamResult | null = null;
 
       try {
@@ -176,12 +189,12 @@ export function useTextTranslation({
               case "promote_to_reasoning":
               case "content": {
                 const next = accumulator.applyDelta(event);
-                onSetReasoningText(next.reasoning);
-                onSetTranslatedText(next.content);
+                streamBatcher.schedule(next);
                 break;
               }
               case "done": {
                 completedResult = event.result;
+                streamBatcher.cancel();
                 const next = accumulator.setFinal(
                   event.result.translated_text,
                   event.result.reasoning_text,
@@ -191,6 +204,7 @@ export function useTextTranslation({
                 break;
               }
               case "error":
+                streamBatcher.flush();
                 setTranslateError(event.message);
                 break;
             }
@@ -211,27 +225,63 @@ export function useTextTranslation({
             tone: toneToUse,
             customInstruction: instructionToUse,
           });
-          try {
-            const saved = await historyStore.upsertTranslation({
-              existingId: reuseHistoryId,
-              saveAsNew: options?.saveAsNew ?? false,
-              provider_id: result.provider_id,
-              provider_name: result.provider_name,
-              model_name: result.model_name,
-              source_lang: sourceLang,
-              target_lang: targetLang,
-              source_text: sourceText,
-              translated_text: result.translated_text,
-              reasoning_text: result.reasoning_text,
-              tone: toneToUse,
-              custom_instruction: instructionToUse,
-            });
-            if (controller.signal.aborted) return;
-            onSetCurrentHistory(saved);
-            onSetQaMessages(saved.qa_messages);
-            onRefreshHistories();
-          } catch {
-            // Do not overwrite a completed translation with an IndexedDB storage error
+          if (privateMode) {
+            const nowIso = new Date().toISOString();
+            const ephemeralRecord: TranslationHistoryRecord =
+              shouldReuseHistory && currentHistory && isPrivateHistoryId(currentHistory.id)
+                ? {
+                    ...currentHistory,
+                    provider_id: result.provider_id,
+                    provider_name: result.provider_name,
+                    model_name: result.model_name,
+                    translated_text: result.translated_text,
+                    reasoning_text: result.reasoning_text,
+                    tone: toneToUse,
+                    custom_instruction: instructionToUse,
+                    updated_at: nowIso,
+                  }
+                : {
+                    id: `${PRIVATE_HISTORY_ID_PREFIX}${generateHistoryId()}`,
+                    provider_id: result.provider_id,
+                    provider_name: result.provider_name,
+                    model_name: result.model_name,
+                    source_lang: sourceLang,
+                    target_lang: targetLang,
+                    source_text: sourceText,
+                    translated_text: result.translated_text,
+                    reasoning_text: result.reasoning_text,
+                    tone: toneToUse,
+                    custom_instruction: instructionToUse,
+                    is_favorite: false,
+                    qa_messages: [],
+                    created_at: nowIso,
+                    updated_at: nowIso,
+                  };
+            onSetCurrentHistory(ephemeralRecord);
+            onSetQaMessages(ephemeralRecord.qa_messages);
+          } else {
+            try {
+              const saved = await historyStore.upsertTranslation({
+                existingId: isPrivateHistoryId(reuseHistoryId) ? null : reuseHistoryId,
+                saveAsNew: options?.saveAsNew ?? false,
+                provider_id: result.provider_id,
+                provider_name: result.provider_name,
+                model_name: result.model_name,
+                source_lang: sourceLang,
+                target_lang: targetLang,
+                source_text: sourceText,
+                translated_text: result.translated_text,
+                reasoning_text: result.reasoning_text,
+                tone: toneToUse,
+                custom_instruction: instructionToUse,
+              });
+              if (controller.signal.aborted) return;
+              onSetCurrentHistory(saved);
+              onSetQaMessages(saved.qa_messages);
+              onRefreshHistories();
+            } catch {
+              // Do not overwrite a completed translation with an IndexedDB storage error
+            }
           }
         }
       } catch (err) {
@@ -244,6 +294,7 @@ export function useTextTranslation({
           );
         }
       } finally {
+        streamBatcher.cancel();
         if (translateAbortRef.current === controller) {
           translateAbortRef.current = null;
           setIsTranslating(false);
@@ -255,6 +306,7 @@ export function useTextTranslation({
       activeProvider,
       selectedTone,
       customInstruction,
+      privateMode,
       translatedText,
       currentHistory,
       sourceLang,

@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MAX_QA_CONTEXT_MESSAGES } from "../../shared/constants.ts";
+import {
+  MAX_QA_CONTEXT_MESSAGES,
+  MAX_QA_PAST_MESSAGE_CHARS,
+  MAX_QA_PAST_MESSAGES_TOTAL_CHARS,
+  MAX_SOURCE_TEXT_CHARS,
+  MAX_TRANSLATED_TEXT_CHARS,
+} from "../../shared/constants.ts";
 import { api } from "../api/client";
 import { useI18n } from "../i18n";
-import { generateHistoryId, historyStore } from "../storage/historyStore";
+import { generateHistoryId, historyStore, isPrivateHistoryId } from "../storage/historyStore";
 import type {
   LLMProvider,
   QAMessage,
@@ -10,32 +16,61 @@ import type {
   QAStreamResult,
   TranslationHistoryRecord,
 } from "../types";
+import { createRafBatcher } from "../utils/rafBatch";
 import { createStreamAccumulator } from "../utils/streamAccumulator";
 
+function clampPastMessageContent(content: string): string {
+  if (content.length <= MAX_QA_PAST_MESSAGE_CHARS) {
+    return content;
+  }
+  const truncated = content.slice(0, MAX_QA_PAST_MESSAGE_CHARS - 1).trimEnd();
+  return truncated ? `${truncated}…` : content.slice(0, MAX_QA_PAST_MESSAGE_CHARS);
+}
+
 /**
- * Extract valid alternating (user, assistant) history pairs capped to MAX_QA_CONTEXT_MESSAGES.
+ * Extract valid alternating (user, assistant) history pairs capped to
+ * MAX_QA_CONTEXT_MESSAGES, MAX_QA_PAST_MESSAGE_CHARS per message, and
+ * MAX_QA_PAST_MESSAGES_TOTAL_CHARS combined so requests always satisfy server limits.
  */
 export function buildValidPastMessages(messages: readonly QAMessage[]): QAPastMessage[] {
   const pairs: QAPastMessage[] = [];
   for (let i = 0; i < messages.length; i++) {
     const current = messages[i];
     if (!current?.content.trim()) continue;
+    const boundedContent = clampPastMessageContent(current.content);
     if (pairs.length % 2 === 0) {
       if (current.role === "user") {
-        pairs.push({ role: "user", content: current.content });
+        pairs.push({ role: "user", content: boundedContent });
       }
     } else if (current.role === "assistant") {
-      pairs.push({ role: "assistant", content: current.content });
+      pairs.push({ role: "assistant", content: boundedContent });
     } else if (current.role === "user") {
       // Replace an unpaired trailing user message with the latest user turn
-      pairs[pairs.length - 1] = { role: "user", content: current.content };
+      pairs[pairs.length - 1] = { role: "user", content: boundedContent };
     }
   }
   if (pairs.length % 2 !== 0) {
     pairs.pop();
   }
   const maxPairs = Math.floor(MAX_QA_CONTEXT_MESSAGES / 2) * 2;
-  return pairs.slice(-maxPairs);
+  const recent = pairs.slice(-maxPairs);
+
+  // Keep as many most-recent complete (user, assistant) pairs as fit within the total char budget.
+  const withinBudget: QAPastMessage[] = [];
+  let totalChars = 0;
+  for (let i = recent.length - 2; i >= 0; i -= 2) {
+    const userMsg = recent[i];
+    const assistantMsg = recent[i + 1];
+    if (!userMsg || !assistantMsg) continue;
+    const pairChars = userMsg.content.length + assistantMsg.content.length;
+    if (totalChars + pairChars > MAX_QA_PAST_MESSAGES_TOTAL_CHARS) {
+      break;
+    }
+    withinBudget.unshift(userMsg, assistantMsg);
+    totalChars += pairChars;
+  }
+
+  return withinBudget;
 }
 
 export interface UseQaChatParams {
@@ -43,6 +78,7 @@ export interface UseQaChatParams {
   currentHistoryIdRef: React.RefObject<string | null>;
   activeProvider: LLMProvider | null;
   selectedModel: string;
+  privateMode?: boolean;
   onUpdateCurrentHistory: (record: TranslationHistoryRecord) => void;
   onRefreshHistories: () => void;
 }
@@ -52,6 +88,7 @@ export function useQaChat({
   currentHistoryIdRef,
   activeProvider,
   selectedModel,
+  privateMode = false,
   onUpdateCurrentHistory,
   onRefreshHistories,
 }: UseQaChatParams) {
@@ -106,6 +143,11 @@ export function useQaChat({
       setQaError(null);
 
       const accumulator = createStreamAccumulator();
+      const streamBatcher = createRafBatcher<{ content: string; reasoning: string }>((next) => {
+        if (controller.signal.aborted) return;
+        setQaStreamingReasoning(next.reasoning);
+        setQaStreamingAnswer(next.content);
+      });
       let pendingUserMessage: QAMessage | null = null;
       let completedResult: QAStreamResult | null = null;
 
@@ -119,8 +161,8 @@ export function useQaChat({
       try {
         await api.streamQA(
           {
-            source_text: targetHistory.source_text,
-            translated_text: targetHistory.translated_text,
+            source_text: targetHistory.source_text.slice(0, MAX_SOURCE_TEXT_CHARS),
+            translated_text: targetHistory.translated_text.slice(0, MAX_TRANSLATED_TEXT_CHARS),
             source_lang: targetHistory.source_lang,
             target_lang: targetHistory.target_lang,
             tone: targetHistory.tone,
@@ -151,14 +193,15 @@ export function useQaChat({
               case "promote_to_reasoning":
               case "content": {
                 const next = accumulator.applyDelta(event);
-                setQaStreamingReasoning(next.reasoning);
-                setQaStreamingAnswer(next.content);
+                streamBatcher.schedule(next);
                 break;
               }
               case "done":
+                streamBatcher.cancel();
                 completedResult = event.result;
                 break;
               case "error":
+                streamBatcher.cancel();
                 rollbackPendingUserMessage();
                 setQaError(event.message);
                 break;
@@ -179,25 +222,38 @@ export function useQaChat({
             created_at: new Date().toISOString(),
           };
 
-          try {
-            const updatedHistory = await historyStore.appendQAExchange(
-              targetHistory.id,
-              userMessage,
-              assistantMessage,
-            );
+          if (privateMode || isPrivateHistoryId(targetHistory.id)) {
             if (!controller.signal.aborted && currentHistoryIdRef.current === targetHistory.id) {
-              if (updatedHistory) {
-                onUpdateCurrentHistory(updatedHistory);
-                setQaMessages(updatedHistory.qa_messages);
-              } else {
+              const nextMessages = [...targetHistory.qa_messages, userMessage, assistantMessage];
+              const updatedRecord: TranslationHistoryRecord = {
+                ...targetHistory,
+                qa_messages: nextMessages,
+                updated_at: new Date().toISOString(),
+              };
+              onUpdateCurrentHistory(updatedRecord);
+              setQaMessages(nextMessages);
+            }
+          } else {
+            try {
+              const updatedHistory = await historyStore.appendQAExchange(
+                targetHistory.id,
+                userMessage,
+                assistantMessage,
+              );
+              if (!controller.signal.aborted && currentHistoryIdRef.current === targetHistory.id) {
+                if (updatedHistory) {
+                  onUpdateCurrentHistory(updatedHistory);
+                  setQaMessages(updatedHistory.qa_messages);
+                } else {
+                  setQaMessages((prev) => [...prev, assistantMessage]);
+                }
+              }
+              onRefreshHistories();
+            } catch {
+              // Keep the Q&A reply visible in UI even if browser storage persistence fails
+              if (!controller.signal.aborted && currentHistoryIdRef.current === targetHistory.id) {
                 setQaMessages((prev) => [...prev, assistantMessage]);
               }
-            }
-            onRefreshHistories();
-          } catch {
-            // Keep the Q&A reply visible in UI even if browser storage persistence fails
-            if (!controller.signal.aborted && currentHistoryIdRef.current === targetHistory.id) {
-              setQaMessages((prev) => [...prev, assistantMessage]);
             }
           }
         } else {
@@ -212,6 +268,7 @@ export function useQaChat({
           setQaError(err instanceof Error ? err.message : messagesRef.current.app.qaErrorFallback);
         }
       } finally {
+        streamBatcher.cancel();
         if (qaAbortRef.current === controller) {
           qaAbortRef.current = null;
           setIsQaStreaming(false);
@@ -226,6 +283,7 @@ export function useQaChat({
       qaMessages,
       activeProvider,
       selectedModel,
+      privateMode,
       locale,
       currentHistoryIdRef,
       onUpdateCurrentHistory,
@@ -235,6 +293,12 @@ export function useQaChat({
 
   const clearQA = useCallback(async () => {
     if (!currentHistory) return;
+    if (privateMode || isPrivateHistoryId(currentHistory.id)) {
+      onUpdateCurrentHistory({ ...currentHistory, qa_messages: [] });
+      setQaMessages([]);
+      setQaError(null);
+      return;
+    }
     try {
       const updated = await historyStore.clearQA(currentHistory.id);
       if (updated) {
@@ -246,7 +310,7 @@ export function useQaChat({
     } catch {
       // ignore
     }
-  }, [currentHistory, onUpdateCurrentHistory, onRefreshHistories]);
+  }, [currentHistory, privateMode, onUpdateCurrentHistory, onRefreshHistories]);
 
   const prefillDraftQuestion = useCallback((prefix: string) => {
     setQaDraftQuestion({ id: Date.now(), text: prefix });

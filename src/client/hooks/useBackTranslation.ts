@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import { useI18n } from "../i18n";
 import type { LLMProvider } from "../types";
 import { resolveBackTranslationTargetLang } from "../utils/languageDetect";
+import { createRafBatcher } from "../utils/rafBatch";
 import { createStreamAccumulator } from "../utils/streamAccumulator";
 
 export interface UseBackTranslationParams {
@@ -88,6 +89,11 @@ export function useBackTranslation({
       setBackTranslateReasoning("");
 
       const accumulator = createStreamAccumulator();
+      const streamBatcher = createRafBatcher<{ content: string; reasoning: string }>((next) => {
+        if (controller.signal.aborted) return;
+        setBackTranslateReasoning(next.reasoning);
+        setBackTranslatedText(next.content);
+      });
       // Clamp to MAX_SOURCE_TEXT_CHARS because translatedText can be up to 30,000 chars.
       const boundedInput = translatedText.slice(0, MAX_SOURCE_TEXT_CHARS);
 
@@ -110,11 +116,11 @@ export function useBackTranslation({
               case "promote_to_reasoning":
               case "content": {
                 const next = accumulator.applyDelta(event);
-                setBackTranslateReasoning(next.reasoning);
-                setBackTranslatedText(next.content);
+                streamBatcher.schedule(next);
                 break;
               }
               case "done": {
+                streamBatcher.cancel();
                 const next = accumulator.setFinal(
                   event.result.translated_text,
                   event.result.reasoning_text,
@@ -124,6 +130,7 @@ export function useBackTranslation({
                 break;
               }
               case "error":
+                streamBatcher.flush();
                 setBackTranslateError(event.message);
                 break;
             }
@@ -142,6 +149,7 @@ export function useBackTranslation({
           );
         }
       } finally {
+        streamBatcher.cancel();
         if (abortRef.current === controller) {
           abortRef.current = null;
           setIsBackTranslating(false);

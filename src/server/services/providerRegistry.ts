@@ -7,10 +7,13 @@
  * frontend clients.
  */
 
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { MAX_MODEL_NAME_CHARS } from "../../shared/constants.ts";
 import type { LLMProvider } from "../../shared/types.ts";
+import type { StructuredLogger } from "./logger.ts";
+import { DEFAULT_MAX_COOLDOWN_SECONDS } from "./providerRateLimitGuard.ts";
 
 /** Request settings applied only when a specific model variant is selected. */
 export interface ModelRequestSettings {
@@ -48,6 +51,8 @@ export interface ProviderConfig {
   readonly rateLimitCooldownSeconds: number;
   readonly extraHeaders: Readonly<Record<string, string>>;
   readonly isDefault: boolean;
+  /** Backend-only HMAC key used to derive opaque client-facing model IDs. */
+  readonly modelIdSecret?: string;
 }
 
 export interface ProviderRegistryOptions {
@@ -55,8 +60,17 @@ export interface ProviderRegistryOptions {
   providers?: unknown;
   /** JSON string containing provider definitions (e.g. from LLM_PROVIDERS_JSON). */
   providersJson?: string;
-  /** Path to JSON file containing provider definitions (hot-reloaded on mtime change). */
+  /** Path to JSON file containing provider definitions (hot-reloaded on mtime/size/inode change). */
   providersFile?: string;
+  /** Optional dedicated HMAC secret for stable opaque model IDs across restarts/replicas. */
+  modelIdSecret?: string;
+  /** Optional structured logger for configuration warnings/errors. */
+  logger?: StructuredLogger;
+}
+
+export interface ParseProviderEntriesOptions {
+  modelIdSecret?: string;
+  logger?: StructuredLogger;
 }
 
 export interface ResolvedProviderModel {
@@ -77,6 +91,36 @@ export class ProviderResolutionError extends Error {
 const GENERATED_ALIAS_PREFIX = "m_";
 const GENERATED_ALIAS_HEX_LENGTH = 16;
 const OPAQUE_MODEL_ID_RE = /^m_[0-9a-f]{16}$/;
+const MAX_JSON_CACHE_ENTRIES = 16;
+const MAX_FILE_CACHE_ENTRIES = 64;
+
+/**
+ * Cryptographically random per-process fallback secret used when `MODEL_ID_SECRET`
+ * is not explicitly configured. Prevents offline dictionary attacks against local
+ * providers with empty `api_key` and decouples opaque IDs from API key rotation.
+ */
+const PROCESS_MODEL_ID_SECRET = randomBytes(32).toString("hex");
+
+function resolveModelIdSecret(explicitSecret?: string): string {
+  const trimmed = (explicitSecret ?? "").trim();
+  return trimmed || PROCESS_MODEL_ID_SECRET;
+}
+
+function emitConfigWarn(logger: StructuredLogger | undefined, message: string): void {
+  if (logger) {
+    logger.warn("providers.config_warning", { detail: message });
+  } else {
+    console.warn(message);
+  }
+}
+
+function emitConfigError(logger: StructuredLogger | undefined, message: string): void {
+  if (logger) {
+    logger.error("providers.config_error", { detail: message });
+  } else {
+    console.error(message);
+  }
+}
 
 export function isOpaqueModelId(value: string): boolean {
   return OPAQUE_MODEL_ID_RE.test(value);
@@ -115,12 +159,12 @@ function canonicalizeJsonValue(value: unknown): string {
 }
 
 function generateOpaqueModelId(
+  secret: string,
   providerId: string,
-  apiKey: string,
   realModelId: string,
   suffix = "",
 ): string {
-  const digest = createHmac("sha256", apiKey || providerId)
+  const digest = createHmac("sha256", secret)
     .update(`${providerId}\0${realModelId}${suffix}`, "utf-8")
     .digest("hex")
     .slice(0, GENERATED_ALIAS_HEX_LENGTH);
@@ -140,7 +184,7 @@ export function toPublicModelId(provider: ProviderConfig, realModelId: string): 
   const variant = provider.modelVariants.find((item) => item.realModelId === real);
   if (variant) return variant.publicModelId;
 
-  return generateOpaqueModelId(provider.id, provider.apiKey, real);
+  return generateOpaqueModelId(resolveModelIdSecret(provider.modelIdSecret), provider.id, real);
 }
 
 /**
@@ -153,7 +197,7 @@ export function toPublicModelLabel(provider: ProviderConfig, realModelId: string
   const variant = provider.modelVariants.find((item) => item.realModelId === real);
   if (variant) return variant.modelDisplayName;
 
-  return generateOpaqueModelId(provider.id, provider.apiKey, real);
+  return generateOpaqueModelId(resolveModelIdSecret(provider.modelIdSecret), provider.id, real);
 }
 
 /**
@@ -171,7 +215,7 @@ export function toPublicMetricsModelName(
 
   if (OPAQUE_MODEL_ID_RE.test(key)) return key;
 
-  return generateOpaqueModelId(provider.id, provider.apiKey, key);
+  return generateOpaqueModelId(resolveModelIdSecret(provider.modelIdSecret), provider.id, key);
 }
 
 export function toPublicProvider(provider: ProviderConfig): LLMProvider {
@@ -329,7 +373,8 @@ interface ParsedConfiguredModels {
 function parseConfiguredModels(
   raw: unknown,
   providerId: string,
-  apiKey: string,
+  secret: string,
+  logger?: StructuredLogger,
 ): ParsedConfiguredModels {
   const models: string[] = [];
   const modelVariants: ProviderModelVariant[] = [];
@@ -346,7 +391,7 @@ function parseConfiguredModels(
     let attempt = 0;
     while (true) {
       const suffix = attempt === 0 ? suffixBase : `${suffixBase}\0c\0${attempt}`;
-      const candidate = generateOpaqueModelId(providerId, apiKey, realModelId, suffix);
+      const candidate = generateOpaqueModelId(secret, providerId, realModelId, suffix);
       if (!seenPublicIds.has(candidate)) {
         seenPublicIds.add(candidate);
         return candidate;
@@ -360,7 +405,8 @@ function parseConfiguredModels(
       const realModelId = item.trim();
       if (!realModelId) continue;
       if (seenRealIds.has(realModelId)) {
-        console.warn(
+        emitConfigWarn(
+          logger,
           `Provider ${JSON.stringify(providerId)}: skipping duplicate model id ${JSON.stringify(realModelId)}.`,
         );
         continue;
@@ -387,13 +433,15 @@ function parseConfiguredModels(
     const record = item as Record<string, unknown>;
     const realModelId = typeof record.id === "string" ? record.id.trim() : "";
     if (!realModelId) {
-      console.warn(
+      emitConfigWarn(
+        logger,
         `Provider ${JSON.stringify(providerId)}: skipping model entry without a valid "id".`,
       );
       continue;
     }
     if (seenRealIds.has(realModelId)) {
-      console.warn(
+      emitConfigWarn(
+        logger,
         `Provider ${JSON.stringify(providerId)}: skipping duplicate model id ${JSON.stringify(realModelId)}; use "variants" to configure multiple presets for the same model.`,
       );
       continue;
@@ -413,7 +461,8 @@ function parseConfiguredModels(
         if (variantItem && typeof variantItem === "object" && !Array.isArray(variantItem)) {
           rawVariants.push(variantItem as Record<string, unknown>);
         } else {
-          console.warn(
+          emitConfigWarn(
+            logger,
             `Provider ${JSON.stringify(providerId)}: skipping invalid variant entry for model ${JSON.stringify(realModelId)}.`,
           );
         }
@@ -421,7 +470,7 @@ function parseConfiguredModels(
     }
 
     if (rawVariants.length > 0) {
-      const baseDisplayName = modelName || generateOpaqueModelId(providerId, apiKey, realModelId);
+      const baseDisplayName = modelName || generateOpaqueModelId(secret, providerId, realModelId);
       const variantKeyCounts = new Map<string, number>();
       let firstVariantPublicId = "";
       let childDefaultPublicId = "";
@@ -440,7 +489,8 @@ function parseConfiguredModels(
         const displayName = `${baseDisplayName} (${variantLabel})`;
 
         if (seenDisplayNames.has(displayName)) {
-          console.warn(
+          emitConfigWarn(
+            logger,
             `Provider ${JSON.stringify(providerId)}: duplicate model display name ${JSON.stringify(displayName)}.`,
           );
         }
@@ -485,7 +535,8 @@ function parseConfiguredModels(
     const publicModelId = allocatePublicId(realModelId, "");
     const displayName = modelName || publicModelId;
     if (seenDisplayNames.has(displayName)) {
-      console.warn(
+      emitConfigWarn(
+        logger,
         `Provider ${JSON.stringify(providerId)}: duplicate model display name ${JSON.stringify(displayName)}.`,
       );
     }
@@ -508,6 +559,13 @@ function parseConfiguredModels(
 }
 
 const VALID_HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const FORBIDDEN_EXTRA_HEADERS = new Set([
+  "host",
+  "content-length",
+  "transfer-encoding",
+  "connection",
+  "accept-encoding",
+]);
 
 function parseHeaders(raw: unknown): Record<string, string> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -519,6 +577,9 @@ function parseHeaders(raw: unknown): Record<string, string> {
     if (!key || !VALID_HEADER_NAME_RE.test(key) || typeof v !== "string") {
       continue;
     }
+    if (FORBIDDEN_EXTRA_HEADERS.has(key.toLowerCase())) {
+      continue;
+    }
     if (/[\r\n\0]/.test(v)) {
       continue;
     }
@@ -527,9 +588,15 @@ function parseHeaders(raw: unknown): Record<string, string> {
   return headers;
 }
 
-export function parseProviderEntries(rawData: unknown): ProviderConfig[] {
+export function parseProviderEntries(
+  rawData: unknown,
+  options?: ParseProviderEntriesOptions,
+): ProviderConfig[] {
+  const logger = options?.logger;
+  const secret = resolveModelIdSecret(options?.modelIdSecret);
+
   if (!Array.isArray(rawData)) {
-    console.warn("LLM provider config must be a JSON array.");
+    emitConfigWarn(logger, "LLM provider config must be a JSON array.");
     return [];
   }
   const items: unknown[] = rawData;
@@ -552,11 +619,14 @@ export function parseProviderEntries(rawData: unknown): ProviderConfig[] {
     const rawUrl = String(entry.base_url ?? "").trim();
 
     if (!id || !name || !rawUrl) {
-      console.warn(`Skipping provider entry #${idx}: id, name, and base_url are required.`);
+      emitConfigWarn(
+        logger,
+        `Skipping provider entry #${idx}: id, name, and base_url are required.`,
+      );
       continue;
     }
     if (seenIds.has(id)) {
-      console.warn(`Skipping duplicate provider id ${JSON.stringify(id)}.`);
+      emitConfigWarn(logger, `Skipping duplicate provider id ${JSON.stringify(id)}.`);
       continue;
     }
 
@@ -564,7 +634,7 @@ export function parseProviderEntries(rawData: unknown): ProviderConfig[] {
     try {
       baseUrl = normalizeBaseUrl(rawUrl);
     } catch {
-      console.warn(`Skipping provider ${JSON.stringify(id)} due to invalid base_url.`);
+      emitConfigWarn(logger, `Skipping provider ${JSON.stringify(id)} due to invalid base_url.`);
       continue;
     }
 
@@ -572,7 +642,8 @@ export function parseProviderEntries(rawData: unknown): ProviderConfig[] {
     const { models, modelVariants, explicitDefaultPublicId } = parseConfiguredModels(
       entry.models,
       id,
-      apiKey,
+      secret,
+      logger,
     );
     const discoverModels =
       "discover_models" in entry ? Boolean(entry.discover_models) : models.length === 0;
@@ -638,7 +709,10 @@ export function parseProviderEntries(rawData: unknown): ProviderConfig[] {
         rateLimitCooldownSeconds = parsedCooldown;
       }
     }
-    rateLimitCooldownSeconds = Math.max(0, Math.min(3600, rateLimitCooldownSeconds));
+    rateLimitCooldownSeconds = Math.max(
+      0,
+      Math.min(DEFAULT_MAX_COOLDOWN_SECONDS, rateLimitCooldownSeconds),
+    );
 
     seenIds.add(id);
     providers.push({
@@ -659,6 +733,7 @@ export function parseProviderEntries(rawData: unknown): ProviderConfig[] {
       rateLimitCooldownSeconds,
       extraHeaders: parseHeaders(entry.extra_headers),
       isDefault: Boolean(entry.is_default ?? false),
+      modelIdSecret: secret,
     });
   }
 
@@ -677,10 +752,23 @@ export function parseProviderEntries(rawData: unknown): ProviderConfig[] {
 interface FileCacheEntry {
   mtimeMs: number;
   size: number;
+  ino: number;
+  secret: string;
   providers: ProviderConfig[];
 }
 
 const fileCaches = new Map<string, FileCacheEntry>();
+const jsonCaches = new Map<string, ProviderConfig[]>();
+
+function setBoundedCache<K, V>(cache: Map<K, V>, key: K, value: V, maxEntries: number): void {
+  if (!cache.has(key) && cache.size >= maxEntries) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) {
+      cache.delete(oldest);
+    }
+  }
+  cache.set(key, value);
+}
 
 export function clearProviderCache(filePath?: string): void {
   if (filePath) {
@@ -688,29 +776,54 @@ export function clearProviderCache(filePath?: string): void {
     return;
   }
   fileCaches.clear();
+  jsonCaches.clear();
+}
+
+function loadFromJsonString(
+  envJson: string,
+  secret: string,
+  logger?: StructuredLogger,
+): ProviderConfig[] {
+  const cacheKey = `${secret}\0${envJson}`;
+  const cached = jsonCaches.get(cacheKey);
+  if (cached) {
+    return [...cached];
+  }
+
+  let parsedRaw: unknown;
+  try {
+    parsedRaw = JSON.parse(envJson);
+  } catch {
+    // Never log raw JSON.parse error details because LLM_PROVIDERS_JSON may contain API keys.
+    emitConfigError(logger, "Failed to parse LLM_PROVIDERS_JSON: invalid JSON syntax.");
+    return [];
+  }
+
+  const providers = parseProviderEntries(parsedRaw, { modelIdSecret: secret, logger });
+  setBoundedCache(jsonCaches, cacheKey, providers, MAX_JSON_CACHE_ENTRIES);
+  return [...providers];
 }
 
 /**
- * Load configured backend providers.
+ * Synchronously load configured backend providers (used at startup and in unit tests).
  *
  * Priority:
  * 1. options.providers (direct array, useful for programmatic config / tests)
- * 2. options.providersJson (JSON string from LLM_PROVIDERS_JSON)
- * 3. options.providersFile (JSON file path, hot-reloaded on mtime/size change)
+ * 2. options.providersJson (cached JSON string from LLM_PROVIDERS_JSON)
+ * 3. options.providersFile (JSON file path, hot-reloaded on mtime/size/inode change)
  */
 export function loadProviders(options: ProviderRegistryOptions): ProviderConfig[] {
+  const secret = resolveModelIdSecret(options.modelIdSecret);
   if (options.providers !== undefined) {
-    return parseProviderEntries(options.providers);
+    return parseProviderEntries(options.providers, {
+      modelIdSecret: secret,
+      logger: options.logger,
+    });
   }
 
   const envJson = (options.providersJson ?? "").trim();
   if (envJson) {
-    try {
-      return parseProviderEntries(JSON.parse(envJson));
-    } catch (err) {
-      console.error("Failed to parse LLM_PROVIDERS_JSON:", err);
-      return [];
-    }
+    return loadFromJsonString(envJson, secret, options.logger);
   }
 
   const filePath = (options.providersFile ?? "").trim();
@@ -720,99 +833,208 @@ export function loadProviders(options: ProviderRegistryOptions): ProviderConfig[
 
   let mtimeMs: number;
   let size: number;
+  let ino: number;
   try {
-    const stat = statSync(filePath);
-    mtimeMs = stat.mtimeMs;
-    size = stat.size;
+    const info = statSync(filePath);
+    mtimeMs = info.mtimeMs;
+    size = info.size;
+    ino = info.ino;
   } catch {
     fileCaches.delete(filePath);
     return [];
   }
 
   const cached = fileCaches.get(filePath);
-  if (cached && cached.mtimeMs === mtimeMs && cached.size === size) {
+  if (
+    cached &&
+    cached.mtimeMs === mtimeMs &&
+    cached.size === size &&
+    cached.ino === ino &&
+    cached.secret === secret
+  ) {
     return [...cached.providers];
   }
 
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(filePath, "utf-8"));
-  } catch (err) {
-    console.error(`Failed to read LLM providers file ${filePath}:`, err);
+  } catch {
+    emitConfigError(options.logger, `Failed to read or parse LLM providers file (${filePath}).`);
     // Keep last-known-good providers across transient non-atomic editor saves.
-    if (cached) {
+    if (cached && cached.secret === secret) {
       return [...cached.providers];
     }
     return [];
   }
 
-  const parsed = parseProviderEntries(raw);
-  fileCaches.set(filePath, { mtimeMs, size, providers: parsed });
+  const parsed = parseProviderEntries(raw, { modelIdSecret: secret, logger: options.logger });
+  setBoundedCache(
+    fileCaches,
+    filePath,
+    { mtimeMs, size, ino, secret, providers: parsed },
+    MAX_FILE_CACHE_ENTRIES,
+  );
   return [...parsed];
+}
+
+/**
+ * Non-blocking async variant of `loadProviders` for HTTP request handlers.
+ */
+export async function loadProvidersAsync(
+  options: ProviderRegistryOptions,
+): Promise<ProviderConfig[]> {
+  const secret = resolveModelIdSecret(options.modelIdSecret);
+  if (options.providers !== undefined) {
+    return parseProviderEntries(options.providers, {
+      modelIdSecret: secret,
+      logger: options.logger,
+    });
+  }
+
+  const envJson = (options.providersJson ?? "").trim();
+  if (envJson) {
+    return loadFromJsonString(envJson, secret, options.logger);
+  }
+
+  const filePath = (options.providersFile ?? "").trim();
+  if (!filePath) {
+    return [];
+  }
+
+  let mtimeMs: number;
+  let size: number;
+  let ino: number;
+  try {
+    const info = await stat(filePath);
+    mtimeMs = info.mtimeMs;
+    size = info.size;
+    ino = info.ino;
+  } catch {
+    fileCaches.delete(filePath);
+    return [];
+  }
+
+  const cached = fileCaches.get(filePath);
+  if (
+    cached &&
+    cached.mtimeMs === mtimeMs &&
+    cached.size === size &&
+    cached.ino === ino &&
+    cached.secret === secret
+  ) {
+    return [...cached.providers];
+  }
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(await readFile(filePath, "utf-8"));
+  } catch {
+    emitConfigError(options.logger, `Failed to read or parse LLM providers file (${filePath}).`);
+    if (cached && cached.secret === secret) {
+      return [...cached.providers];
+    }
+    return [];
+  }
+
+  const parsed = parseProviderEntries(raw, { modelIdSecret: secret, logger: options.logger });
+  setBoundedCache(
+    fileCaches,
+    filePath,
+    { mtimeMs, size, ino, secret, providers: parsed },
+    MAX_FILE_CACHE_ENTRIES,
+  );
+  return [...parsed];
+}
+
+function selectProviderFromList(
+  providers: readonly ProviderConfig[],
+  providerId?: string | null,
+): ProviderConfig | null {
+  if (providers.length === 0) {
+    return null;
+  }
+  // Treat null, undefined, or empty string as "use default provider",
+  // while whitespace-only explicit IDs (e.g. from /providers/%20/models) return null.
+  if (providerId === undefined || providerId === null || providerId === "") {
+    return providers.find((p) => p.isDefault) ?? providers[0] ?? null;
+  }
+  const pid = providerId.trim();
+  if (!pid) {
+    return null;
+  }
+  return providers.find((p) => p.id === pid) ?? null;
 }
 
 export function getProvider(
   options: ProviderRegistryOptions,
   providerId?: string | null,
 ): ProviderConfig | null {
-  const providers = loadProviders(options);
-  if (providers.length === 0) {
-    return null;
-  }
-  const pid = (providerId ?? "").trim();
-  if (pid) {
-    return providers.find((p) => p.id === pid) ?? null;
-  }
-  return providers.find((p) => p.isDefault) ?? providers[0];
+  return selectProviderFromList(loadProviders(options), providerId);
 }
 
-export function resolveProviderAndModel(
+export async function getProviderAsync(
   options: ProviderRegistryOptions,
   providerId?: string | null,
-  requestedModel = "",
-  discoveredModels?: ReadonlySet<string> | null,
-): ResolvedProviderModel {
-  const pid = (providerId ?? "").trim() || null;
-  const provider = getProvider(options, pid);
-  if (!provider) {
-    if (pid) {
-      throw new ProviderResolutionError("The specified LLM provider was not found.");
-    }
-    throw new ProviderResolutionError(
-      "No LLM providers are configured on the backend. Please ask an administrator to check providers.json.",
-    );
-  }
+): Promise<ProviderConfig | null> {
+  return selectProviderFromList(await loadProvidersAsync(options), providerId);
+}
 
+export type DiscoveredModelsLookup = ReadonlySet<string> | ReadonlyMap<string, string>;
+
+function isReadonlyMap(value: DiscoveredModelsLookup): value is ReadonlyMap<string, string> {
+  return value instanceof Map || "get" in value;
+}
+
+export function resolveModelForProvider(
+  provider: ProviderConfig,
+  requestedModel = "",
+  discoveredModels?: DiscoveredModelsLookup | null,
+): ResolvedProviderModel {
   const requested = (requestedModel || "").trim();
   const publicToVariant = new Map<string, ProviderModelVariant>();
   for (const variant of provider.modelVariants) {
     publicToVariant.set(variant.publicModelId, variant);
   }
 
-  const configuredRealModels = new Set(
-    provider.modelVariants.map((variant) => variant.realModelId),
-  );
-  if (discoveredModels) {
-    for (const realId of discoveredModels) {
-      if (!realId || configuredRealModels.has(realId)) {
-        continue;
-      }
-      const publicModelId = toPublicModelId(provider, realId);
-      if (publicModelId && !publicToVariant.has(publicModelId)) {
-        publicToVariant.set(publicModelId, {
-          realModelId: realId,
-          publicModelId,
-          displayName: publicModelId,
-          modelDisplayName: publicModelId,
-          settings: {},
-        });
-      }
-    }
-  }
-
   let variant: ProviderModelVariant | null = null;
   if (requested) {
     variant = publicToVariant.get(requested) ?? null;
+
+    if (!variant && discoveredModels) {
+      if (isReadonlyMap(discoveredModels)) {
+        // Fast O(1) lookup from precomputed publicModelId -> realModelId map
+        const realId = discoveredModels.get(requested);
+        if (realId) {
+          variant = {
+            realModelId: realId,
+            publicModelId: requested,
+            displayName: requested,
+            modelDisplayName: requested,
+            settings: {},
+          };
+        }
+      } else {
+        const configuredRealModels = new Set(
+          provider.modelVariants.map((item) => item.realModelId),
+        );
+        for (const realId of discoveredModels) {
+          if (!realId || configuredRealModels.has(realId)) {
+            continue;
+          }
+          const publicModelId = toPublicModelId(provider, realId);
+          if (publicModelId === requested) {
+            variant = {
+              realModelId: realId,
+              publicModelId,
+              displayName: publicModelId,
+              modelDisplayName: publicModelId,
+              settings: {},
+            };
+            break;
+          }
+        }
+      }
+    }
   } else {
     variant =
       provider.modelVariants.find((item) => item.publicModelId === provider.defaultPublicModelId) ??
@@ -838,4 +1060,44 @@ export function resolveProviderAndModel(
     displayName: variant.displayName,
     settings: variant.settings,
   };
+}
+
+export function resolveProviderAndModel(
+  options: ProviderRegistryOptions,
+  providerId?: string | null,
+  requestedModel = "",
+  discoveredModels?: DiscoveredModelsLookup | null,
+): ResolvedProviderModel {
+  const pid = (providerId ?? "").trim() || null;
+  const provider = getProvider(options, pid);
+  if (!provider) {
+    if (pid) {
+      throw new ProviderResolutionError("The specified LLM provider was not found.");
+    }
+    throw new ProviderResolutionError(
+      "No LLM providers are configured on the backend. Please ask an administrator to check providers.json.",
+    );
+  }
+
+  return resolveModelForProvider(provider, requestedModel, discoveredModels);
+}
+
+export async function resolveProviderAndModelAsync(
+  options: ProviderRegistryOptions,
+  providerId?: string | null,
+  requestedModel = "",
+  discoveredModels?: DiscoveredModelsLookup | null,
+): Promise<ResolvedProviderModel> {
+  const pid = (providerId ?? "").trim() || null;
+  const provider = await getProviderAsync(options, pid);
+  if (!provider) {
+    if (pid) {
+      throw new ProviderResolutionError("The specified LLM provider was not found.");
+    }
+    throw new ProviderResolutionError(
+      "No LLM providers are configured on the backend. Please ask an administrator to check providers.json.",
+    );
+  }
+
+  return resolveModelForProvider(provider, requestedModel, discoveredModels);
 }

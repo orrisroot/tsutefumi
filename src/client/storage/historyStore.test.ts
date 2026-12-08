@@ -122,6 +122,51 @@ function createMockIDBFactory(): IDBFactory {
                     data.delete(key);
                     return undefined;
                   }),
+                indexNames: {
+                  contains: (indexName: string) => indexName === "updated_at",
+                },
+                index: (indexName: string) => ({
+                  openCursor: (_query?: unknown, direction?: IDBCursorDirection) => {
+                    const cursorReq: Record<string, unknown> = {
+                      result: null,
+                      error: null,
+                      onsuccess: null,
+                      onerror: null,
+                    };
+                    const items = Array.from(data.values(), (v) => structuredClone(v)) as Array<
+                      Record<string, unknown>
+                    >;
+                    items.sort((a, b) => {
+                      const av = String(a[indexName] ?? "");
+                      const bv = String(b[indexName] ?? "");
+                      if (av === bv) return 0;
+                      return direction === "prev" ? (av < bv ? 1 : -1) : av < bv ? -1 : 1;
+                    });
+
+                    let idx = 0;
+                    const emitNext = () => {
+                      pending += 1;
+                      queueMicrotask(() => {
+                        pending -= 1;
+                        if (idx < items.length) {
+                          const current = items[idx++];
+                          cursorReq.result = {
+                            value: current,
+                            continue: () => emitNext(),
+                          };
+                        } else {
+                          cursorReq.result = null;
+                        }
+                        if (typeof cursorReq.onsuccess === "function") {
+                          cursorReq.onsuccess();
+                        }
+                        scheduleComplete();
+                      });
+                    };
+                    emitNext();
+                    return cursorReq;
+                  },
+                }),
               };
             };
 
@@ -398,5 +443,60 @@ describe.each([
     expect(list.total).toBe(3);
     expect(list.results.map((r) => r.id)).toEqual([n3.id, n2.id, fav.id]);
     expect(await store.get(n1.id)).toBeNull();
+  });
+
+  it("projects lightweight summaries via listSummaries while preserving full-text search", async () => {
+    const store = createHistoryStore({
+      dbName: "test_db_summaries",
+      idbFactory: factoryBuilder(),
+      now: makeClock(),
+      generateId: makeIdGenerator(),
+    });
+
+    const longSource = `${"A".repeat(300)} hidden-needle-token`;
+    const longTranslated = `${"B".repeat(300)} translated-tail`;
+    const saved = await store.upsertTranslation({
+      provider_id: "local-lm",
+      provider_name: "Local LM",
+      model_name: "qwen3",
+      source_lang: "en",
+      target_lang: "ja",
+      source_text: longSource,
+      translated_text: longTranslated,
+      reasoning_text: "Very long chain of thought",
+      tone: "business",
+      custom_instruction: "",
+    });
+    await store.appendQAExchange(
+      saved.id,
+      {
+        id: "u1",
+        role: "user",
+        content: "Question",
+        reasoning_text: "",
+        model_name: "qwen3",
+        created_at: "2026-12-04T09:00:05.000Z",
+      },
+      {
+        id: "a1",
+        role: "assistant",
+        content: "Answer",
+        reasoning_text: "",
+        model_name: "qwen3",
+        created_at: "2026-12-04T09:00:06.000Z",
+      },
+    );
+
+    const summaryRes = await store.listSummaries({ q: "hidden-needle-token" });
+    expect(summaryRes.total).toBe(1);
+    expect(summaryRes.usingMemoryFallback).toBe(_label === "memory fallback");
+    const item = summaryRes.results[0];
+    expect(item).toBeDefined();
+    expect(item?.source_preview.length).toBeLessThanOrEqual(241);
+    expect(item?.source_preview.endsWith("…")).toBe(true);
+    expect(item?.translated_preview.length).toBeLessThanOrEqual(241);
+    expect(item?.qa_count).toBe(2);
+    expect("qa_messages" in (item as object)).toBe(false);
+    expect("reasoning_text" in (item as object)).toBe(false);
   });
 });

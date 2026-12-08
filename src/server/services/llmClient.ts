@@ -1,6 +1,6 @@
 /** OpenAI-compatible LLM client with SSE streaming and thinking-model tag separation. */
 
-import { MAX_STREAM_TOTAL_SECONDS } from "../../shared/constants.ts";
+import { MAX_DISCOVERED_MODELS, MAX_STREAM_TOTAL_SECONDS } from "../../shared/constants.ts";
 import type { ModelInfo } from "../../shared/types.ts";
 import type { ChatMessage } from "./prompts.ts";
 
@@ -291,6 +291,14 @@ export class ThinkTagStreamParser {
   }
 }
 
+const FORBIDDEN_HEADER_NAMES = new Set([
+  "host",
+  "content-length",
+  "transfer-encoding",
+  "connection",
+  "accept-encoding",
+]);
+
 function buildHeaders(
   apiKey = "",
   extraHeaders?: Readonly<Record<string, string>>,
@@ -299,14 +307,27 @@ function buildHeaders(
     "Content-Type": "application/json",
     Accept: "application/json",
   };
+  const keyByLower = new Map<string, string>([
+    ["content-type", "Content-Type"],
+    ["accept", "Accept"],
+  ]);
+
   if (apiKey) {
     headers.Authorization = `Bearer ${apiKey}`;
+    keyByLower.set("authorization", "Authorization");
   }
   if (extraHeaders) {
     for (const [k, v] of Object.entries(extraHeaders)) {
-      if (k && typeof v === "string") {
-        headers[k] = v;
+      const trimmedKey = k.trim();
+      if (!trimmedKey || typeof v !== "string") continue;
+      const lower = trimmedKey.toLowerCase();
+      if (FORBIDDEN_HEADER_NAMES.has(lower)) continue;
+      const existingKey = keyByLower.get(lower);
+      if (existingKey && existingKey !== trimmedKey) {
+        delete headers[existingKey];
       }
+      headers[trimmedKey] = v;
+      keyByLower.set(lower, trimmedKey);
     }
   }
   return headers;
@@ -317,17 +338,85 @@ const MAX_ERROR_BODY_BYTES = 16 * 1024;
 const MAX_UPSTREAM_JSON_BYTES = 5 * 1024 * 1024;
 const MAX_SSE_LINE_BUFFER_CHARS = 1024 * 1024;
 
-function sanitizeErrorText(text: string): string {
-  const redacted = text
+interface ErrorRedactionContext {
+  baseUrl?: string;
+  apiKey?: string;
+  extraHeaders?: Readonly<Record<string, string>>;
+}
+
+function collectExactSecretValues(ctx?: ErrorRedactionContext): {
+  urls: string[];
+  hosts: string[];
+  secrets: string[];
+} {
+  const urls: string[] = [];
+  const hosts: string[] = [];
+  const secrets: string[] = [];
+  if (!ctx) return { urls, hosts, secrets };
+
+  const baseUrl = ctx.baseUrl?.trim();
+  if (baseUrl) {
+    urls.push(baseUrl);
+    try {
+      const parsed = new URL(baseUrl);
+      if (parsed.host) hosts.push(parsed.host);
+      if (parsed.hostname && parsed.hostname !== parsed.host) {
+        hosts.push(parsed.hostname);
+      }
+    } catch {
+      // ignore invalid URL
+    }
+  }
+
+  const apiKey = ctx.apiKey?.trim();
+  if (apiKey && apiKey.length >= 4) {
+    secrets.push(apiKey);
+  }
+
+  if (ctx.extraHeaders) {
+    for (const val of Object.values(ctx.extraHeaders)) {
+      const trimmed = typeof val === "string" ? val.trim() : "";
+      if (trimmed.length >= 6) {
+        secrets.push(trimmed);
+      }
+    }
+  }
+
+  // Sort longest first so substring tokens do not partially mask longer values
+  urls.sort((a, b) => b.length - a.length);
+  hosts.sort((a, b) => b.length - a.length);
+  secrets.sort((a, b) => b.length - a.length);
+  return { urls, hosts, secrets };
+}
+
+function sanitizeErrorText(text: string, ctx?: ErrorRedactionContext): string {
+  let redacted = text;
+  const exact = collectExactSecretValues(ctx);
+  for (const secret of exact.secrets) {
+    redacted = redacted.split(secret).join("[REDACTED]");
+  }
+  for (const url of exact.urls) {
+    redacted = redacted.split(url).join("[REDACTED_URL]");
+  }
+  for (const host of exact.hosts) {
+    redacted = redacted.split(host).join("[REDACTED_HOST]");
+  }
+
+  redacted = redacted
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
-    .replace(/\b(?:sk|gsk|hf|xai)[-_][A-Za-z0-9_-]{8,}\b/g, "[REDACTED]")
+    .replace(/Basic\s+[A-Za-z0-9+/=]{8,}/gi, "Basic [REDACTED]")
+    .replace(/\b(?:sk|gsk|hf|xai|nvapi|or|r8|ghp|github_pat)[-_][A-Za-z0-9_-]{8,}\b/g, "[REDACTED]")
     .replace(/\bAIza[A-Za-z0-9_-]{20,}\b/g, "[REDACTED]")
     .replace(
-      /\b(api[_-]?key|access[_-]?token|secret|token)\s*([:=])\s*["']?[^\s"',;]+["']?/gi,
+      /\b(api[_-]?key|access[_-]?token|auth[_-]?token|secret|password|token)\s*([:=])\s*["']?[^\s"',;]+["']?/gi,
       "$1$2[REDACTED]",
     )
     .replace(/https?:\/\/[^\s"'<>]+/gi, "[REDACTED_URL]")
-    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b/g, "[REDACTED_HOST]");
+    .replace(/\[[0-9a-f:]+\](?::\d{1,5})?/gi, "[REDACTED_HOST]")
+    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b/g, "[REDACTED_HOST]")
+    .replace(/\b(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}\b/gi, (match) =>
+      match.includes("::") || match.split(":").length >= 3 ? "[REDACTED_HOST]" : match,
+    );
   const cleaned = redacted.replace(/\p{Cc}+/gu, " ").trim();
   if (cleaned.length <= MAX_ERROR_MESSAGE_CHARS) {
     return cleaned;
@@ -375,7 +464,10 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
   }
 }
 
-async function extractErrorMessage(response: Response): Promise<string> {
+async function extractErrorMessage(
+  response: Response,
+  redactionCtx?: ErrorRedactionContext,
+): Promise<string> {
   // Never reflect raw upstream auth or internal server error bodies to browsers.
   if (response.status === 401 || response.status === 403) {
     return "Authentication failed with the upstream LLM provider.";
@@ -391,16 +483,16 @@ async function extractErrorMessage(response: Response): Promise<string> {
       const record = data as Record<string, unknown>;
       const err = record.error;
       if (err && typeof err === "object" && (err as Record<string, unknown>).message) {
-        return sanitizeErrorText(String((err as Record<string, unknown>).message));
+        return sanitizeErrorText(String((err as Record<string, unknown>).message), redactionCtx);
       }
       if (typeof err === "string" && err) {
-        return sanitizeErrorText(err);
+        return sanitizeErrorText(err, redactionCtx);
       }
       if (record.detail) {
-        return sanitizeErrorText(String(record.detail));
+        return sanitizeErrorText(String(record.detail), redactionCtx);
       }
       if (record.message) {
-        return sanitizeErrorText(String(record.message));
+        return sanitizeErrorText(String(record.message), redactionCtx);
       }
     }
   } catch {
@@ -503,9 +595,10 @@ export async function fetchModels(
     );
   }
 
+  const redactionCtx: ErrorRedactionContext = { baseUrl, apiKey, extraHeaders };
   if (response.status >= 400) {
     const retryAfterSeconds = parseRetryAfterSeconds(response.headers.get("retry-after"));
-    const detail = await extractErrorMessage(response);
+    const detail = await extractErrorMessage(response, redactionCtx);
     throw new LLMClientError(
       `Failed to fetch models from "${providerLabel}" (${response.status}): ${detail}`,
       response.status,
@@ -541,6 +634,9 @@ export async function fetchModels(
   const models: ModelInfo[] = [];
   const seen = new Set<string>();
   for (const item of rawItems) {
+    if (models.length >= MAX_DISCOVERED_MODELS) {
+      break;
+    }
     let modelId = "";
     let ownedBy = "";
     if (typeof item === "string") {
@@ -658,6 +754,8 @@ export async function* streamChatCompletion(
     }
   };
 
+  const redactionCtx: ErrorRedactionContext = { baseUrl, apiKey, extraHeaders };
+
   try {
     totalTimer = setTimeout(() => {
       timedOut = true;
@@ -675,7 +773,7 @@ export async function* streamChatCompletion(
 
     if (response.status >= 400) {
       const retryAfterSeconds = parseRetryAfterSeconds(response.headers.get("retry-after"));
-      const detail = await extractErrorMessage(response);
+      const detail = await extractErrorMessage(response, redactionCtx);
       throw new LLMClientError(
         `Error from "${providerLabel}" (${response.status}): ${detail}`,
         response.status,
@@ -770,8 +868,8 @@ export async function* streamChatCompletion(
         const err = record.error;
         const msg =
           typeof err === "object" && err !== null && "message" in err
-            ? sanitizeErrorText(String((err as Record<string, unknown>).message))
-            : sanitizeErrorText(String(err));
+            ? sanitizeErrorText(String((err as Record<string, unknown>).message), redactionCtx)
+            : sanitizeErrorText(String(err), redactionCtx);
         throw new LLMClientError(`Streaming error occurred: ${msg}`, null, "stream");
       }
 
@@ -829,10 +927,11 @@ export async function* streamChatCompletion(
             "stream",
           );
         }
-        let newlineIdx = lineBuffer.indexOf("\n");
+        let lineStart = 0;
+        let newlineIdx = lineBuffer.indexOf("\n", lineStart);
         while (newlineIdx !== -1) {
-          const rawLine = lineBuffer.slice(0, newlineIdx);
-          lineBuffer = lineBuffer.slice(newlineIdx + 1);
+          const rawLine = lineBuffer.slice(lineStart, newlineIdx);
+          lineStart = newlineIdx + 1;
           for (const item of processLine(rawLine)) {
             if (item === "DONE") {
               finished = true;
@@ -841,7 +940,10 @@ export async function* streamChatCompletion(
             yield item;
           }
           if (finished) break;
-          newlineIdx = lineBuffer.indexOf("\n");
+          newlineIdx = lineBuffer.indexOf("\n", lineStart);
+        }
+        if (lineStart > 0) {
+          lineBuffer = lineBuffer.slice(lineStart);
         }
       }
 

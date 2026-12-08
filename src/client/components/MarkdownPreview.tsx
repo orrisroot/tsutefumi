@@ -1,3 +1,4 @@
+import { memo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -17,7 +18,7 @@ export function sanitizeMarkdownUrl(url: string): string {
 }
 
 const MARKDOWN_COMPONENTS: Components = {
-  a: ({ href, children, ...props }) => {
+  a: ({ node: _node, href, children, ...props }) => {
     if (!href) {
       return <span>{children}</span>;
     }
@@ -33,7 +34,7 @@ const MARKDOWN_COMPONENTS: Components = {
       </a>
     );
   },
-  table: ({ children, ...props }) => (
+  table: ({ node: _node, children, ...props }) => (
     <div className="overflow-x-auto">
       <table {...props}>{children}</table>
     </div>
@@ -45,7 +46,10 @@ interface MarkdownPreviewProps {
   className?: string;
 }
 
-export function MarkdownPreview({ content, className = "" }: MarkdownPreviewProps) {
+export const MarkdownPreview = memo(function MarkdownPreview({
+  content,
+  className = "",
+}: MarkdownPreviewProps) {
   return (
     <div className={`qa-markdown ${className}`}>
       <ReactMarkdown
@@ -58,4 +62,4 @@ export function MarkdownPreview({ content, className = "" }: MarkdownPreviewProp
       </ReactMarkdown>
     </div>
   );
-}
+});

@@ -5,6 +5,27 @@ export const DEFAULT_BATCH_MAX_SEGMENTS = 18;
 export const SEGMENT_BATCH_INSTRUCTION =
   "Preserve every [[[SEG_N]]] and [[[/SEG_N]]] marker verbatim in the exact same order; translate only the text between each marker pair.";
 
+export function createBatchMarkerNonce(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const bytes = new Uint8Array(3);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  return Math.floor(Math.random() * 0xffffff)
+    .toString(16)
+    .padStart(6, "0");
+}
+
+function markerPrefix(nonce?: string): string {
+  const clean = (nonce ?? "").replace(/[^0-9a-f]/gi, "").slice(0, 8);
+  return clean ? `SEG_${clean}_` : "SEG_";
+}
+
+export function buildSegmentBatchInstruction(nonce?: string): string {
+  const prefix = markerPrefix(nonce);
+  return `Preserve every [[[${prefix}N]]] and [[[/${prefix}N]]] marker verbatim in the exact same order; translate only the text between each marker pair.`;
+}
+
 /**
  * Split a long plain-text block into chunks of at most `maxChars` while
  * preferring paragraph, line, sentence, or whitespace boundaries.
@@ -117,8 +138,11 @@ export function groupSegmentsIntoBatches(
   return batches;
 }
 
-export function encodeSegmentBatch(segments: readonly string[]): string {
-  return segments.map((seg, idx) => `[[[SEG_${idx}]]]\n${seg}\n[[[/SEG_${idx}]]]`).join("\n\n");
+export function encodeSegmentBatch(segments: readonly string[], nonce?: string): string {
+  const prefix = markerPrefix(nonce);
+  return segments
+    .map((seg, idx) => `[[[${prefix}${idx}]]]\n${seg}\n[[[/${prefix}${idx}]]]`)
+    .join("\n\n");
 }
 
 /**
@@ -126,19 +150,25 @@ export function encodeSegmentBatch(segments: readonly string[]): string {
  * Returns null if any expected marker is missing or duplicated so the caller
  * can safely fall back to per-segment translation.
  */
-export function decodeSegmentBatch(output: string, expectedCount: number): string[] | null {
+export function decodeSegmentBatch(
+  output: string,
+  expectedCount: number,
+  nonce?: string,
+): string[] | null {
   if (expectedCount <= 0) return [];
+  const prefix = markerPrefix(nonce);
   const results: string[] = [];
 
   for (let i = 0; i < expectedCount; i++) {
-    const openCount = output.match(new RegExp(`\\[\\[\\[SEG_${i}\\]\\]\\]`, "g"))?.length ?? 0;
-    const closeCount = output.match(new RegExp(`\\[\\[\\[/SEG_${i}\\]\\]\\]`, "g"))?.length ?? 0;
+    const openCount = output.match(new RegExp(`\\[\\[\\[${prefix}${i}\\]\\]\\]`, "g"))?.length ?? 0;
+    const closeCount =
+      output.match(new RegExp(`\\[\\[\\[/${prefix}${i}\\]\\]\\]`, "g"))?.length ?? 0;
     if (openCount !== 1 || closeCount !== 1) {
       return null;
     }
 
     const pattern = new RegExp(
-      `\\[\\[\\[SEG_${i}\\]\\]\\]\\r?\\n?([\\s\\S]*?)\\r?\\n?\\[\\[\\[/SEG_${i}\\]\\]\\]`,
+      `\\[\\[\\[${prefix}${i}\\]\\]\\]\\r?\\n?([\\s\\S]*?)\\r?\\n?\\[\\[\\[/${prefix}${i}\\]\\]\\]`,
       "g",
     );
     const matches = Array.from(output.matchAll(pattern));

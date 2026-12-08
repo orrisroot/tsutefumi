@@ -5,6 +5,8 @@ dist
 .env
 .env.local
 providers.json
+**/providers.json
+config/
 *.log
 .DS_Store
 .vscode

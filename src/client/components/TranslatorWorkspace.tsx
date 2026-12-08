@@ -55,6 +55,7 @@ export interface WorkspaceTranslationProps {
   isAutoTranslatePending: boolean;
   isFavorite: boolean;
   hasHistory: boolean;
+  canFavorite?: boolean;
   activeModelLabel: string;
   staleSettings: StaleSettingKey[];
   error: string | null;
@@ -101,11 +102,14 @@ export interface WorkspaceDocumentProps {
   isTranslating: boolean;
   progress: DocumentTranslationProgress | null;
   output: DocumentTranslationOutput | null;
+  resumableChunks?: number;
   staleSettings: StaleSettingKey[];
   error: string | null;
   onSelectFile: (file: File) => void;
   onClear: () => void;
   onTranslate: () => void;
+  onResume?: () => void;
+  onDiscardCheckpoint?: () => void;
   onStop: () => void;
   onSendToTextWorkspace: () => void;
 }
@@ -407,11 +411,14 @@ export function TranslatorWorkspace({
           isTranslating={doc.isTranslating}
           progress={doc.progress}
           output={doc.output}
+          resumableChunks={doc.resumableChunks}
           staleSettings={doc.staleSettings}
           translateError={doc.error}
           onSelectFile={doc.onSelectFile}
           onClearDocument={doc.onClear}
           onTranslateDocument={doc.onTranslate}
+          onResumeDocument={doc.onResume}
+          onDiscardCheckpoint={doc.onDiscardCheckpoint}
           onStopDocumentTranslate={doc.onStop}
           onSendToTextWorkspace={doc.onSendToTextWorkspace}
         />
@@ -726,7 +733,7 @@ export function TranslatorWorkspace({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1">
-                  {translation.hasHistory && (
+                  {(translation.canFavorite ?? translation.hasHistory) && (
                     <button
                       type="button"
                       onClick={translation.onToggleFavorite}

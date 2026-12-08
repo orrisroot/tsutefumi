@@ -96,58 +96,113 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 120_000;
+
 async function streamPost<TEvent>(
   path: string,
   body: unknown,
   onEvent: (event: TEvent) => void,
   signal?: AbortSignal,
+  idleTimeoutMs = DEFAULT_STREAM_IDLE_TIMEOUT_MS,
 ): Promise<void> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "text/event-stream, application/json",
-    },
-    body: JSON.stringify(body),
-    signal,
-  });
-
-  if (!res.ok) {
-    throw new ApiError(await parseErrorMessage(res), res.status, parseRetryAfterSeconds(res));
+  if (signal?.aborted) {
+    throw new DOMException("The operation was aborted.", "AbortError");
   }
 
-  if (!res.body) {
-    throw new ApiError("Unable to read streaming response.", 500);
-  }
+  const streamController = new AbortController();
+  let timedOut = false;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
 
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder("utf-8");
-  const parser = new SseBufferParser<TEvent>();
+  const clearIdleTimer = () => {
+    if (idleTimer !== null) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  };
 
+  const resetIdleTimer = () => {
+    clearIdleTimer();
+    if (!Number.isFinite(idleTimeoutMs) || idleTimeoutMs <= 0) return;
+    idleTimer = setTimeout(() => {
+      timedOut = true;
+      streamController.abort();
+      if (activeReader) {
+        activeReader.cancel().catch(() => {});
+      }
+    }, idleTimeoutMs);
+  };
+
+  const onCallerAbort = () => {
+    streamController.abort();
+  };
+  signal?.addEventListener("abort", onCallerAbort, { once: true });
+
+  resetIdleTimer();
   try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done || signal?.aborted) break;
-      const chunk = decoder.decode(value, { stream: true });
-      for (const evt of parser.feed(chunk)) {
-        if (signal?.aborted) return;
-        onEvent(evt);
-      }
+    const res = await fetch(`${API_BASE}${path}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream, application/json",
+      },
+      body: JSON.stringify(body),
+      signal: streamController.signal,
+    });
+
+    resetIdleTimer();
+
+    if (!res.ok) {
+      throw new ApiError(await parseErrorMessage(res), res.status, parseRetryAfterSeconds(res));
     }
-    if (signal?.aborted) return;
-    const tail = decoder.decode();
-    if (tail) {
-      for (const evt of parser.feed(tail)) {
-        if (signal?.aborted) return;
-        onEvent(evt);
-      }
+
+    if (!res.body) {
+      throw new ApiError("Unable to read streaming response.", 500);
     }
-    for (const evt of parser.flush()) {
+
+    const reader = res.body.getReader();
+    activeReader = reader;
+    const decoder = new TextDecoder("utf-8");
+    const parser = new SseBufferParser<TEvent>();
+
+    try {
+      while (true) {
+        resetIdleTimer();
+        const { value, done } = await reader.read();
+        if (timedOut) {
+          throw new ApiError("Stream timed out while waiting for server response.", 504);
+        }
+        if (done || signal?.aborted) break;
+        const chunk = decoder.decode(value, { stream: true });
+        for (const evt of parser.feed(chunk)) {
+          if (signal?.aborted) return;
+          onEvent(evt);
+        }
+      }
       if (signal?.aborted) return;
-      onEvent(evt);
+      const tail = decoder.decode();
+      if (tail) {
+        for (const evt of parser.feed(tail)) {
+          if (signal?.aborted) return;
+          onEvent(evt);
+        }
+      }
+      for (const evt of parser.flush()) {
+        if (signal?.aborted) return;
+        onEvent(evt);
+      }
+    } finally {
+      activeReader = null;
+      reader.releaseLock();
     }
+  } catch (err) {
+    if (timedOut) {
+      throw new ApiError("Stream timed out while waiting for server response.", 504);
+    }
+    throw err;
   } finally {
-    reader.releaseLock();
+    clearIdleTimer();
+    signal?.removeEventListener("abort", onCallerAbort);
   }
 }
 
@@ -176,23 +231,32 @@ export const api = {
     payload: TranslateStreamRequest,
     onEvent: (event: TranslateStreamEvent) => void,
     signal?: AbortSignal,
+    idleTimeoutMs?: number,
   ): Promise<void> {
-    return streamPost<TranslateStreamEvent>("/translate/stream", payload, onEvent, signal);
+    return streamPost<TranslateStreamEvent>(
+      "/translate/stream",
+      payload,
+      onEvent,
+      signal,
+      idleTimeoutMs,
+    );
   },
 
   streamQA(
     payload: QAStreamRequest,
     onEvent: (event: QAStreamEvent) => void,
     signal?: AbortSignal,
+    idleTimeoutMs?: number,
   ): Promise<void> {
-    return streamPost<QAStreamEvent>("/qa/stream", payload, onEvent, signal);
+    return streamPost<QAStreamEvent>("/qa/stream", payload, onEvent, signal, idleTimeoutMs);
   },
 
   streamFormat(
     payload: FormatStreamRequest,
     onEvent: (event: FormatStreamEvent) => void,
     signal?: AbortSignal,
+    idleTimeoutMs?: number,
   ): Promise<void> {
-    return streamPost<FormatStreamEvent>("/format/stream", payload, onEvent, signal);
+    return streamPost<FormatStreamEvent>("/format/stream", payload, onEvent, signal, idleTimeoutMs);
   },
 };

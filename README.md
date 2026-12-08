@@ -11,7 +11,7 @@ A single **Node.js 26 + Hono** server process serves the compiled frontend SPA a
   - Supports both manual triggering (`Ctrl / Cmd + Enter`) and an opt-in debounced **Auto-translate** toggle (persisted in `localStorage`, paused during IME composition).
   - Uses context-aware prompts with XML delimiter separation (`<source_text>`, `<previous_translation>`) to preserve tone, politeness, interpersonal distance, and cultural nuance while resisting embedded prompt-injection instructions.
 - **Structured Document Translation**
-  - Switch to **Document** mode in the workspace card to drag and drop or browse `.md`, `.txt`, `.docx`, `.pdf`, and `.srt` files (up to 10 MB) parsed client-side and translated in bounded chunks with real-time progress and cancellation.
+  - Switch to **Document** mode in the workspace card to drag and drop or browse `.md`, `.txt`, `.docx`, `.pdf`, and `.srt` files (up to 10 MB) parsed client-side and translated in bounded chunks with real-time progress, cancellation, and session checkpoint resume for interrupted runs.
   - Preserves YAML frontmatter and fenced code blocks in Markdown, subtitle indices and timecodes in `.srt`, Word XML styles/headings/tables/media in `.docx` (rebuilt directly as downloadable `.docx`), and inferred headings/paragraphs in `.pdf` (extracted on demand via `pdfjs-dist` and exported as structured `.md`).
 - **Back-Translation Verification**
   - Streams an auxiliary translation of the generated output back into the original language directly inside the translation card without modifying saved history.
@@ -35,13 +35,14 @@ A single **Node.js 26 + Hono** server process serves the compiled frontend SPA a
 - **Backend-Managed OpenAI-Compatible Providers**
   - Provider endpoints (`base_url`), API keys, and custom HTTP headers are configured exclusively on the backend via `providers.json` (or `LLM_PROVIDERS_FILE` / `LLM_PROVIDERS_JSON`) and are never exposed to frontend clients.
   - Changes to `providers.json` hot-reload automatically without restarting the server.
-  - Upstream HTTP `429` responses trigger a per-provider cooldown (honouring `Retry-After` when present) so a rate-limited free-tier provider is skipped temporarily instead of being hammered by every request.
-  - Real upstream model IDs always stay on the backend; clients receive display names (`name` / nested `variants`) paired with deterministic server-generated opaque IDs (`m_...`).
+  - Upstream HTTP `429` responses trigger a bounded per-provider/model cooldown (honouring `Retry-After` up to 300s) so a rate-limited model is skipped temporarily without blocking unrelated models on the same provider.
+  - Real upstream model IDs always stay on the backend; clients receive display names (`name` / nested `variants`) paired with opaque HMAC-derived IDs (`m_...`) keyed by `MODEL_ID_SECRET` (or an ephemeral random secret per process).
 - **Usage Telemetry & Structured Logging**
   - Emits structured NDJSON (or `pretty`) logs with `X-Request-Id` correlation, request latency, time-to-first-token (TTFT), provider health events, and token counts while redacting secrets and omitting user text.
   - Exposes optional in-memory metrics at `GET /api/metrics` (JSON or Prometheus exposition format via `?format=prometheus`) when `METRICS_ENABLED=true`, with optional Bearer token protection (`METRICS_AUTH_TOKEN`).
-- **Browser-Persisted History (IndexedDB) & Export**
-  - Translation records, reasoning output, favorites, and attached Q&A conversations are stored locally in the browser via IndexedDB (synced across tabs), with a collapsible history sidebar (open by default on desktop, with open/closed state and workspace preferences persisted in `localStorage` under `tsutefumi_*` keys), search, favorite filtering, restoration, and cleanup actions. The backend is stateless and requires no database.
+- **Browser-Persisted History (IndexedDB), Private Mode & Export**
+  - Translation records, reasoning output, favorites, and attached Q&A conversations are stored locally in the browser via IndexedDB (synced across tabs and projected as lightweight summaries in the sidebar), with search, favorite filtering, restoration, and cleanup actions. The backend is stateless and requires no database.
+  - Toggle **Private Mode** from the header to keep new translations, Q&A exchanges, custom instructions, and document chunks strictly in memory without persisting them to browser storage.
   - Export currently displayed history records (including attached Q&A transcripts) as `JSON`, `CSV` (UTF-8 BOM with spreadsheet formula-injection neutralization), or `Markdown`.
 - **Internationalized UI & Theming**
   - Switch between English (`en`) and Japanese (`ja`) from the header (auto-detected from browser language and persisted in `localStorage`) and toggle light or dark mode with matching responsive washi-and-watercolor backdrop assets (`src/client/assets/`).
@@ -140,7 +141,7 @@ Configuration notes:
 
   Variants appear in the model selector as combined labels (for example `Standard (Fast)` and `Standard (Deep)`) with opaque client IDs. Parent model `extra_body` and `reasoning_effort` are inherited by child variants and can be overridden per variant (set `"reasoning_effort": null` on a variant to clear an inherited effort). Mark any model or variant with `"default": true` to make it the default selection; if omitted, the first configured entry in `models` is used (or the first discovered model when `models` is empty).
 - `temperature` is clamped to `0.0`–`2.0` (default `0.3`); `timeout_seconds` is clamped to `5`–`600` (default `120`).
-- `rate_limit_cooldown_seconds` controls how long a provider is skipped after an upstream `429` response (default `60`, clamped to `0`–`3600`; `0` disables the cooldown). An upstream `Retry-After` header takes precedence when present, and a provider's cooldown is cleared automatically when it expires.
+- `rate_limit_cooldown_seconds` controls how long a rate-limited model/discovery endpoint is skipped after an upstream `429` response (default `60`, clamped to `0`–`300`; `0` disables the cooldown). An upstream `Retry-After` header takes precedence when present (also capped at `300`s by default), and cooldowns expire automatically.
 - `qa_max_tokens` overrides the Q&A completion token limit for that provider. When omitted or `null`, Q&A falls back to `max_tokens` (or leaves `max_tokens` unset when both are `null`, which is recommended for reasoning models so thinking tokens are not truncated before the final answer).
 - Set `"enabled": false` to hide a provider entry temporarily.
 - Override the config file path via `LLM_PROVIDERS_FILE` or pass a JSON array directly via `LLM_PROVIDERS_JSON`.
@@ -149,27 +150,32 @@ Configuration notes:
 
 Copy `.env.example` to `.env` if needed (`.env` is loaded automatically at server startup when present).
 
-| Variable                        | Default                    | Description                                                                                     |
-| ------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------- |
-| `HOST`                          | `0.0.0.0`                  | Bind address for the HTTP server                                                                |
-| `PORT`                          | `8000`                     | Listen port for `/` and `/api/*`                                                                |
-| `BASE_PATH`                     | _(empty)_                  | Optional URL subpath prefix (e.g. `/translate`) when a reverse proxy preserves the prefix       |
-| `LLM_PROVIDERS_FILE`            | `./providers.json`         | Path to the JSON provider configuration file (hot-reloaded on change)                           |
-| `LLM_PROVIDERS_JSON`            | _(empty)_                  | Inline JSON array taking precedence over `LLM_PROVIDERS_FILE`                                   |
-| `STATIC_DIR`                    | `./dist/client`            | Path to the compiled frontend static assets directory                                           |
-| `CORS_ALLOWED_ORIGINS`          | _(empty)_                  | Comma-separated allowed origins for `/api/*` when serving the frontend from a different origin  |
-| `CORS_ALLOW_ALL_ORIGINS`        | `false`                    | Set `true` to allow all CORS origins on `/api/*`                                                |
-| `TRUST_PROXY`                   | `false`                    | Set `true` behind a trusted reverse proxy so per-IP limits read `X-Forwarded-For` / `X-Real-IP` |
-| `TRUST_PROXY_HOPS`              | `1`                        | Number of trusted reverse proxies in front of TsuteFumi (selects rightmost untrusted XFF IP)    |
-| `RATE_LIMIT_WINDOW_SECONDS`     | `60`                       | Fixed window duration in seconds for per-IP API rate limiting                                   |
-| `RATE_LIMIT_MAX_REQUESTS`       | `60`                       | Maximum `/api/*` upstream requests per IP per window (`0` disables)                             |
-| `MAX_CONCURRENT_STREAMS`        | `10`                       | Maximum active SSE streams across all clients (`0` disables)                                    |
-| `MAX_CONCURRENT_STREAMS_PER_IP` | `3`                        | Maximum active SSE streams per client IP (`0` disables)                                         |
-| `LOG_LEVEL`                     | `info`                     | Structured log verbosity (`debug`, `info`, `warn`, `error`, `silent`)                           |
-| `LOG_FORMAT`                    | `json`                     | Structured log output format (`json` NDJSON or human-readable `pretty`)                         |
-| `METRICS_ENABLED`               | `false`                    | Set `true` to expose `GET /api/metrics` (JSON and Prometheus formats)                           |
-| `METRICS_AUTH_TOKEN`            | _(empty)_                  | Optional Bearer token required for `GET /api/metrics` when `METRICS_ENABLED=true`               |
-| `VITE_BACKEND_ORIGIN`           | `http://127.0.0.1:${PORT}` | Development-only Vite proxy target for `/api/*`                                                 |
+| Variable                        | Default                    | Description                                                                                                         |
+| ------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `HOST`                          | `127.0.0.1`                | Bind address for the HTTP server (container image sets `0.0.0.0` internally while `compose.yml` binds `127.0.0.1`)  |
+| `PORT`                          | `8000`                     | Listen port for `/` and `/api/*`                                                                                    |
+| `BASE_PATH`                     | _(empty)_                  | Optional URL subpath prefix (e.g. `/translate`) when a reverse proxy preserves the prefix                           |
+| `ALLOWED_HOSTS`                 | _(loopback when local)_    | Comma-separated allowed `Host` headers to mitigate DNS rebinding (`*` disables; loopback `/api/health` is exempt)   |
+| `LLM_PROVIDERS_FILE`            | `./providers.json`         | Path to the JSON provider configuration file (hot-reloaded on change)                                               |
+| `LLM_PROVIDERS_JSON`            | _(empty)_                  | Inline JSON array taking precedence over `LLM_PROVIDERS_FILE` (cached; prefer mounted files/secrets in prod)        |
+| `MODEL_ID_SECRET`               | _(random per process)_     | Optional HMAC secret for stable opaque model IDs (`m_...`) across server restarts and multiple replicas             |
+| `STATIC_DIR`                    | `./dist/client`            | Path to the compiled frontend static assets directory                                                               |
+| `CORS_ALLOWED_ORIGINS`          | _(empty)_                  | Comma-separated allowed origins for `/api/*` when serving the frontend from a different origin                      |
+| `CORS_ALLOW_ALL_ORIGINS`        | `false`                    | Set `true` to allow all CORS origins on `/api/*`                                                                    |
+| `TRUST_PROXY`                   | `false`                    | Set `true` behind a trusted reverse proxy so per-IP limits read `X-Forwarded-For` / `X-Real-IP`                     |
+| `TRUST_PROXY_HOPS`              | `1`                        | Number of trusted reverse proxies in front of TsuteFumi (selects rightmost untrusted XFF IP)                        |
+| `TRUSTED_PROXY_IPS`             | _(loopback + RFC1918/ULA)_ | Comma-separated proxy IPs/CIDRs permitted to supply `X-Forwarded-For` / `X-Forwarded-Proto` when `TRUST_PROXY=true` |
+| `TRUSTED_AUTH_USER_HEADER`      | _(empty)_                  | Optional trusted reverse-proxy identity header (e.g. `X-Forwarded-User`) for per-user rate-limit scoping and logs   |
+| `TRUSTED_AUTH_REQUIRED`         | `false`                    | Set `true` (with `TRUST_PROXY=true` & `TRUSTED_AUTH_USER_HEADER`) to reject unauthenticated `/api/*` with `401`     |
+| `RATE_LIMIT_WINDOW_SECONDS`     | `60`                       | Sliding window duration in seconds for per-IP API rate limiting (IPv6 clients are bucketed by `/64` prefix)         |
+| `RATE_LIMIT_MAX_REQUESTS`       | `60`                       | Maximum `/api/*` upstream requests per IP per window (`0` disables)                                                 |
+| `MAX_CONCURRENT_STREAMS`        | `10`                       | Maximum active SSE streams across all clients (`0` disables)                                                        |
+| `MAX_CONCURRENT_STREAMS_PER_IP` | `3`                        | Maximum active SSE streams per client IP (`0` disables)                                                             |
+| `LOG_LEVEL`                     | `info`                     | Structured log verbosity (`debug`, `info`, `warn`, `error`, `silent`)                                               |
+| `LOG_FORMAT`                    | `json`                     | Structured log output format (`json` NDJSON or human-readable `pretty`)                                             |
+| `METRICS_ENABLED`               | `false`                    | Set `true` to expose `GET /api/metrics` (JSON and Prometheus formats)                                               |
+| `METRICS_AUTH_TOKEN`            | _(empty)_                  | Optional Bearer token required for `GET /api/metrics` when `METRICS_ENABLED=true`                                   |
+| `VITE_BACKEND_ORIGIN`           | `http://127.0.0.1:${PORT}` | Development-only Vite proxy target for `/api/*`                                                                     |
 
 ## API Overview
 
