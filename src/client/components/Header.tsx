@@ -55,7 +55,7 @@ export function Header({
 
           <div className="flex items-center gap-2">
             <img
-              src="/favicon.svg"
+              src={`${import.meta.env.BASE_URL}favicon.svg`}
               alt=""
               aria-hidden="true"
               width={28}

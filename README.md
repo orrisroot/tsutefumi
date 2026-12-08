@@ -153,6 +153,7 @@ Copy `.env.example` to `.env` if needed (`.env` is loaded automatically at serve
 | ------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------- |
 | `HOST`                          | `0.0.0.0`                  | Bind address for the HTTP server                                                                |
 | `PORT`                          | `8000`                     | Listen port for `/` and `/api/*`                                                                |
+| `BASE_PATH`                     | _(empty)_                  | Optional URL subpath prefix (e.g. `/translate`) when a reverse proxy preserves the prefix       |
 | `LLM_PROVIDERS_FILE`            | `./providers.json`         | Path to the JSON provider configuration file (hot-reloaded on change)                           |
 | `LLM_PROVIDERS_JSON`            | _(empty)_                  | Inline JSON array (or `{"providers": [...]}`) taking precedence over `LLM_PROVIDERS_FILE`       |
 | `STATIC_DIR`                    | `./dist/client`            | Path to the compiled frontend static assets directory                                           |

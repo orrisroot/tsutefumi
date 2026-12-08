@@ -151,6 +151,78 @@ Enable `mod_proxy`, `mod_proxy_http`, `mod_headers`, `mod_ssl`, and `mod_setenvi
 </VirtualHost>
 ```
 
+### Subdirectory Deployment (e.g. `/translate`)
+
+Because the production frontend emits relative asset and API URLs, **a single build or container image works at `/` or any subdirectory without rebuilding**. Both reverse-proxy styles are supported:
+
+- **Prefix-preserving proxy (recommended)**: Set `BASE_PATH=/translate` (and `TRUST_PROXY=true`) on the TsuteFumi server, and forward `/translate` untouched. TsuteFumi redirects `/translate` → `/translate/`, injects `<base href="/translate/" />`, and mounts the API at `/translate/api/*`.
+- **Prefix-stripping proxy**: Leave `BASE_PATH` unset, redirect `/translate` → `/translate/` at the proxy, and strip `/translate/` when forwarding to `127.0.0.1:8000`.
+
+#### Caddy (Subdirectory)
+
+With `BASE_PATH=/translate` (prefix-preserving):
+
+```caddyfile
+example.com {
+    @translate path /translate /translate/*
+    handle @translate {
+        reverse_proxy 127.0.0.1:8000
+    }
+}
+```
+
+Or without `BASE_PATH` (prefix-stripping):
+
+```caddyfile
+example.com {
+    redir /translate /translate/ permanent
+    handle_path /translate/* {
+        reverse_proxy 127.0.0.1:8000
+    }
+}
+```
+
+#### Nginx (Subdirectory)
+
+With `BASE_PATH=/translate` (prefix-preserving):
+
+```nginx
+location = /translate {
+    return 301 /translate/;
+}
+
+location /translate/ {
+    proxy_pass http://127.0.0.1:8000;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 600s;
+}
+```
+
+> To use a prefix-stripping Nginx proxy with `BASE_PATH` unset instead, change `proxy_pass http://127.0.0.1:8000;` to `proxy_pass http://127.0.0.1:8000/;` (with a trailing slash).
+
+#### Apache HTTP Server (Subdirectory)
+
+With `BASE_PATH=/translate` (prefix-preserving):
+
+```apache
+ProxyPreserveHost On
+RequestHeader set X-Forwarded-Proto "https"
+
+SetEnvIf Request_URI "^/translate/api/(translate|qa|format)/stream" no-gzip=1
+
+RedirectMatch 301 ^/translate$ /translate/
+ProxyPass /translate/ http://127.0.0.1:8000/translate/ flushpackets=on timeout=600
+ProxyPassReverse /translate/ http://127.0.0.1:8000/translate/
+```
+
+> To use a prefix-stripping Apache proxy with `BASE_PATH` unset instead, point `ProxyPass /translate/` and `ProxyPassReverse /translate/` to `http://127.0.0.1:8000/`.
+
 ## Verification & Operations
 
 - **Health Check**: Verify the running server with `curl http://127.0.0.1:8000/api/health` (expected response: `{"status":"ok"}`).

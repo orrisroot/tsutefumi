@@ -23,6 +23,7 @@ const registry = {
 
 const app = createApp({
   registry,
+  basePath: config.basePath,
   staticDir: config.staticDir,
   serveStaticFiles: true,
   corsAllowedOrigins: config.corsAllowedOrigins,
@@ -58,7 +59,8 @@ const server = serve(
     const hasStatic = existsSync(path.join(config.staticDir, "index.html"));
     const displayHost = info.address === "0.0.0.0" ? "localhost" : info.address;
     logger.info("server.started", {
-      url: `http://${displayHost}:${info.port}`,
+      url: `http://${displayHost}:${info.port}${config.basePath ? `${config.basePath}/` : ""}`,
+      base_path: config.basePath || "/",
       providers_configured: providerCount,
       static_frontend_ready: hasStatic,
       metrics_enabled: config.metricsEnabled,

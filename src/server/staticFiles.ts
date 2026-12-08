@@ -1,6 +1,7 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { Context } from "hono";
+import { normalizeBasePath } from "./config.ts";
 
 const MIME_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -73,10 +74,45 @@ async function serveFile(c: Context, filePath: string, cacheControl: string): Pr
   return new Response(body, { status: 200, headers });
 }
 
-export function createStaticSpaHandler(staticDir: string) {
+export interface StaticSpaHandlerOptions {
+  basePath?: string;
+}
+
+export function injectBaseHref(html: string, basePath: string): string {
+  if (!basePath || /<base\b/i.test(html)) {
+    return html;
+  }
+  const baseTag = `<base href="${basePath}/" />`;
+  if (/<head(?:\s[^>]*)?>/i.test(html)) {
+    return html.replace(/<head(?:\s[^>]*)?>/i, (match) => `${match}\n    ${baseTag}`);
+  }
+  return `${baseTag}${html}`;
+}
+
+async function serveIndexHtml(c: Context, filePath: string, basePath: string): Promise<Response> {
+  if (!basePath) {
+    return serveFile(c, filePath, "no-cache");
+  }
+  const rawHtml = await readFile(filePath, "utf-8");
+  const html = injectBaseHref(rawHtml, basePath);
+  const body = Buffer.from(html, "utf-8");
+  const headers: Record<string, string> = {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-cache",
+    "Content-Length": String(body.byteLength),
+  };
+
+  if (c.req.method === "HEAD") {
+    return new Response(null, { status: 200, headers });
+  }
+  return new Response(body, { status: 200, headers });
+}
+
+export function createStaticSpaHandler(staticDir: string, options: StaticSpaHandlerOptions = {}) {
   const rootDir = path.resolve(staticDir);
   const rootPrefix = rootDir.endsWith(path.sep) ? rootDir : `${rootDir}${path.sep}`;
   const indexHtmlPath = path.join(rootDir, "index.html");
+  const basePath = normalizeBasePath(options.basePath);
   let cachedRealRootPrefix: string | null = null;
 
   const getRealRootPrefix = async (): Promise<string | null> => {
@@ -112,6 +148,17 @@ export function createStaticSpaHandler(staticDir: string) {
       return c.text("Not Found", 404);
     }
 
+    let subPath = decodedPath;
+    if (basePath) {
+      if (decodedPath === basePath) {
+        subPath = "/";
+      } else if (decodedPath.startsWith(`${basePath}/`)) {
+        subPath = decodedPath.slice(basePath.length) || "/";
+      } else {
+        return c.text("Not Found", 404);
+      }
+    }
+
     const realRootPrefix = await getRealRootPrefix();
     if (!realRootPrefix) {
       return c.text(
@@ -120,25 +167,28 @@ export function createStaticSpaHandler(staticDir: string) {
       );
     }
 
-    const relativePath = decodedPath.replace(/^\/+/, "");
+    const relativePath = subPath.replace(/^\/+/, "");
     if (relativePath) {
       const candidatePath = path.resolve(rootDir, relativePath);
       if (candidatePath.startsWith(rootPrefix)) {
         const safeFile = await resolveContainedFile(realRootPrefix, candidatePath);
         if (safeFile) {
-          return serveFile(c, safeFile, getCacheControl(decodedPath, safeFile));
+          if (path.basename(safeFile) === "index.html") {
+            return serveIndexHtml(c, safeFile, basePath);
+          }
+          return serveFile(c, safeFile, getCacheControl(subPath, safeFile));
         }
       }
 
       // Missing hashed asset or file under /assets/ should return 404, not index.html
-      if (decodedPath.startsWith("/assets/") || path.extname(relativePath)) {
+      if (subPath.startsWith("/assets/") || path.extname(relativePath)) {
         return c.text("Not Found", 404);
       }
     }
 
     const safeIndex = await resolveContainedFile(realRootPrefix, indexHtmlPath);
     if (safeIndex) {
-      return serveFile(c, safeIndex, "no-cache");
+      return serveIndexHtml(c, safeIndex, basePath);
     }
 
     return c.text(

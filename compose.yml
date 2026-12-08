@@ -10,6 +10,8 @@ services:
     environment:
       HOST: "0.0.0.0"
       PORT: "8000"
+      # Optional subpath prefix when serving under a subdirectory (e.g., /translate) without stripping it at the proxy:
+      # BASE_PATH: "/translate"
       LLM_PROVIDERS_FILE: /app/providers.json
       # Alternatively, pass providers directly via JSON env var instead of mounting providers.json:
       # LLM_PROVIDERS_JSON: '[{"id":"lm-studio","name":"LM Studio","base_url":"http://host.docker.internal:1234/v1","discover_models":true,"is_default":true}]'

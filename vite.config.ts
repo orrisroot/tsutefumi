@@ -28,12 +28,22 @@ function readPackageMetadata(): { version: string; repoUrl: string } {
   };
 }
 
-export default defineConfig(({ mode }) => {
+function normalizeDevBasePath(raw?: string): string {
+  const trimmed = (raw ?? "").trim().replace(/^\/+|\/+$/g, "");
+  return trimmed ? `/${trimmed}` : "";
+}
+
+export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, ".", "");
   const backendOrigin = env.VITE_BACKEND_ORIGIN || `http://127.0.0.1:${env.PORT || "8000"}`;
+  const devBasePath = normalizeDevBasePath(env.BASE_PATH);
+  const apiProxyPrefix = `${devBasePath}/api`;
   const appMeta = readPackageMetadata();
 
   return {
+    // Emit relative asset paths in production builds so a single dist/client bundle works
+    // at "/", behind prefix-stripping proxies, or under any runtime BASE_PATH without rebuild.
+    base: command === "build" ? "./" : devBasePath ? `${devBasePath}/` : "/",
     plugins: [react(), tailwindcss()],
     define: {
       __APP_VERSION__: JSON.stringify(appMeta.version),
@@ -46,7 +56,7 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173,
       proxy: {
-        "/api": {
+        [apiProxyPrefix]: {
           target: backendOrigin,
           changeOrigin: true,
         },

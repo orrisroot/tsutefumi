@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { normalizeBasePath } from "./config.ts";
 import { type ApiDeps, createApiRoutes } from "./routes/api.ts";
 import { createStaticSpaHandler } from "./staticFiles.ts";
 
@@ -18,6 +19,7 @@ const CONTENT_SECURITY_POLICY = [
 ].join("; ");
 
 export interface CreateAppOptions extends ApiDeps {
+  basePath?: string;
   staticDir?: string;
   serveStaticFiles?: boolean;
   corsAllowedOrigins?: string[];
@@ -26,6 +28,7 @@ export interface CreateAppOptions extends ApiDeps {
 
 export function createApp(options: CreateAppOptions): Hono {
   const app = new Hono({ strict: false });
+  const basePath = normalizeBasePath(options.basePath);
 
   // Security headers for all responses
   app.use("*", async (c, next) => {
@@ -38,12 +41,24 @@ export function createApp(options: CreateAppOptions): Hono {
     c.header("Content-Security-Policy", CONTENT_SECURITY_POLICY);
   });
 
-  // Enable CORS on /api/* when explicitly configured
+  // Redirect exact base path without trailing slash (e.g. /translate -> /translate/)
+  // so relative asset and API URLs resolve consistently beneath the subpath.
+  if (basePath) {
+    app.use("*", async (c, next) => {
+      const reqUrl = new URL(c.req.url);
+      if (reqUrl.pathname === basePath && (c.req.method === "GET" || c.req.method === "HEAD")) {
+        return c.redirect(`${basePath}/${reqUrl.search}`, 308);
+      }
+      await next();
+    });
+  }
+
+  // Enable CORS on /api/* (or <basePath>/api/*) when explicitly configured
   const allowedOrigins = options.corsAllowedOrigins ?? [];
   const allowAllOrigins = options.corsAllowAllOrigins ?? false;
   if (allowAllOrigins || allowedOrigins.length > 0) {
     app.use(
-      "/api/*",
+      `${basePath}/api/*`,
       cors({
         origin: allowAllOrigins ? "*" : allowedOrigins,
         allowMethods: ["GET", "POST", "OPTIONS"],
@@ -52,7 +67,7 @@ export function createApp(options: CreateAppOptions): Hono {
     );
   }
 
-  // Mount backend API at /api
+  // Mount backend API at /api (or <basePath>/api)
   const api = createApiRoutes({
     registry: options.registry,
     fetchModels: options.fetchModels,
@@ -67,15 +82,21 @@ export function createApp(options: CreateAppOptions): Hono {
       corsAllowAllOrigins: options.security?.corsAllowAllOrigins ?? allowAllOrigins,
     },
   });
-  app.route("/api", api);
+  app.route(`${basePath}/api`, api);
 
-  // Return JSON 404 for exact /api path
-  app.all("/api", (c) => c.json({ detail: "Not Found" }, 404));
+  // Return JSON 404 for exact API root path
+  app.all(`${basePath}/api`, (c) => c.json({ detail: "Not Found" }, 404));
 
-  // Serve built frontend static assets and SPA fallback on /
+  // Serve built frontend static assets and SPA fallback
   if (options.serveStaticFiles !== false && options.staticDir) {
-    const staticHandler = createStaticSpaHandler(options.staticDir);
-    app.all("*", staticHandler);
+    const staticHandler = createStaticSpaHandler(options.staticDir, { basePath });
+    if (basePath) {
+      app.all(basePath, staticHandler);
+      app.all(`${basePath}/*`, staticHandler);
+      app.all("*", (c) => c.json({ detail: "Not Found" }, 404));
+    } else {
+      app.all("*", staticHandler);
+    }
   } else {
     app.all("*", (c) => c.json({ detail: "Not Found" }, 404));
   }

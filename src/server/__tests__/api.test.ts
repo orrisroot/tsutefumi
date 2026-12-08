@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../app.ts";
+import { normalizeBasePath } from "../config.ts";
 import {
   type FetchModelsParams,
   fetchModels,
@@ -1476,5 +1477,116 @@ describe("Single-server static frontend & SPA fallback", () => {
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  it("supports subdirectory deployment via basePath with trailing-slash redirects, base href injection, and scoped routes", async () => {
+    const tmpRoot = mkdtempSync(path.join(os.tmpdir(), "tsutefumi-subpath-"));
+    const staticDir = path.join(tmpRoot, "dist-client");
+    mkdirSync(path.join(staticDir, "assets"), { recursive: true });
+    writeFileSync(path.join(tmpRoot, "providers.json"), '{"secret":"do-not-leak"}');
+    writeFileSync(
+      path.join(staticDir, "index.html"),
+      '<!doctype html><html><head><title>TsuteFumi</title></head><body><script src="./assets/app-1234.js"></script></body></html>',
+    );
+    writeFileSync(path.join(staticDir, "assets", "app-1234.js"), "console.log('subpath ok');");
+    writeFileSync(path.join(staticDir, "favicon.svg"), "<svg/>");
+
+    try {
+      const app = createApp({
+        registry: { providers: TEST_PROVIDERS },
+        basePath: "/translate/",
+        staticDir,
+        serveStaticFiles: true,
+        corsAllowedOrigins: ["https://allowed.example"],
+      });
+
+      // Exact subpath without trailing slash redirects permanently while preserving query string
+      const redirectRes = await app.request("/translate?lang=ja");
+      expect(redirectRes.status).toBe(308);
+      expect(redirectRes.headers.get("location")).toBe("/translate/?lang=ja");
+      expect(redirectRes.headers.get("x-content-type-options")).toBe("nosniff");
+
+      // Subpath root serves index.html with injected <base href="/translate/" />
+      const rootRes = await app.request("/translate/");
+      expect(rootRes.status).toBe(200);
+      expect(rootRes.headers.get("cache-control")).toBe("no-cache");
+      const rootHtml = await rootRes.text();
+      expect(rootHtml).toContain('<base href="/translate/" />');
+      expect(rootHtml).toContain("./assets/app-1234.js");
+
+      // HEAD request reports the exact byte length of the injected HTML
+      const headRes = await app.request("/translate/", { method: "HEAD" });
+      expect(headRes.status).toBe(200);
+      expect(headRes.headers.get("content-length")).toBe(String(Buffer.byteLength(rootHtml)));
+
+      // Hashed asset under subpath gets immutable caching
+      const assetRes = await app.request("/translate/assets/app-1234.js");
+      expect(assetRes.status).toBe(200);
+      expect(assetRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+      expect(await assetRes.text()).toBe("console.log('subpath ok');");
+
+      // Static public file under subpath
+      const faviconRes = await app.request("/translate/favicon.svg");
+      expect(faviconRes.status).toBe(200);
+      expect(faviconRes.headers.get("content-type")).toBe("image/svg+xml");
+
+      // Deep SPA fallback under subpath still receives <base href="/translate/" />
+      const spaRes = await app.request("/translate/workspace");
+      expect(spaRes.status).toBe(200);
+      expect(await spaRes.text()).toContain('<base href="/translate/" />');
+
+      // Missing hashed asset returns 404
+      const missingAsset = await app.request("/translate/assets/missing.js");
+      expect(missingAsset.status).toBe(404);
+
+      // API is mounted at /translate/api/*
+      const healthRes = await app.request("/translate/api/health");
+      expect(healthRes.status).toBe(200);
+      expect(await healthRes.json()).toEqual({ status: "ok" });
+
+      const corsRes = await app.request("/translate/api/health", {
+        headers: { Origin: "https://allowed.example" },
+      });
+      expect(corsRes.headers.get("access-control-allow-origin")).toBe("https://allowed.example");
+
+      const apiRoot = await app.request("/translate/api");
+      expect(apiRoot.status).toBe(404);
+      expect(apiRoot.headers.get("content-type")).toContain("application/json");
+
+      const apiMissing = await app.request("/translate/api/unknown");
+      expect(apiMissing.status).toBe(404);
+      expect(apiMissing.headers.get("content-type")).toContain("application/json");
+
+      // Requests outside basePath must not match the mounted app
+      expect((await app.request("/")).status).toBe(404);
+      expect((await app.request("/api/health")).status).toBe(404);
+      expect((await app.request("/translate-other")).status).toBe(404);
+
+      // Path traversal under basePath is blocked
+      const traversal1 = await app.request("/translate/../providers.json");
+      expect(traversal1.status).toBe(404);
+      expect(await traversal1.text()).not.toContain("do-not-leak");
+
+      const traversal2 = await app.request("/translate/%2e%2e/providers.json");
+      expect(traversal2.status).toBe(404);
+      expect(await traversal2.text()).not.toContain("do-not-leak");
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("normalizes valid BASE_PATH values and rejects unsafe prefixes", () => {
+    expect(normalizeBasePath(undefined)).toBe("");
+    expect(normalizeBasePath("")).toBe("");
+    expect(normalizeBasePath("/")).toBe("");
+    expect(normalizeBasePath("translate")).toBe("/translate");
+    expect(normalizeBasePath("/translate/")).toBe("/translate");
+    expect(normalizeBasePath("/tools/translate-v2/")).toBe("/tools/translate-v2");
+
+    expect(() => normalizeBasePath("//evil.example")).toThrow(/Invalid BASE_PATH/);
+    expect(() => normalizeBasePath("https://evil.example/translate")).toThrow(/Invalid BASE_PATH/);
+    expect(() => normalizeBasePath("/translate?x=1")).toThrow(/Invalid BASE_PATH/);
+    expect(() => normalizeBasePath("/translate/../etc")).toThrow(/Invalid BASE_PATH/);
+    expect(() => normalizeBasePath('/translate/"onload')).toThrow(/Invalid BASE_PATH/);
   });
 });

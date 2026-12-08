@@ -6,6 +6,7 @@ import { type LogFormat, type LogLevel, parseLogFormat, parseLogLevel } from "./
 export interface ServerConfig {
   host: string;
   port: number;
+  basePath: string;
   providersFile: string;
   providersJson: string;
   staticDir: string;
@@ -21,6 +22,44 @@ export interface ServerConfig {
   logFormat: LogFormat;
   metricsEnabled: boolean;
   metricsAuthToken: string;
+}
+
+const BASE_PATH_SEGMENT_RE = /^[A-Za-z0-9._~-]+$/;
+
+/**
+ * Normalize a configured reverse-proxy subpath (e.g. `translate`, `/translate/`,
+ * `/tools/translate`) into either `""` (root) or a leading-slash path without
+ * trailing slash (e.g. `"/translate"`). Rejects unsafe characters and dot segments
+ * so the value is safe in routes, redirects, and `<base href="...">`.
+ */
+export function normalizeBasePath(raw?: string): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed || trimmed === "/") {
+    return "";
+  }
+  if (
+    trimmed.includes("://") ||
+    trimmed.startsWith("//") ||
+    trimmed.includes("\\") ||
+    trimmed.includes("?") ||
+    trimmed.includes("#")
+  ) {
+    throw new Error(
+      `Invalid BASE_PATH "${trimmed}": must be a URL path prefix such as "/translate".`,
+    );
+  }
+  const segments = trimmed.split("/").filter(Boolean);
+  if (segments.length === 0) {
+    return "";
+  }
+  for (const seg of segments) {
+    if (seg === "." || seg === ".." || !BASE_PATH_SEGMENT_RE.test(seg)) {
+      throw new Error(
+        `Invalid BASE_PATH "${trimmed}": path segments may only contain URL-safe characters and cannot include "." or "..".`,
+      );
+    }
+  }
+  return `/${segments.join("/")}`;
 }
 
 function parseBool(value: string | undefined, defaultValue = false): boolean {
@@ -71,6 +110,7 @@ export function loadDotEnv(envFilePath = path.resolve(process.cwd(), ".env")): v
 export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const host = (env.HOST || "0.0.0.0").trim() || "0.0.0.0";
   const port = parsePort(env.PORT, 8000);
+  const basePath = normalizeBasePath(env.BASE_PATH);
   const providersFile = env.LLM_PROVIDERS_FILE
     ? path.resolve(env.LLM_PROVIDERS_FILE)
     : path.resolve(process.cwd(), "providers.json");
@@ -100,6 +140,7 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerCo
   return {
     host,
     port,
+    basePath,
     providersFile,
     providersJson,
     staticDir,

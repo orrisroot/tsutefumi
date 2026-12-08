@@ -11,7 +11,22 @@ import type {
 } from "../types";
 import { SseBufferParser } from "./sse";
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "");
+export function resolveApiBase(
+  viteApiBaseUrl = import.meta.env.VITE_API_BASE_URL,
+  baseUrl = import.meta.env.BASE_URL,
+): string {
+  const explicit = viteApiBaseUrl?.trim();
+  if (explicit) {
+    return explicit.replace(/\/+$/, "");
+  }
+  const normalizedBase = (baseUrl || "./").trim();
+  if (!normalizedBase || normalizedBase === "./") {
+    return "./api";
+  }
+  return `${normalizedBase.replace(/\/+$/, "")}/api`;
+}
+
+const API_BASE = resolveApiBase();
 
 export class ApiError extends Error {
   status: number;
