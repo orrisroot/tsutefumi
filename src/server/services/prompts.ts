@@ -30,9 +30,6 @@ const TONE_GUIDELINES: Record<string, string> = {
   native:
     "Prioritize how a native speaker would naturally express the exact same intent in real " +
     "life. Avoid translationese and use authentic idioms and phrasing.",
-  custom:
-    "Follow the user's style/tone preference closely while remaining faithful to the " +
-    "meaning of the source text.",
 };
 
 function createDelimiterNonce(): string {

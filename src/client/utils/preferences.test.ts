@@ -131,17 +131,12 @@ describe("client localStorage preferences", () => {
     expect(loadTonePreference()).toBe("standard");
     expect(loadCustomInstructionPreference()).toHaveLength(MAX_CUSTOM_INSTRUCTION_CHARS);
 
-    // Invalid and legacy hidden tone saves are ignored
+    // Invalid preference saves are ignored
     saveSourceLangPreference("xx");
     saveTargetLangPreference("auto");
     saveTonePreference("unsupported");
-    saveTonePreference("custom");
     expect(store.get(STORAGE_KEYS.sourceLang)).toBe("xx");
     expect(store.get(STORAGE_KEYS.targetLang)).toBe("auto");
     expect(store.get(STORAGE_KEYS.tone)).toBe("unsupported");
-
-    // Legacy hidden "custom" tone stored from older sessions falls back to standard
-    store.set(STORAGE_KEYS.tone, "custom");
-    expect(loadTonePreference()).toBe("standard");
   });
 });

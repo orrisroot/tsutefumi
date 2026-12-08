@@ -17,8 +17,8 @@ export interface TranslationSettingsSnapshot {
 }
 
 /**
- * Normalize any tone value (including legacy `"custom"` records) to one of the
- * visible tone presets so the UI never enters a hidden unselected state.
+ * Normalize any tone value to one of the visible tone presets so the UI never
+ * enters a hidden unselected state.
  */
 export function normalizeTonePreset(tone?: string | null): string {
   return tone && PRESET_TONE_ID_SET.has(tone) ? tone : "standard";

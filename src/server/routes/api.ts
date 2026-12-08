@@ -133,13 +133,12 @@ interface StreamEndpointSpec<TData, TEvent extends AnyStreamEvent> {
 }
 
 function classifyApiRoute(pathname: string): TelemetryRouteKind {
-  const normalized = pathname.replace(/\/+$/, "");
-  if (normalized.endsWith("/translate/stream")) return "translate";
-  if (normalized.endsWith("/qa/stream")) return "qa";
-  if (normalized.endsWith("/format/stream")) return "format";
-  if (normalized.includes("/providers/") && normalized.endsWith("/models")) return "models";
-  if (normalized.endsWith("/meta")) return "meta";
-  if (normalized.endsWith("/health")) return "health";
+  if (pathname.endsWith("/translate/stream")) return "translate";
+  if (pathname.endsWith("/qa/stream")) return "qa";
+  if (pathname.endsWith("/format/stream")) return "format";
+  if (pathname.includes("/providers/") && pathname.endsWith("/models")) return "models";
+  if (pathname.endsWith("/meta")) return "meta";
+  if (pathname.endsWith("/health")) return "health";
   return "other";
 }
 
@@ -163,7 +162,7 @@ function verifyBearerToken(authHeader: string | undefined, expectedToken: string
 
 function wantsPrometheusResponse(c: ApiContext): boolean {
   const format = (c.req.query("format") ?? "").trim().toLowerCase();
-  if (format === "prometheus" || format === "prom" || format === "text") {
+  if (format === "prometheus") {
     return true;
   }
   if (format === "json") {
@@ -272,7 +271,7 @@ function methodNotAllowed(c: ApiContext, allowHeader: string): Response {
 }
 
 export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
-  const api = new Hono<ApiBindings>({ strict: false });
+  const api = new Hono<ApiBindings>();
   const fetchModelsFn = deps.fetchModels ?? defaultFetchModels;
   const streamChatFn = deps.streamChatCompletion ?? defaultStreamChatCompletion;
   const logger = deps.logger ?? createLogger({ level: "warn" });

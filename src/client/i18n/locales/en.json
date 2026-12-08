@@ -239,10 +239,6 @@
     "native": {
       "label": "Native",
       "description": "Idiomatic phrasing that reads like a native speaker rather than a literal translation"
-    },
-    "custom": {
-      "label": "Custom",
-      "description": "Follows your custom style instruction while remaining faithful to the source meaning"
     }
   },
   "saveModal": {

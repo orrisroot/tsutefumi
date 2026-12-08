@@ -67,10 +67,7 @@ export const TONE_PRESETS: TonePreset[] = [
   },
 ];
 
-export const VALID_TONES: ReadonlySet<string> = new Set([
-  ...TONE_PRESETS.map((tone) => tone.id),
-  "custom",
-]);
+export const VALID_TONES: ReadonlySet<string> = new Set(TONE_PRESETS.map((tone) => tone.id));
 
 export const MARKDOWN_FORMAT_TEMPLATES: readonly MarkdownFormatTemplate[] = [
   "document",

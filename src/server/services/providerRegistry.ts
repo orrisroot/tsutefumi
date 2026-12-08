@@ -169,9 +169,6 @@ export function toPublicMetricsModelName(
   const byPublic = provider.modelVariants.find((item) => item.publicModelId === key);
   if (byPublic) return byPublic.displayName;
 
-  const byReal = provider.modelVariants.find((item) => item.realModelId === key);
-  if (byReal) return byReal.modelDisplayName;
-
   if (OPAQUE_MODEL_ID_RE.test(key)) return key;
 
   return generateOpaqueModelId(provider.id, provider.apiKey, key);
@@ -531,20 +528,11 @@ function parseHeaders(raw: unknown): Record<string, string> {
 }
 
 export function parseProviderEntries(rawData: unknown): ProviderConfig[] {
-  let items: unknown[];
-  if (
-    rawData &&
-    typeof rawData === "object" &&
-    !Array.isArray(rawData) &&
-    Array.isArray((rawData as Record<string, unknown>).providers)
-  ) {
-    items = (rawData as Record<string, unknown>).providers as unknown[];
-  } else if (Array.isArray(rawData)) {
-    items = rawData;
-  } else {
-    console.warn('LLM provider config must be a JSON array or {"providers": [...]}.');
+  if (!Array.isArray(rawData)) {
+    console.warn("LLM provider config must be a JSON array.");
     return [];
   }
+  const items: unknown[] = rawData;
 
   const providers: ProviderConfig[] = [];
   const seenIds = new Set<string>();
@@ -706,7 +694,7 @@ export function clearProviderCache(filePath?: string): void {
  * Load configured backend providers.
  *
  * Priority:
- * 1. options.providers (direct array/object, useful for programmatic config / tests)
+ * 1. options.providers (direct array, useful for programmatic config / tests)
  * 2. options.providersJson (JSON string from LLM_PROVIDERS_JSON)
  * 3. options.providersFile (JSON file path, hot-reloaded on mtime/size change)
  */

@@ -298,7 +298,11 @@ describe("/api/metrics endpoint & structured logging integration", () => {
     expect(primary?.requests.total).toBe(2);
     expect(idle?.status).toBe("unknown");
 
-    // Inspect Prometheus metrics format
+    // Inspect Prometheus metrics format (only explicit ?format=prometheus is accepted)
+    const promAliasRes = await app.request("/api/metrics?format=prom");
+    expect(promAliasRes.status).toBe(200);
+    expect(promAliasRes.headers.get("content-type")).toContain("application/json");
+
     const promRes = await app.request("/api/metrics?format=prometheus");
     expect(promRes.status).toBe(200);
     expect(promRes.headers.get("content-type")).toContain("text/plain");

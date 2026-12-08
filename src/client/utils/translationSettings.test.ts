@@ -17,10 +17,9 @@ const BASE_SNAPSHOT: TranslationSettingsSnapshot = {
 };
 
 describe("translationSettings utilities", () => {
-  it("normalizes unknown and legacy custom tone ids to standard", () => {
+  it("normalizes unknown tone ids to standard", () => {
     expect(normalizeTonePreset("business")).toBe("business");
     expect(normalizeTonePreset("standard")).toBe("standard");
-    expect(normalizeTonePreset("custom")).toBe("standard");
     expect(normalizeTonePreset("unknown")).toBe("standard");
     expect(normalizeTonePreset(undefined)).toBe("standard");
   });
@@ -70,11 +69,10 @@ describe("translationSettings utilities", () => {
       modelName: "Qwen3 14B",
       sourceLang: "ja",
       targetLang: "en",
-      tone: "custom",
+      tone: "standard",
       customInstruction: "Polite phrasing",
     };
 
-    // Legacy "custom" tone normalizes to "standard" without false positive
     expect(
       getStaleTranslationSettings(historySnapshot, {
         providerId: "local-lm",

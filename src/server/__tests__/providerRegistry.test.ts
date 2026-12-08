@@ -71,6 +71,11 @@ describe("providerRegistry", () => {
       expect(providers[0]?.isDefault).toBe(false);
       expect(providers[1]?.baseUrl).toBe("https://llm.internal/v1");
       expect(providers[1]?.isDefault).toBe(true);
+      expect(
+        parseProviderEntries({
+          providers: [{ id: "wrapped", name: "Wrapped", base_url: "https://llm.internal/v1" }],
+        }),
+      ).toEqual([]);
     } finally {
       warnSpy.mockRestore();
     }
@@ -135,7 +140,6 @@ describe("providerRegistry", () => {
         name: "Always Hidden",
         base_url: "https://llm.example/v1",
         api_key: "sk-hidden-test",
-        hide_model_ids: false,
         models: [
           { id: "real-default", name: "Standard", default: true },
           { id: "real-other" },
@@ -302,7 +306,6 @@ describe("providerRegistry", () => {
     // Metrics mapping maps opaque IDs back to variant display names
     expect(toPublicMetricsModelName(provider, fast?.publicModelId ?? "")).toBe("Standard (Fast)");
     expect(toPublicMetricsModelName(provider, deep?.publicModelId ?? "")).toBe("Standard (Deep)");
-    expect(toPublicMetricsModelName(provider, "qwen4-35b-a3b")).toBe("Standard");
   });
 
   it("keeps variant opaque IDs stable when variant order or default flag changes", () => {
@@ -385,7 +388,7 @@ describe("providerRegistry", () => {
     ).toThrow(/not allowed/);
   });
 
-  it("supports model-level default flag, skips duplicate top-level IDs, and ignores legacy default_model", () => {
+  it("supports model-level default flag and skips duplicate top-level IDs", () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const providers = parseProviderEntries([
@@ -409,18 +412,9 @@ describe("providerRegistry", () => {
           discover_models: false,
         },
         {
-          id: "ignored-legacy-default",
-          name: "Ignored Legacy Default",
-          base_url: "https://llm.example/v1",
-          default_model: "legacy-only-model",
-          models: [{ id: "real-a", name: "Alpha" }],
-          discover_models: false,
-        },
-        {
           id: "discover-only",
           name: "Discover Only",
           base_url: "https://llm.example/v1",
-          default_model: "legacy-only-model",
           models: [],
           discover_models: true,
         },
@@ -439,18 +433,10 @@ describe("providerRegistry", () => {
       );
 
       const secondProvider = providers[1];
-      expect(secondProvider?.models).toEqual(["real-a"]);
-      expect(secondProvider?.defaultModel).toBe("real-a");
-      expect(secondProvider?.modelVariants.map((v) => v.displayName)).toEqual(["Alpha"]);
-      expect(JSON.stringify(secondProvider ? toPublicProvider(secondProvider) : {})).not.toContain(
-        "legacy-only-model",
-      );
-
-      const thirdProvider = providers[2];
-      expect(thirdProvider?.models).toEqual([]);
-      expect(thirdProvider?.modelVariants).toEqual([]);
-      expect(thirdProvider?.defaultModel).toBe("");
-      expect(thirdProvider?.defaultPublicModelId).toBe("");
+      expect(secondProvider?.models).toEqual([]);
+      expect(secondProvider?.modelVariants).toEqual([]);
+      expect(secondProvider?.defaultModel).toBe("");
+      expect(secondProvider?.defaultPublicModelId).toBe("");
     } finally {
       warnSpy.mockRestore();
     }

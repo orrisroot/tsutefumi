@@ -142,6 +142,18 @@ describe("API security controls", () => {
     expect(badTranslateText).not.toContain(sentinel);
     expect(badTranslateText).not.toContain("unknown_custom_tone");
 
+    const unsupportedCustomTone = await appDefaultLimit.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_text: "Hi",
+        target_lang: "ja",
+        tone: "custom",
+      }),
+    });
+    expect(unsupportedCustomTone.status).toBe(400);
+    expect(await unsupportedCustomTone.json()).toHaveProperty("tone");
+
     const badFormatTemplate = await appDefaultLimit.request("/api/format/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

@@ -14,7 +14,6 @@ import { createStreamAccumulator } from "../utils/streamAccumulator";
 
 /**
  * Extract valid alternating (user, assistant) history pairs capped to MAX_QA_CONTEXT_MESSAGES.
- * Keeps requests valid even if imported legacy history contains incomplete turns.
  */
 export function buildValidPastMessages(messages: readonly QAMessage[]): QAPastMessage[] {
   const pairs: QAPastMessage[] = [];

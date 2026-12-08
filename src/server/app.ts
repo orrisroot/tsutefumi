@@ -27,7 +27,7 @@ export interface CreateAppOptions extends ApiDeps {
 }
 
 export function createApp(options: CreateAppOptions): Hono {
-  const app = new Hono({ strict: false });
+  const app = new Hono();
   const basePath = normalizeBasePath(options.basePath);
 
   // Security headers for all responses

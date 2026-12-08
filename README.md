@@ -155,7 +155,7 @@ Copy `.env.example` to `.env` if needed (`.env` is loaded automatically at serve
 | `PORT`                          | `8000`                     | Listen port for `/` and `/api/*`                                                                |
 | `BASE_PATH`                     | _(empty)_                  | Optional URL subpath prefix (e.g. `/translate`) when a reverse proxy preserves the prefix       |
 | `LLM_PROVIDERS_FILE`            | `./providers.json`         | Path to the JSON provider configuration file (hot-reloaded on change)                           |
-| `LLM_PROVIDERS_JSON`            | _(empty)_                  | Inline JSON array (or `{"providers": [...]}`) taking precedence over `LLM_PROVIDERS_FILE`       |
+| `LLM_PROVIDERS_JSON`            | _(empty)_                  | Inline JSON array taking precedence over `LLM_PROVIDERS_FILE`                                   |
 | `STATIC_DIR`                    | `./dist/client`            | Path to the compiled frontend static assets directory                                           |
 | `CORS_ALLOWED_ORIGINS`          | _(empty)_                  | Comma-separated allowed origins for `/api/*` when serving the frontend from a different origin  |
 | `CORS_ALLOW_ALL_ORIGINS`        | `false`                    | Set `true` to allow all CORS origins on `/api/*`                                                |
@@ -173,7 +173,7 @@ Copy `.env.example` to `.env` if needed (`.env` is loaded automatically at serve
 
 ## API Overview
 
-All API endpoints are mounted under `/api` (both with and without trailing slashes); unmatched `/api/*` paths return JSON `404`. All backend error and system messages are returned in English. `POST` endpoints enforce `Content-Type: application/json`, same-origin / `Sec-Fetch-Site` verification (unless CORS is explicitly configured), a `512 KB` request body limit, per-IP rate limiting, and concurrent stream caps.
+All API endpoints are mounted under `/api`; unmatched `/api/*` paths return JSON `404`. All backend error and system messages are returned in English. `POST` endpoints enforce `Content-Type: application/json`, same-origin / `Sec-Fetch-Site` verification (unless CORS is explicitly configured), a `512 KB` request body limit, per-IP rate limiting, and concurrent stream caps.
 
 | Method & Path                           | Description                                                                                                                    |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |

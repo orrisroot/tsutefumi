@@ -62,7 +62,7 @@ async function parseSseResponse(res: Response): Promise<Array<Record<string, unk
 }
 
 describe("Backend-managed provider API", () => {
-  it("supports health and meta endpoints with and without trailing slashes", async () => {
+  it("supports health and meta endpoints and rejects trailing slashes", async () => {
     const app = createApp({ registry: { providers: TEST_PROVIDERS } });
 
     const h1 = await app.request("/api/health");
@@ -70,10 +70,10 @@ describe("Backend-managed provider API", () => {
     expect(await h1.json()).toEqual({ status: "ok" });
 
     const h2 = await app.request("/api/health/");
-    expect(h2.status).toBe(200);
-    expect(await h2.json()).toEqual({ status: "ok" });
+    expect(h2.status).toBe(404);
+    expect(h2.headers.get("content-type")).toContain("application/json");
 
-    const metaRes = await app.request("/api/meta/");
+    const metaRes = await app.request("/api/meta");
     expect(metaRes.status).toBe(200);
     const meta = (await metaRes.json()) as {
       source_languages: Array<{ code: string; label: string }>;
@@ -93,7 +93,7 @@ describe("Backend-managed provider API", () => {
   it("keeps providers endpoint read-only and never leaks secrets", async () => {
     const app = createApp({ registry: { providers: TEST_PROVIDERS } });
 
-    const res = await app.request("/api/providers/");
+    const res = await app.request("/api/providers");
     expect(res.status).toBe(200);
     const rawBody = await res.text();
     const providers = JSON.parse(rawBody) as Array<Record<string, unknown>>;
@@ -109,7 +109,7 @@ describe("Backend-managed provider API", () => {
     expect(rawBody).not.toContain("hidden-token");
 
     // Providers endpoint is read-only
-    const postRes = await app.request("/api/providers/", {
+    const postRes = await app.request("/api/providers", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: "Injected" }),
@@ -126,7 +126,7 @@ describe("Backend-managed provider API", () => {
       fetchModels: mockFetchModels,
     });
 
-    const resStatic = await app.request("/api/providers/curated-vllm/models/");
+    const resStatic = await app.request("/api/providers/curated-vllm/models");
     expect(resStatic.status).toBe(200);
     const staticRaw = await resStatic.text();
     expect(staticRaw).not.toContain("qwen3-32b");
@@ -138,7 +138,7 @@ describe("Backend-managed provider API", () => {
     ]);
     expect(mockFetchModels).not.toHaveBeenCalled();
 
-    const resDisc = await app.request("/api/providers/local-lm/models/");
+    const resDisc = await app.request("/api/providers/local-lm/models");
     expect(resDisc.status).toBe(200);
     const discRaw = await resDisc.text();
     expect(discRaw).not.toContain("qwen3-translate");
@@ -149,7 +149,7 @@ describe("Backend-managed provider API", () => {
       apiKey: "sk-super-secret-backend-only",
     });
 
-    const resUnknown = await app.request("/api/providers/unknown/models/");
+    const resUnknown = await app.request("/api/providers/unknown/models");
     expect(resUnknown.status).toBe(404);
   });
 
@@ -195,7 +195,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
       streamChatCompletion: mockStream,
     });
 
-    const res = await app.request("/api/translate/stream/", {
+    const res = await app.request("/api/translate/stream", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -695,7 +695,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
       streamChatCompletion: mockStream,
     });
 
-    const res = await app.request("/api/translate/stream/", {
+    const res = await app.request("/api/translate/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -717,7 +717,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     if (!localProvider) return;
 
     // Raw real IDs are rejected without hitting upstream discovery
-    const rawRealIdRes = await app.request("/api/translate/stream/", {
+    const rawRealIdRes = await app.request("/api/translate/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -733,7 +733,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     expect(mockFetchModels).toHaveBeenCalledTimes(0);
 
     // Discover-enabled provider lazily validates unknown opaque IDs
-    const disallowedDiscovered = await app.request("/api/translate/stream/", {
+    const disallowedDiscovered = await app.request("/api/translate/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -750,7 +750,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
 
     // Discovered model opaque ID is allowed using cached discovery list without re-fetching
     const discoveredOpaqueId = toPublicModelId(localProvider, "gemma-3-local");
-    const allowedDiscovered = await app.request("/api/translate/stream/", {
+    const allowedDiscovered = await app.request("/api/translate/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -795,7 +795,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
         is_default: true,
       },
     ];
-    writeFileSync(providersPath, JSON.stringify({ providers: initialProviders }));
+    writeFileSync(providersPath, JSON.stringify(initialProviders));
 
     try {
       const [dynProvider] = parseProviderEntries(initialProviders);
@@ -838,18 +838,16 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
       currentEndpointModels = [{ id: "model-v2", owned_by: "local" }];
       writeFileSync(
         providersPath,
-        JSON.stringify({
-          providers: [
-            {
-              id: "dyn",
-              name: "Dynamic",
-              base_url: "http://127.0.0.1:56780/v1",
-              models: ["default-m"],
-              discover_models: true,
-              is_default: true,
-            },
-          ],
-        }),
+        JSON.stringify([
+          {
+            id: "dyn",
+            name: "Dynamic",
+            base_url: "http://127.0.0.1:56780/v1",
+            models: ["default-m"],
+            discover_models: true,
+            is_default: true,
+          },
+        ]),
       );
 
       const staleModelRes = await app.request("/api/translate/stream", {
@@ -907,7 +905,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
       streamChatCompletion: mockStream,
     });
 
-    const res = await app.request("/api/translate/stream/", {
+    const res = await app.request("/api/translate/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -959,7 +957,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
       ui_lang: "ja",
     };
 
-    const res = await app.request("/api/qa/stream/", {
+    const res = await app.request("/api/qa/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -996,7 +994,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     expect(sentMessages[13]?.content).toContain("この訳のニュアンスを教えてください。");
 
     // Verify English ui_lang sets English display language in Q&A system prompt
-    const resEn = await app.request("/api/qa/stream/", {
+    const resEn = await app.request("/api/qa/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1012,7 +1010,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     expect(enSystemPrompt).toContain("User display language: English");
 
     shouldFail = true;
-    const resErr = await app.request("/api/qa/stream/", {
+    const resErr = await app.request("/api/qa/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...payload, past_messages: [], question: "別の表現はありますか？" }),
@@ -1025,7 +1023,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
   it("validates required Q&A translation context", async () => {
     const app = createApp({ registry: { providers: TEST_PROVIDERS } });
 
-    const res = await app.request("/api/qa/stream/", {
+    const res = await app.request("/api/qa/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1041,7 +1039,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     expect(body.source_text?.[0]).toBe("Source text is required.");
 
     // Rejects overly long questions (> 1000 chars)
-    const longRes = await app.request("/api/qa/stream/", {
+    const longRes = await app.request("/api/qa/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1067,7 +1065,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
       streamChatCompletion: mockStream,
     });
 
-    const res = await app.request("/api/format/stream/", {
+    const res = await app.request("/api/format/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1095,7 +1093,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     });
 
     // Rejects unsupported template
-    const badTemplateRes = await app.request("/api/format/stream/", {
+    const badTemplateRes = await app.request("/api/format/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1110,7 +1108,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     expect(badTemplateBody).toHaveProperty("template");
 
     // Requires source_text when template is bilingual
-    const missingSourceRes = await app.request("/api/format/stream/", {
+    const missingSourceRes = await app.request("/api/format/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1202,7 +1200,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
       question: "語彙について教えてください。",
     };
 
-    const res1 = await app.request("/api/qa/stream/", {
+    const res1 = await app.request("/api/qa/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...basePayload, provider_id: "with-max" }),
@@ -1211,7 +1209,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     await parseSseResponse(res1);
     expect(mockStream.mock.calls[0]?.[0]?.maxTokens).toBe(4096);
 
-    const res2 = await app.request("/api/qa/stream/", {
+    const res2 = await app.request("/api/qa/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...basePayload, provider_id: "with-qa-max" }),
@@ -1235,7 +1233,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
           registry: { providers: TEST_PROVIDERS },
           streamChatCompletion: streamFn,
         });
-        const res = await app.request("/api/qa/stream/", {
+        const res = await app.request("/api/qa/stream", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(qaPayload),
@@ -1279,7 +1277,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
           yield { kind: "finish", finishReason: "length" };
         },
       });
-      const translateRes = await translateApp.request("/api/translate/stream/", {
+      const translateRes = await translateApp.request("/api/translate/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ source_text: "Hello", target_lang: "ja" }),

@@ -98,12 +98,10 @@ export function loadDotEnv(envFilePath = path.resolve(process.cwd(), ".env")): v
   if (!existsSync(envFilePath)) {
     return;
   }
-  if (typeof process.loadEnvFile === "function") {
-    try {
-      process.loadEnvFile(envFilePath);
-    } catch (err) {
-      console.warn(`Failed to load ${envFilePath}:`, err);
-    }
+  try {
+    process.loadEnvFile(envFilePath);
+  } catch (err) {
+    console.warn(`Failed to load ${envFilePath}:`, err);
   }
 }
 
