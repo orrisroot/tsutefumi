@@ -10,7 +10,7 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import { MAX_QA_QUESTION_CHARS } from "../../shared/constants.ts";
 import { interpolate, useI18n } from "../i18n";
 import type { QAMessage } from "../types";
@@ -21,6 +21,16 @@ import {
 } from "../utils/markdownSave";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { ThinkingDisclosure } from "./ThinkingDisclosure";
+
+export interface QAPanelHandle {
+  focusInput: () => void;
+  scrollIntoView: () => void;
+}
+
+type PendingPanelAction = {
+  id: number;
+  type: "focus" | "focus-end" | "scroll";
+};
 
 interface QAPanelProps {
   historyId: string | null;
@@ -34,7 +44,7 @@ interface QAPanelProps {
   onSendQuestion: (question: string) => void;
   onStopStreaming: () => void;
   onClearQA: () => void;
-  inputRef?: React.RefObject<HTMLTextAreaElement | null>;
+  ref?: React.Ref<QAPanelHandle>;
 }
 
 export function QAPanel({
@@ -49,17 +59,36 @@ export function QAPanel({
   onSendQuestion,
   onStopStreaming,
   onClearQA,
-  inputRef,
+  ref,
 }: QAPanelProps) {
   const [question, setQuestion] = useState("");
   const [expanded, setExpanded] = useState(true);
+  const [pendingAction, setPendingAction] = useState<PendingPanelAction | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const lastDraftIdRef = useRef<number | null>(null);
+  const nextActionIdRef = useRef(0);
   const { messages: i18nMessages, formatNumber } = useI18n();
   const qa = i18nMessages.qa;
   const w = i18nMessages.workspace;
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      focusInput: () => {
+        setExpanded(true);
+        setPendingAction({ id: ++nextActionIdRef.current, type: "focus" });
+      },
+      scrollIntoView: () => {
+        setExpanded(true);
+        setPendingAction({ id: ++nextActionIdRef.current, type: "scroll" });
+      },
+    }),
+    [],
+  );
 
   useEffect(() => {
     if (isStreaming) {
@@ -72,21 +101,34 @@ export function QAPanel({
     lastDraftIdRef.current = draftQuestion.id;
     setExpanded(true);
     setQuestion(draftQuestion.text.slice(0, MAX_QA_QUESTION_CHARS));
-    window.setTimeout(() => {
-      const el = inputRef?.current;
-      if (!el) return;
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
-      el.focus();
-      const end = el.value.length;
-      el.setSelectionRange(end, end);
-    }, 60);
-  }, [draftQuestion, inputRef]);
+    setPendingAction({ id: ++nextActionIdRef.current, type: "focus-end" });
+  }, [draftQuestion]);
 
   useEffect(() => {
     if (messages.length > 0 || streamingAnswer.length > 0 || isStreaming) {
       bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
   }, [messages.length, streamingAnswer.length, isStreaming]);
+
+  useEffect(() => {
+    if (!pendingAction || !expanded) return;
+
+    const input = textareaRef.current;
+    if (input) {
+      if (pendingAction.type === "focus" || pendingAction.type === "focus-end") {
+        input.focus({ preventScroll: true });
+        if (pendingAction.type === "focus-end") {
+          const end = input.value.length;
+          input.setSelectionRange(end, end);
+        }
+      }
+      input.scrollIntoView({ behavior: "smooth", block: "center" });
+    } else {
+      sectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+
+    setPendingAction(null);
+  }, [pendingAction, expanded]);
 
   const handleSubmit = () => {
     const trimmed = question.trim();
@@ -117,11 +159,15 @@ export function QAPanel({
   const exchangeCount = Math.ceil(messages.length / 2);
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-slate-200/75 bg-white/60 shadow-sm backdrop-blur-xs dark:border-slate-800/80 dark:bg-slate-900/60">
+    <section
+      ref={sectionRef}
+      className="overflow-hidden rounded-2xl border border-slate-200/75 bg-white/60 shadow-sm backdrop-blur-xs dark:border-slate-800/80 dark:bg-slate-900/60"
+    >
       {/* Header */}
       <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 px-3.5 py-2 dark:border-slate-800">
         <button
           type="button"
+          aria-expanded={expanded}
           onClick={() => setExpanded((prev) => !prev)}
           className="flex min-w-0 items-center gap-2 text-left"
         >
@@ -159,6 +205,7 @@ export function QAPanel({
           )}
           <button
             type="button"
+            aria-expanded={expanded}
             onClick={() => setExpanded((prev) => !prev)}
             className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
             aria-label={expanded ? qa.collapseAria : qa.expandAria}
@@ -307,7 +354,7 @@ export function QAPanel({
               <div className="space-y-1.5">
                 <div className="flex items-end gap-2">
                   <textarea
-                    ref={inputRef}
+                    ref={textareaRef}
                     rows={2}
                     maxLength={MAX_QA_QUESTION_CHARS}
                     value={question}

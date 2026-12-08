@@ -5,7 +5,7 @@ import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { HistorySidebar } from "./components/HistorySidebar";
 import { ProviderModelSelector } from "./components/ProviderModelSelector";
-import { QAPanel } from "./components/QAPanel";
+import { QAPanel, type QAPanelHandle } from "./components/QAPanel";
 import { SaveMarkdownModal } from "./components/SaveMarkdownModal";
 import { TranslatorWorkspace, type WorkspaceMode } from "./components/TranslatorWorkspace";
 import { useBackTranslation } from "./hooks/useBackTranslation";
@@ -97,7 +97,7 @@ export function App() {
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [currentHistory, setCurrentHistory] = useState<TranslationHistoryRecord | null>(null);
 
-  const qaInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const qaPanelRef = useRef<QAPanelHandle | null>(null);
   const currentHistoryIdRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -319,10 +319,7 @@ export function App() {
     }
 
     setWorkspaceMode("text");
-    window.setTimeout(() => {
-      qaInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-      qaInputRef.current?.focus();
-    }, 180);
+    qaPanelRef.current?.focusInput();
   };
 
   const handleSwapLanguages = () => {
@@ -440,15 +437,12 @@ export function App() {
   };
 
   const handleFocusQA = () => {
-    qaInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-    window.setTimeout(() => qaInputRef.current?.focus(), 250);
+    qaPanelRef.current?.focusInput();
   };
 
   const handleAskSelection = (question: string) => {
     void sendQuestion(question);
-    window.setTimeout(() => {
-      qaInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-    }, 80);
+    qaPanelRef.current?.scrollIntoView();
   };
 
   const localizedSourceLanguages = useMemo(
@@ -665,6 +659,7 @@ export function App() {
 
               {/* Follow-up Q&A Panel */}
               <QAPanel
+                ref={qaPanelRef}
                 historyId={currentHistory?.id ?? null}
                 messages={qaMessages}
                 suggestions={localizedQaSuggestions}
@@ -676,7 +671,6 @@ export function App() {
                 onSendQuestion={(q) => void sendQuestion(q)}
                 onStopStreaming={stopQaStreaming}
                 onClearQA={() => void clearQA()}
-                inputRef={qaInputRef}
               />
             </div>
 
