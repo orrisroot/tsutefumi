@@ -161,7 +161,7 @@ export const QAPanel = memo(function QAPanel({
   return (
     <section
       ref={sectionRef}
-      className="overflow-hidden rounded-2xl border border-slate-200/75 bg-white/60 shadow-sm backdrop-blur-xs dark:border-slate-800/80 dark:bg-slate-900/60"
+      className="overflow-hidden rounded-2xl border border-slate-200/75 bg-white/80 shadow-sm backdrop-blur-xs dark:border-slate-800/80 dark:bg-slate-900/80"
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 px-3.5 py-2 dark:border-slate-800">

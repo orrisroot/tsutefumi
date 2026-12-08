@@ -241,7 +241,7 @@ export function TranslatorWorkspace({
     : "";
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-slate-200/75 bg-white/60 shadow-sm backdrop-blur-xs dark:border-slate-800/80 dark:bg-slate-900/60">
+    <section className="overflow-hidden rounded-2xl border border-slate-200/75 bg-white/80 shadow-sm backdrop-blur-xs dark:border-slate-800/80 dark:bg-slate-900/80">
       {/* Unified Mode & Language Bar */}
       <div className="@container border-b border-slate-200/70 bg-slate-50/35 dark:border-slate-800/80 dark:bg-slate-900/35">
         <div className="flex flex-col gap-2 px-3 py-2 @3xl:flex-row @3xl:items-center @3xl:justify-between @6xl:grid @6xl:grid-cols-[1fr_auto_1fr]">
