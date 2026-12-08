@@ -4,6 +4,27 @@ All notable changes to **TsuteFumi** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-09
+
+### Added
+
+- **Unified Dropdown Component**: Consolidate all selectors — input mode, source and target languages, extra languages, provider and model, display language, and back-translation target — into a shared custom dropdown with option icons, keyboard navigation, portal rendering, viewport-aware placement, and automatic left/right alignment.
+- **Responsive Language Bar**: Keep the workspace language bar on one row by switching to compact language dropdowns below a 1056px container width while preserving quick-switch pills on wider layouts.
+
+### Changed
+
+- **Submit Button Hierarchy**: Enlarge the primary translate, stop, and document export actions to `h-9` with `text-sm`, and restyle the Q&A submit to use emerald at the same size as the primary translate action.
+- **Selected Tone Styling**: Render the active tone with a tinted emerald background, emerald text, and a subtle border instead of a solid emerald fill.
+- **Panel Surfaces**: Increase the main translation card and Q&A panel background opacity from 60% to 80% so the washi backdrop interferes less with reading.
+- **Dependencies**: Upgrade `lucide-react` to `1.89.0` and `vite` to `8.4.2`, including transitive `rolldown` updates.
+
+### Fixed
+
+- **Narrow Mobile Header**: Prevent header controls from exceeding the layout viewport at widths such as 320px, which widened the document and produced an oversized right margin on Mobile S.
+- **Q&A Input Layout**: Stack the Q&A input and submit action below 426px so the input uses the full width, with the submit aligned right; keep the inline row on wider screens.
+- **Mobile Modals**: Use full-screen dialogs for the disclaimer and Markdown save modals on mobile, removing the large top gap and the detached bottom-sheet footer.
+- **Disclaimer Copy**: Revise the Japanese and English notice headings and paragraphs, and refer to the deployed site generically so alternate site names do not conflict with the TsuteFumi software name.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added
@@ -81,6 +102,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Prevented empty responses with reasoning models by leaving completion token caps unset unless explicitly configured and handling prefilled reasoning blocks cleanly.
 
+[0.3.1]: https://github.com/orrisroot/tsutefumi/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/orrisroot/tsutefumi/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/orrisroot/tsutefumi/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/orrisroot/tsutefumi/releases/tag/v0.1.0
