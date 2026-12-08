@@ -2,7 +2,7 @@ import { Scale } from "lucide-react";
 import { memo } from "react";
 import { interpolate, useI18n } from "../i18n";
 
-const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.2.0";
+const APP_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.3.0";
 const APP_REPO_URL =
   typeof __APP_REPO_URL__ !== "undefined"
     ? __APP_REPO_URL__
