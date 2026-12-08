@@ -43,7 +43,7 @@ export const Header = memo(function Header({
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/75 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/75">
-      <div className="flex h-12 w-full items-center justify-between gap-3 px-4 sm:px-6 lg:px-8 2xl:px-10">
+      <div className="flex h-12 w-full items-center justify-between gap-2 px-4 sm:gap-3 sm:px-6 lg:px-8 2xl:px-10">
         {/* Left: Sidebar toggle & brand */}
         <div className="flex items-center gap-2.5">
           <button
@@ -80,7 +80,7 @@ export const Header = memo(function Header({
         </div>
 
         {/* Right: Provider & model selector + private mode + language + theme */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           <ProviderModelSelector
             variant="desktop"
             providers={providers}
@@ -121,6 +121,7 @@ export const Header = memo(function Header({
             ariaLabel={h.languageSwitcherAria}
             leadingIcon={Globe}
             align="end"
+            labelClassName="hidden min-[370px]:inline"
           />
 
           <button

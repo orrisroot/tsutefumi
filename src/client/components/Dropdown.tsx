@@ -28,11 +28,12 @@ export interface DropdownProps {
   iconClassName?: string;
   variant?: DropdownVariant;
   size?: DropdownSize;
-  align?: "start" | "end";
+  align?: "start" | "end" | "auto";
   menuWidth?: "content" | "trigger";
   disabled?: boolean;
   title?: string;
   className?: string;
+  labelClassName?: string;
   menuClassName?: string;
 }
 
@@ -69,6 +70,7 @@ export function Dropdown({
   disabled = false,
   title,
   className = "",
+  labelClassName = "",
   menuClassName = "",
 }: DropdownProps) {
   const [open, setOpen] = useState(false);
@@ -93,6 +95,8 @@ export function Dropdown({
     const spaceAbove = rect.top - margin;
     const openUp = spaceBelow < 180 && spaceAbove > spaceBelow;
     const maxHeight = Math.min(288, Math.max(96, openUp ? spaceAbove : spaceBelow));
+    const resolvedAlign =
+      align === "auto" ? (rect.left + rect.width / 2 > viewportWidth / 2 ? "end" : "start") : align;
 
     const style: CSSProperties = { maxHeight };
     if (openUp) {
@@ -107,13 +111,13 @@ export function Dropdown({
     } else {
       const available = Math.min(
         288,
-        align === "end" ? rect.right - margin : viewportWidth - rect.left - margin,
+        resolvedAlign === "end" ? rect.right - margin : viewportWidth - rect.left - margin,
       );
       style.minWidth = Math.min(rect.width, Math.max(96, available));
       style.maxWidth = Math.max(96, available);
     }
 
-    if (align === "end") {
+    if (resolvedAlign === "end") {
       style.right = Math.max(margin, viewportWidth - rect.right);
     } else {
       style.left = Math.max(margin, rect.left);
@@ -295,7 +299,7 @@ export function Dropdown({
           />
         )}
         <span
-          className={`min-w-0 truncate ${selectedOption ? "" : "text-slate-500 dark:text-slate-400"}`}
+          className={`min-w-0 truncate ${selectedOption ? "" : "text-slate-500 dark:text-slate-400"} ${labelClassName}`}
         >
           {triggerLabel}
         </span>

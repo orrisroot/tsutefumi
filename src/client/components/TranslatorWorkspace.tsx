@@ -334,7 +334,7 @@ export function TranslatorWorkspace({
               value={languages.targetLang}
               onChange={languages.onTargetChange}
               ariaLabel={w.targetLanguageAria}
-              align="end"
+              align="auto"
               className="max-w-[160px] shrink-0 @[1056px]:hidden"
             />
 
@@ -367,7 +367,7 @@ export function TranslatorWorkspace({
                   onChange={languages.onTargetChange}
                   ariaLabel={w.moreTargetLanguagesAria}
                   placeholder={w.moreOption}
-                  align="end"
+                  align="auto"
                   className="max-w-[160px]"
                 />
               )}
