@@ -8,38 +8,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- **Model Variants & Safe Labels**: Expose multiple reasoning presets for one upstream model through nested `variants` with inherited `reasoning_effort` / `extra_body`, show client-facing `name` labels (`Standard (Fast)`), and always replace real upstream model IDs with HMAC-derived opaque IDs (`m_...`) protected by `MODEL_ID_SECRET`.
-- **Provider Rate-Limit Cooldown**: Skip a provider or individual model after an upstream `429` for `rate_limit_cooldown_seconds`, honour `Retry-After`, and keep unrelated models on the same provider available.
+- **Model Variants & Opaque Model IDs**: Support object-form model entries with display `name` labels, per-model `reasoning_effort` and `extra_body`, nested `variants` with inherited settings, and HMAC-derived opaque model IDs (`m_...`) keyed by `MODEL_ID_SECRET`.
+- **Provider Rate-Limit Cooldown**: Pause requests for a rate-limited model or discovery endpoint after an upstream HTTP `429` using `rate_limit_cooldown_seconds` and `Retry-After` (capped at 300s) while keeping unrelated models on the same provider available.
 - **Subdirectory Deployment**: Serve the same build under any URL subpath such as `/translate` via `BASE_PATH`, supporting both prefix-preserving and prefix-stripping reverse proxies.
-- **Private Mode**: Keep new translations, Q&A exchanges, custom instructions, and document chunks strictly in memory without writing them to IndexedDB, `localStorage`, or any other browser storage.
-- **Document Checkpoint Resume**: Resume interrupted document translations from a session checkpoint after reloads or navigation.
-- **Trusted Proxy Auth & Pluggable Stores**: Optionally consume an authenticating proxy's identity header (`TRUSTED_AUTH_USER_HEADER`, `TRUSTED_AUTH_REQUIRED`) and scope rate, concurrency, and cooldown limits per hashed user through pluggable stores.
-- **Persisted Workspace Preferences**: Persist workspace mode, languages, tone preset, custom instruction, and sidebar state, and centralize all browser storage keys under the `tsutefumi_` prefix.
-- **Unapplied Setting Notices**: Show when the model, language, tone, or instruction differs from the settings used for the displayed translation or document run.
-- **Full Provider Reference**: Add `docs/providers.md` documenting every `providers.json` field, default, and validation rule, with annotated examples.
+- **Private Mode**: Keep new translations, Q&A exchanges, custom instructions, and document runs strictly in memory.
+- **Document Checkpoint Resume**: Resume interrupted document translations from session checkpoints stored in `sessionStorage`.
+- **Trusted Proxy Auth & Pluggable Stores**: Consume an authenticating proxy identity header (`TRUSTED_AUTH_USER_HEADER`, `TRUSTED_AUTH_REQUIRED`) and scope rate, concurrency, and cooldown limits per hashed user through pluggable backend store interfaces.
+- **Persisted Workspace Preferences**: Persist workspace mode, languages, tone preset, custom instruction, and sidebar state under unified `tsutefumi_*` `localStorage` keys.
+- **Unapplied Setting Notices**: Highlight when model, language, tone, or custom instructions differ from the settings used for the displayed translation or document output.
+- **Disclaimer Modal**: Add a localized usage disclaimer modal accessible from the footer covering AI output accuracy, liability, input data handling, and usage responsibility.
+- **Provider Configuration Reference**: Add `docs/providers.md` documenting all `providers.json` fields, defaults, validation rules, and examples.
 
 ### Changed
 
-- **Security Hardening**: Bind to `127.0.0.1` by default, add `ALLOWED_HOSTS`, CIDR-based `TRUSTED_PROXY_IPS`, strict environment parsing, `/64` IPv6 rate-limit bucketing, and fail-closed Host/Origin checks.
-- **Prompt-Injection Defense**: Isolate untrusted source text and custom instructions in per-request nonced XML tags outside the system prompt, and wrap Q&A history in a nonced block to block assistant-prefill jailbreaks.
-- **Stream & Input Limits**: Enforce total stream duration and output character caps, tighten Q&A history and field validation with length/control-character bounds, and keep the existing body-size and per-IP rate limits.
-- **Secret Redaction**: Remove configured API keys, `base_url` values, custom headers, real model IDs, and IPv6 addresses from upstream errors, SSE errors, logs, and metrics.
-- **Unified `is_default` Flag**: Use `is_default` for provider, model, and variant defaults; the removed model/variant `default` key is now ignored with a configuration warning, and non-boolean flag values warn and fall back instead of silently flipping behaviour.
-- **Provider Config Examples**: Streamline `providers.example.json` (explicit `enabled`, object-form models, no redundant defaults) and document all options in a dedicated reference.
-- **Stricter Configuration**: Accept only a top-level JSON array for provider definitions, reject trailing-slash API paths, and remove the legacy `custom` tone and `allow_custom_model`.
-- **Modular Architecture**: Split `api.ts` into a model discovery cache and shared SSE stream handler, decompose `App.tsx` and `TranslatorWorkspace` into focused hooks and components, and add an `ErrorBoundary` with rAF-batched stream updates.
-- **Compact UI**: Reduce header and panel chrome, unify result action buttons and tone controls, and use fluid layouts with viewport-aware pane heights.
-- **Deployment Hardening**: Run the container read-only with dropped capabilities, `no-new-privileges`, resource limits, loopback-only binding, and improved health checks.
-- **Documentation Layout**: Move deployment and roadmap guides into `docs/` and add a documentation index to `README.md`.
+- **Security Hardening**: Bind to `127.0.0.1` by default, add `ALLOWED_HOSTS`, CIDR-based `TRUSTED_PROXY_IPS`, strict environment parsing, `/64` IPv6 rate-limit bucketing, sliding-window rate limiting, and fail-closed Host/Origin checks.
+- **Prompt-Injection Defense**: Isolate untrusted source text, previous translations, custom instructions, and Q&A history inside per-request nonced XML blocks outside the system prompt.
+- **Stream & Input Limits**: Enforce total stream duration and output character caps, tighten Q&A history and field validation bounds, and add SSE keepalive heartbeats and graceful shutdown draining.
+- **Secret Redaction**: Redact configured API keys, `base_url` values, custom headers, real model IDs, and IPv6 addresses from upstream errors, SSE errors, logs, and metrics.
+- **Provider Configuration Format**: Select defaults via `is_default` across providers, models, and variants; require literal JSON booleans for configuration flags; and accept a top-level JSON array for provider definitions.
+- **Modular Architecture**: Split `api.ts` into a singleflight model discovery cache and shared SSE stream handler, decompose `App.tsx` and `TranslatorWorkspace` into focused hooks and components, and add `ErrorBoundary` with rAF-batched stream updates.
+- **Compact UI**: Streamline header and panel chrome, combine tone presets with inline custom instructions, unify result action buttons, and adopt fluid viewport-aware pane layouts.
+- **Deployment Hardening**: Run the container read-only with dropped capabilities, `no-new-privileges`, resource limits, loopback port binding, and `ETag`/gzip static serving.
+- **Documentation Layout**: Organize deployment, provider, and roadmap guides under `docs/` and add theme-aware logos and screenshots to `README.md`.
 - Upgraded Hono to `5.0.0`.
+
+### Removed
+
+- Removed provider-level `default_model`, `allow_custom_model`, `{"providers": [...]}` wrapper parsing, trailing-slash API route tolerance, `?format=prom`/`?format=text` metrics aliases, and the `custom` tone ID.
 
 ### Fixed
 
 - Prevented stale streaming updates from aborted or superseded requests from overwriting newer state.
 - Hardened ZIP, DOCX, PDF, SSE, CSV, and Markdown parsing against malformed input, duplicate entries, size mismatches, and unbounded buffers.
-- Kept the last known good provider configuration across transient invalid JSON during hot-reloads.
+- Preserved the last valid provider configuration across transient invalid JSON during hot-reloads.
 - Expanded the collapsed Q&A panel before focusing its input.
-- Simplified footer attribution and removed the redundant Issues link.
 
 ## [0.2.0] - 2026-12-07
 

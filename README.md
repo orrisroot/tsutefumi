@@ -6,9 +6,9 @@
   </picture>
 </div>
 
-**TsuteFumi** is a web-based contextual translation workspace powered by **backend-managed, OpenAI-compatible LLM providers**. It provides bidirectional streaming translation, structured document translation (`.md`, `.txt`, `.docx`, `.pdf`, `.srt`), auxiliary back-translation, tone and style customization, Markdown saving and AI-assisted formatting, scoped follow-up Q&A with inline selection actions, browser text-to-speech, reasoning-model output separation, frontend UI internationalization, and browser-persisted translation history (IndexedDB) with export support.
+**TsuteFumi** is a web-based contextual translation workspace powered by **backend-managed, OpenAI-compatible LLM providers**. It offers bidirectional streaming translation, structured document translation (`.md`, `.txt`, `.docx`, `.pdf`, `.srt`), auxiliary back-translation, tone and style customization, Markdown saving and AI formatting, scoped follow-up Q&A with inline selection actions, browser text-to-speech, reasoning output separation, UI internationalization, Private Mode, and browser-persisted translation history (IndexedDB) with export support.
 
-A single **Node.js 26 + Hono** server process serves the compiled frontend SPA at `/` and the backend API at `/api/*` on the same hostname and port. Both the frontend (`dist/client/`) and backend (`dist/server/index.mjs`) are bundled at build time, so production deployments need only `dist/` and `providers.json`.
+A single **Node.js 26 + Hono** server process serves the compiled frontend SPA at `/` and the backend API at `/api/*` on the same hostname and port. Production builds bundle both the frontend (`dist/client/`) and backend (`dist/server/index.mjs`), so deployments need only `dist/` and `providers.json`.
 
 ## Screenshots
 
@@ -21,46 +21,45 @@ _Main workspace (shown in Japanese UI) featuring two-pane contextual translation
 ## Features
 
 - **Bidirectional Streaming Translation (Two-Pane UI)**
-  - Supports automatic source language detection and bidirectional translation across Japanese, English, Simplified Chinese, Traditional Chinese, Korean, French, German, and Spanish (up to 20,000 characters per request).
-  - Supports both manual triggering (`Ctrl / Cmd + Enter`) and an opt-in debounced **Auto-translate** toggle (persisted in `localStorage`, paused during IME composition).
-  - Uses context-aware prompts with XML delimiter separation (`<source_text>`, `<previous_translation>`) to preserve tone, politeness, interpersonal distance, and cultural nuance while resisting embedded prompt-injection instructions.
+  - Automatic source language detection and bidirectional translation across Japanese, English, Simplified Chinese, Traditional Chinese, Korean, French, German, and Spanish (up to 20,000 characters per request).
+  - Manual triggering (`Ctrl / Cmd + Enter`) and an opt-in debounced **Auto-translate** toggle persisted in `localStorage` and paused during IME composition.
+  - Context-aware prompts with per-request nonced XML delimiters (`<source_text_...>`, `<previous_translation_...>`, `<style_instruction_...>`) to preserve tone, politeness, interpersonal distance, and cultural nuance while isolating untrusted input.
 - **Structured Document Translation**
-  - Switch to **Document** mode in the workspace card to drag and drop or browse `.md`, `.txt`, `.docx`, `.pdf`, and `.srt` files (up to 10 MB) parsed client-side and translated in bounded chunks with real-time progress, cancellation, and session checkpoint resume for interrupted runs.
-  - Preserves YAML frontmatter and fenced code blocks in Markdown, subtitle indices and timecodes in `.srt`, Word XML styles/headings/tables/media in `.docx` (rebuilt directly as downloadable `.docx`), and inferred headings/paragraphs in `.pdf` (extracted on demand via `pdfjs-dist` and exported as structured `.md`).
+  - Client-side parsing and bounded chunk streaming for `.md`, `.txt`, `.docx`, `.pdf`, and `.srt` files (up to 10 MB) in **Document** mode, with live progress, cancellation, session checkpoint resume for interrupted runs, and one-click transfer into the text workspace for follow-up Q&A.
+  - Preserves YAML frontmatter and fenced code blocks in Markdown, subtitle indices and timecodes in `.srt`, Word XML styles/headings/tables/media in `.docx` (rebuilt as downloadable `.docx`), and inferred headings/paragraphs in `.pdf` (extracted on demand via `pdfjs-dist` and exported as structured `.md`).
 - **Back-Translation Verification**
-  - Streams an auxiliary translation of the generated output back into the original language directly inside the translation card without modifying saved history.
-  - Infers a default target language from source-text script when `auto` detection is active and allows switching the back-translation target language on demand.
+  - Streams an auxiliary back-translation of the translated output inline inside the translation card for quick verification.
+  - Infers the default target language from source-text script when `auto` detection is active and lets you switch the target language on demand.
 - **Tone & Style Adaptation**
-  - Switch between presets (`Standard`, `Casual`, `Polite`, `Business`, `Concise`, `Native`) or supply free-form style instructions (up to 1,000 characters) to re-translate with one click.
+  - Combines tone presets (`Standard`, `Casual`, `Polite`, `Business`, `Concise`, `Native`) with optional free-form style instructions (up to 1,000 characters).
+  - Displays an unapplied-settings notice whenever the model, languages, tone, or custom instructions change on an existing text or document result so you can re-translate on demand (or press `Enter` in the instruction field).
 - **Markdown Save & AI Formatting**
-  - Open the save modal from any completed translation to format output via streaming AI templates (`document`, `summary_bullets`, `bilingual`, `notes`) with optional custom formatting instructions (up to 1,000 characters) or export directly in `translation`, `bilingual`, or `detailed` layouts.
-  - Switch between live Markdown preview (blocking `<img>` elements to prevent external image data exfiltration) and raw Markdown editing, customize the suggested `.md` filename, copy to clipboard, or download as a `.md` file.
-  - Download individual Q&A assistant responses directly as `.md` files.
+  - Formats completed translations via streaming AI templates (`document`, `summary_bullets`, `bilingual`, `notes`) with optional formatting instructions (up to 1,000 characters), or exports directly in `translation`, `bilingual`, or `detailed` layouts.
+  - Switches between sanitized live Markdown preview and raw Markdown editing, customizes the `.md` filename, copies to clipboard, or downloads as `.md`. Individual Q&A assistant responses also support direct `.md` download.
 - **Scoped Follow-up Q&A Chat & Inline Selection Actions**
-  - Ask follow-up questions directly below the translation while preserving context (source text, translated output, selected tone, and up to the latest 12 context messages).
-  - Highlight any phrase in the translated output to open a floating toolbar with one-click actions to request alternative phrasings, explain nuance, or prefill a scoped Q&A question referencing that excerpt.
-  - Enforces a translation-only scope policy and prompt-injection defense in the system prompt, plus input limits (`1,000`-character questions, `8,000`-character past messages) and optional per-provider completion caps (`qa_max_tokens`, falling back to `max_tokens`).
-  - Supports Markdown formatting (including tables) and streaming responses.
+  - Answers follow-up questions below the translation using the source text, translated output, tone, custom instruction, and up to the latest 12 conversation messages wrapped in a nonced data block.
+  - Highlighting any phrase in the translated output opens a floating toolbar with quick actions to request alternative phrasings, explain nuance, or prefill a scoped Q&A question.
+  - Enforces a translation-only scope policy, input bounds (`1,000`-character questions, `8,000`-character past messages, `24,000`-character combined history budget), optional per-provider completion caps (`qa_max_tokens`, defaulting to `max_tokens`), and streaming Markdown rendering.
 - **Browser Text-to-Speech (TTS)**
-  - Reads source text, translated output, and back-translations aloud using the browser Web Speech API (`speechSynthesis`) with automatic BCP 47 language resolution, local-voice preference, and sentence-boundary chunking for long text. Controls hide automatically in unsupported browsers.
+  - Reads source text, translated output, and back-translations aloud via the browser Web Speech API (`speechSynthesis`) with BCP 47 language resolution, local-voice preference, and sentence-boundary chunking.
 - **Reasoning Model Support**
-  - Separates `reasoning_content` / `reasoning` deltas as well as `<think>...</think>` / `<thought>...</thought>` blocks (including prefilled templates emitting only a closing tag) from the output text and renders them in a collapsible disclosure panel.
-  - Supports per-model `reasoning_effort` and provider-specific `extra_body` request fields in `providers.json`, so reasoning-capable models can be tuned individually without changing the provider defaults.
+  - Separates `reasoning_content` / `reasoning` deltas and `<think>...</think>` / `<thought>...</thought>` blocks (including templates emitting only a closing tag) into a collapsible disclosure panel.
+  - Supports per-model and per-variant `reasoning_effort` and provider-specific `extra_body` fields in `providers.json`.
 - **Backend-Managed OpenAI-Compatible Providers**
-  - Provider endpoints (`base_url`), API keys, and custom HTTP headers are configured exclusively on the backend via `providers.json` (or `LLM_PROVIDERS_FILE` / `LLM_PROVIDERS_JSON`) and are never exposed to frontend clients.
-  - Changes to `providers.json` hot-reload automatically without restarting the server.
-  - Upstream HTTP `429` responses trigger a bounded per-provider/model cooldown (honouring `Retry-After` up to 300s) so a rate-limited model is skipped temporarily without blocking unrelated models on the same provider.
-  - Real upstream model IDs always stay on the backend; clients receive display names (`name` / nested `variants`) paired with opaque HMAC-derived IDs (`m_...`) keyed by `MODEL_ID_SECRET` (or an ephemeral random secret per process).
+  - Keeps provider endpoints (`base_url`), API keys, and custom HTTP headers exclusively on the backend via `providers.json` (or `LLM_PROVIDERS_FILE` / `LLM_PROVIDERS_JSON`), with automatic hot-reloading on file changes.
+  - Maps upstream model IDs to server-generated opaque IDs (`m_...`) derived with HMAC-SHA256 using `MODEL_ID_SECRET` (or a per-process random secret), paired with optional client-facing display names (`name` and nested `variants`).
+  - Applies bounded per-provider/model cooldowns after upstream HTTP `429` responses (honouring `Retry-After` up to 300 seconds) while keeping other models on the same provider available.
 - **Usage Telemetry & Structured Logging**
-  - Emits structured NDJSON (or `pretty`) logs with `X-Request-Id` correlation, request latency, time-to-first-token (TTFT), provider health events, and token counts while redacting secrets and omitting user text.
-  - Exposes optional in-memory metrics at `GET /api/metrics` (JSON or Prometheus exposition format via `?format=prometheus`) when `METRICS_ENABLED=true`, with optional Bearer token protection (`METRICS_AUTH_TOKEN`).
-- **Browser-Persisted History (IndexedDB), Private Mode & Export**
-  - Translation records, reasoning output, favorites, and attached Q&A conversations are stored locally in the browser via IndexedDB (synced across tabs and projected as lightweight summaries in the sidebar), with search, favorite filtering, restoration, and cleanup actions. The backend is stateless and requires no database.
-  - Toggle **Private Mode** from the header to keep new translations, Q&A exchanges, custom instructions, and document chunks strictly in memory without persisting them to browser storage.
-  - Export currently displayed history records (including attached Q&A transcripts) as `JSON`, `CSV` (UTF-8 BOM with spreadsheet formula-injection neutralization), or `Markdown`.
-- **Internationalized UI & Theming**
-  - Switch between English (`en`) and Japanese (`ja`) from the header (auto-detected from browser language and persisted in `localStorage`) and toggle light or dark mode with matching responsive washi-and-watercolor backdrop assets (`src/client/assets/`).
-  - Locale files reside in `src/client/i18n/locales/` (`en.json`, `ja.json`). Backend system and error responses are always in English, while Q&A prompts receive the active UI display language (`ui_lang`).
+  - Emits structured NDJSON or `pretty` logs with `X-Request-Id` correlation, request latency, time-to-first-token (TTFT), provider health events, and token counts, with secrets redacted and user text omitted.
+  - Exposes optional in-memory metrics at `GET /api/metrics` (JSON or Prometheus exposition format via `?format=prometheus`) when `METRICS_ENABLED=true`, with optional Bearer token authentication (`METRICS_AUTH_TOKEN`).
+- **Browser-Persisted History, Private Mode & Export**
+  - Stores translation records, reasoning output, favorites, and Q&A threads locally in IndexedDB (synced across tabs via `BroadcastChannel` and projected as lightweight sidebar summaries), with search, favorite filtering, restoration, and cleanup. Workspace preferences persist in `localStorage` under `tsutefumi_*` keys. The backend is stateless and needs no database.
+  - **Private Mode** (toggled from the header) keeps new translations, Q&A exchanges, custom instructions, and document runs strictly in memory.
+  - Exports displayed history records (including Q&A transcripts) as `JSON`, `CSV` (UTF-8 BOM with spreadsheet formula neutralization), or `Markdown`.
+- **Internationalized UI, Theming & Usage Notices**
+  - Supports English (`en`) and Japanese (`ja`) UI locales (`src/client/i18n/locales/`), auto-detected from browser language, plus light and dark themes with matching washi-and-watercolor backdrops (`src/client/assets/`).
+  - Backend system and error responses use English, while Q&A and Markdown formatting prompts receive the active UI display language (`ui_lang`).
+  - Provides a localized usage disclaimer modal accessible from the footer covering AI output accuracy, liability, input data handling, and usage responsibility.
 
 ## Tech Stack
 
@@ -87,7 +86,8 @@ cp providers.example.json providers.json
     "api_key": "",
     "models": [],
     "discover_models": true,
-    "is_default": true
+    "is_default": true,
+    "enabled": true
   },
   {
     "id": "private-llm",
@@ -102,16 +102,17 @@ cp providers.example.json providers.json
     "discover_models": false,
     "max_tokens": 4096,
     "qa_max_tokens": 2048,
-    "is_default": false
+    "is_default": false,
+    "enabled": true
   }
 ]
 ```
 
 Configuration notes:
 
-- Leave `models` empty with `"discover_models": true` to fetch models dynamically from the provider's `/v1/models` endpoint (or list specific entries in `models` alongside `"discover_models": true` to pin a default model or customize display names/variants while still discovering remaining models).
-- Specify an explicit `models` list with `"discover_models": false` to restrict frontend users to an approved set of models.
-- `models` entries may be strings or objects. Object entries accept an optional display `name`, `is_default: true`, per-model request settings (`reasoning_effort`, `extra_body`), and nested `variants`:
+- Leave `models` empty with `"discover_models": true` to discover models from the provider's `/v1/models` endpoint, or combine explicit entries in `models` with `"discover_models": true` to pin defaults and custom labels ahead of discovered models.
+- Specify an explicit `models` list with `"discover_models": false` to expose only approved models.
+- `models` entries accept a model ID string or an object with `id`, optional display `name`, `is_default: true`, per-model request settings (`reasoning_effort`, `extra_body`), and nested `variants`:
 
   ```json
   "models": [
@@ -128,7 +129,7 @@ Configuration notes:
     }
   ]
   ```
-- Use nested `variants` inside a model object to expose multiple reasoning-effort or `extra_body` presets for the same upstream model without repeating its `id`:
+- Use nested `variants` inside a model object to define multiple `reasoning_effort` or `extra_body` presets for one upstream model:
 
   ```json
   "discover_models": false,
@@ -143,12 +144,12 @@ Configuration notes:
     }
   ]
   ```
-- The same `is_default` key marks the default provider, model, or variant. If no provider is marked, the first enabled provider is used; if no model is marked, the first configured model (or first discovered model) is used.
-- Real upstream model IDs are always hidden behind stable server-generated opaque IDs (`m_...`); unnamed models display using their opaque ID.
+- Set `"is_default": true` on a provider, model, or variant to choose the default. When omitted, the first enabled provider and the first configured (or discovered) model are used.
+- Upstream model IDs are exposed to clients as server-generated opaque IDs (`m_...`); models without a display `name` show their opaque ID.
 - `temperature` is clamped to `0.0`–`2.0` (default `0.3`); `timeout_seconds` is clamped to `5`–`600` (default `120`).
-- Set `"enabled": false` to hide a provider entry temporarily.
+- Set `"enabled": false` to exclude a provider entry.
 
-See [docs/providers.md](./docs/providers.md) for the complete field reference, validation rules, request-setting precedence, and annotated examples. Override the config file path via `LLM_PROVIDERS_FILE` or pass a JSON array directly via `LLM_PROVIDERS_JSON`.
+See [docs/providers.md](./docs/providers.md) for the full field reference, validation rules, request-setting precedence, and annotated examples. Override the config file path via `LLM_PROVIDERS_FILE` or pass a JSON array via `LLM_PROVIDERS_JSON`.
 
 ## Environment Variables
 
@@ -159,42 +160,42 @@ Copy `.env.example` to `.env` if needed (`.env` is loaded automatically at serve
 | `HOST`                          | `127.0.0.1`                | Bind address for the HTTP server (container image sets `0.0.0.0` internally while `compose.yml` binds `127.0.0.1`)  |
 | `PORT`                          | `8000`                     | Listen port for `/` and `/api/*`                                                                                    |
 | `BASE_PATH`                     | _(empty)_                  | Optional URL subpath prefix (e.g. `/translate`) when a reverse proxy preserves the prefix                           |
-| `ALLOWED_HOSTS`                 | _(loopback when local)_    | Comma-separated allowed `Host` headers to mitigate DNS rebinding (`*` disables; loopback `/api/health` is exempt)   |
+| `ALLOWED_HOSTS`                 | _(loopback when local)_    | Comma-separated allowed `Host` headers for DNS rebinding defense (`*` disables; loopback `/api/health` is exempt)   |
 | `LLM_PROVIDERS_FILE`            | `./providers.json`         | Path to the JSON provider configuration file (hot-reloaded on change)                                               |
-| `LLM_PROVIDERS_JSON`            | _(empty)_                  | Inline JSON array taking precedence over `LLM_PROVIDERS_FILE` (cached; prefer mounted files/secrets in prod)        |
+| `LLM_PROVIDERS_JSON`            | _(empty)_                  | Inline JSON array taking precedence over `LLM_PROVIDERS_FILE` (cached; prefer mounted files or secrets in prod)     |
 | `MODEL_ID_SECRET`               | _(random per process)_     | Optional HMAC secret for stable opaque model IDs (`m_...`) across server restarts and multiple replicas             |
 | `STATIC_DIR`                    | `./dist/client`            | Path to the compiled frontend static assets directory                                                               |
 | `CORS_ALLOWED_ORIGINS`          | _(empty)_                  | Comma-separated allowed origins for `/api/*` when serving the frontend from a different origin                      |
 | `CORS_ALLOW_ALL_ORIGINS`        | `false`                    | Set `true` to allow all CORS origins on `/api/*`                                                                    |
-| `TRUST_PROXY`                   | `false`                    | Set `true` behind a trusted reverse proxy so per-IP limits read `X-Forwarded-For` / `X-Real-IP`                     |
-| `TRUST_PROXY_HOPS`              | `1`                        | Number of trusted reverse proxies in front of TsuteFumi (selects rightmost untrusted XFF IP)                        |
+| `TRUST_PROXY`                   | `false`                    | Set `true` behind a trusted reverse proxy so client IP detection reads `X-Forwarded-For` / `X-Real-IP`              |
+| `TRUST_PROXY_HOPS`              | `1`                        | Number of trusted reverse proxies in front of TsuteFumi (selects rightmost untrusted `X-Forwarded-For` IP)          |
 | `TRUSTED_PROXY_IPS`             | _(loopback + RFC1918/ULA)_ | Comma-separated proxy IPs/CIDRs permitted to supply `X-Forwarded-For` / `X-Forwarded-Proto` when `TRUST_PROXY=true` |
-| `TRUSTED_AUTH_USER_HEADER`      | _(empty)_                  | Optional trusted reverse-proxy identity header (e.g. `X-Forwarded-User`) for per-user rate-limit scoping and logs   |
-| `TRUSTED_AUTH_REQUIRED`         | `false`                    | Set `true` (with `TRUST_PROXY=true` & `TRUSTED_AUTH_USER_HEADER`) to reject unauthenticated `/api/*` with `401`     |
-| `RATE_LIMIT_WINDOW_SECONDS`     | `60`                       | Sliding window duration in seconds for per-IP API rate limiting (IPv6 clients are bucketed by `/64` prefix)         |
-| `RATE_LIMIT_MAX_REQUESTS`       | `60`                       | Maximum `/api/*` upstream requests per IP per window (`0` disables)                                                 |
+| `TRUSTED_AUTH_USER_HEADER`      | _(empty)_                  | Optional reverse-proxy identity header (e.g. `X-Forwarded-User`) for per-user rate/concurrency scoping and logs     |
+| `TRUSTED_AUTH_REQUIRED`         | `false`                    | Set `true` (with `TRUST_PROXY=true` and `TRUSTED_AUTH_USER_HEADER`) to reject unauthenticated `/api/*` with `401`   |
+| `RATE_LIMIT_WINDOW_SECONDS`     | `60`                       | Sliding window duration in seconds for API rate limiting (IPv6 clients are bucketed by `/64` prefix)                |
+| `RATE_LIMIT_MAX_REQUESTS`       | `60`                       | Maximum rate-limited `/api/*` requests per client key per window (`0` disables)                                     |
 | `MAX_CONCURRENT_STREAMS`        | `10`                       | Maximum active SSE streams across all clients (`0` disables)                                                        |
-| `MAX_CONCURRENT_STREAMS_PER_IP` | `3`                        | Maximum active SSE streams per client IP (`0` disables)                                                             |
+| `MAX_CONCURRENT_STREAMS_PER_IP` | `3`                        | Maximum active SSE streams per client key (`0` disables)                                                            |
 | `LOG_LEVEL`                     | `info`                     | Structured log verbosity (`debug`, `info`, `warn`, `error`, `silent`)                                               |
 | `LOG_FORMAT`                    | `json`                     | Structured log output format (`json` NDJSON or human-readable `pretty`)                                             |
-| `METRICS_ENABLED`               | `false`                    | Set `true` to expose `GET /api/metrics` (JSON and Prometheus formats)                                               |
+| `METRICS_ENABLED`               | `false`                    | Set `true` to enable `GET /api/metrics` (JSON and Prometheus formats)                                               |
 | `METRICS_AUTH_TOKEN`            | _(empty)_                  | Optional Bearer token required for `GET /api/metrics` when `METRICS_ENABLED=true`                                   |
 | `VITE_BACKEND_ORIGIN`           | `http://127.0.0.1:${PORT}` | Development-only Vite proxy target for `/api/*`                                                                     |
 
 ## API Overview
 
-All API endpoints are mounted under `/api`; unmatched `/api/*` paths return JSON `404`. All backend error and system messages are returned in English. `POST` endpoints enforce `Content-Type: application/json`, same-origin / `Sec-Fetch-Site` verification (unless CORS is explicitly configured), a `512 KB` request body limit, per-IP rate limiting, and concurrent stream caps.
+All API endpoints are mounted under `/api` (or `<BASE_PATH>/api`). Unmatched paths return JSON `404`, unsupported HTTP methods return JSON `405` with an `Allow` header, and backend error messages use English. `POST` endpoints enforce `Content-Type: application/json`, same-origin / `Sec-Fetch-Site` verification (unless CORS is configured), a `512 KB` request body limit, per-client rate limiting, and concurrent stream caps; `GET /api/providers/:providerId/models` also enforces same-origin verification and rate limiting.
 
-| Method & Path                           | Description                                                                                                                    |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /api/health`                       | Health check (`{"status": "ok"}`)                                                                                              |
-| `GET /api/metrics`                      | Telemetry metrics in JSON or Prometheus (`?format=prometheus`) format when `METRICS_ENABLED=true`                              |
-| `GET /api/meta`                         | Supported languages, tone presets, and default English Q&A suggestions                                                         |
-| `GET /api/providers`                    | Read-only public provider metadata (`base_url`, `api_key`, and `extra_headers` are never exposed)                              |
-| `GET /api/providers/:providerId/models` | Static and/or upstream-discovered models for a provider                                                                        |
-| `POST /api/translate/stream`            | Server-Sent Events (`text/event-stream`) streaming translation endpoint                                                        |
-| `POST /api/qa/stream`                   | Server-Sent Events (`text/event-stream`) scoped follow-up Q&A endpoint (accepts optional `ui_lang`)                            |
-| `POST /api/format/stream`               | Server-Sent Events (`text/event-stream`) AI Markdown formatting endpoint (`document`, `summary_bullets`, `bilingual`, `notes`) |
+| Method & Path                           | Description                                                                                                                               |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/health`                       | Health check (`{"status": "ok"}`, or `503` `{"status": "shutting_down"}` during shutdown draining)                                        |
+| `GET /api/metrics`                      | In-memory telemetry in JSON or Prometheus (`?format=prometheus`) format when `METRICS_ENABLED=true`                                       |
+| `GET /api/meta`                         | Supported languages, tone presets, and default English Q&A suggestions                                                                    |
+| `GET /api/providers`                    | Public provider metadata (display names and opaque model IDs)                                                                             |
+| `GET /api/providers/:providerId/models` | Configured and/or upstream-discovered models for a provider                                                                               |
+| `POST /api/translate/stream`            | Server-Sent Events (`text/event-stream`) streaming translation endpoint                                                                   |
+| `POST /api/qa/stream`                   | Server-Sent Events (`text/event-stream`) scoped follow-up Q&A endpoint (accepts optional `ui_lang`)                                       |
+| `POST /api/format/stream`               | Server-Sent Events (`text/event-stream`) AI Markdown formatting endpoint (`document`, `summary_bullets`, `bilingual`, `notes`, `ui_lang`) |
 
 ## Local Development
 
@@ -221,11 +222,11 @@ node --inspect --watch src/server/index.ts
 
 In production, a single Node.js 26 process serves compiled frontend assets (`dist/client/`) at `/` and the backend API at `/api/*` on the same hostname and port (`PORT`, default `8000`), requiring only `dist/` and `providers.json`.
 
-See [docs/deployment.md](./docs/deployment.md) for full production setup instructions, including:
+See [docs/deployment.md](./docs/deployment.md) for production setup instructions, including:
 
 - Direct Node.js deployment and `systemd` service configuration
 - Docker / Podman container deployment (`Dockerfile` and `compose.yml`)
-- HTTPS reverse proxy configuration for Caddy, Nginx, and Apache HTTP Server (`httpd`) with SSE streaming support
+- HTTPS reverse proxy configuration for Caddy, Nginx, and Apache HTTP Server (`httpd`) with SSE streaming and subdirectory support
 
 ## Testing, Linting & Formatting
 
