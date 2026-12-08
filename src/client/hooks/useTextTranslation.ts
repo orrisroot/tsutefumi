@@ -17,6 +17,10 @@ import {
   shouldScheduleAutoTranslate,
 } from "../utils/autoTranslate";
 import { createStreamAccumulator } from "../utils/streamAccumulator";
+import {
+  normalizeTonePreset,
+  type TranslationSettingsSnapshot,
+} from "../utils/translationSettings";
 
 export interface UseTextTranslationParams {
   workspaceMode: WorkspaceMode;
@@ -32,6 +36,7 @@ export interface UseTextTranslationParams {
   onSetTranslatedText: (text: string) => void;
   onSetReasoningText: (text: string) => void;
   onSetCurrentHistory: (record: TranslationHistoryRecord | null) => void;
+  onSetAppliedSettings: (snapshot: TranslationSettingsSnapshot | null) => void;
   onSetQaMessages: (messages: QAMessage[]) => void;
   onResetBackTranslation: () => void;
   onResetQaState: (nextMessages?: QAMessage[]) => void;
@@ -59,6 +64,7 @@ export function useTextTranslation({
   onSetTranslatedText,
   onSetReasoningText,
   onSetCurrentHistory,
+  onSetAppliedSettings,
   onSetQaMessages,
   onResetBackTranslation,
   onResetQaState,
@@ -109,9 +115,13 @@ export function useTextTranslation({
         return;
       }
 
-      const toneToUse = options?.tone ?? selectedTone;
+      const toneToUse = normalizeTonePreset(options?.tone ?? selectedTone);
       const instructionToUse = options?.customInstruction ?? customInstruction;
       const prevTranslation = options?.usePreviousTranslation ? translatedText : "";
+      const requestedProviderId = activeProvider.id;
+      const requestedModelId = selectedModel || activeProvider.default_model || "";
+      const requestedSourceLang = sourceLang;
+      const requestedTargetLang = targetLang;
 
       lastAutoTranslatedSigRef.current = buildAutoTranslateSignature({
         sourceLang,
@@ -129,6 +139,7 @@ export function useTextTranslation({
       setTranslateError(null);
       onSetTranslatedText("");
       onSetReasoningText("");
+      onSetAppliedSettings(null);
 
       const shouldReuseHistory =
         !options?.saveAsNew &&
@@ -191,6 +202,15 @@ export function useTextTranslation({
           const result: TranslateStreamResult = completedResult;
           onSetTranslatedText(result.translated_text);
           onSetReasoningText(result.reasoning_text);
+          onSetAppliedSettings({
+            providerId: result.provider_id || requestedProviderId,
+            modelId: requestedModelId || undefined,
+            modelName: result.model_name,
+            sourceLang: requestedSourceLang,
+            targetLang: requestedTargetLang,
+            tone: toneToUse,
+            customInstruction: instructionToUse,
+          });
           try {
             const saved = await historyStore.upsertTranslation({
               existingId: reuseHistoryId,
@@ -243,6 +263,7 @@ export function useTextTranslation({
       onSetTranslatedText,
       onSetReasoningText,
       onSetCurrentHistory,
+      onSetAppliedSettings,
       onSetQaMessages,
       onResetBackTranslation,
       onResetQaState,

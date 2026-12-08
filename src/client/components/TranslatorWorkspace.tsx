@@ -5,9 +5,11 @@ import {
   Copy,
   Download,
   FileText,
+  Info,
   Languages,
   Loader2,
   MessageSquareText,
+  RotateCcw,
   Sparkles,
   Square,
   Star,
@@ -25,6 +27,7 @@ import type {
   DocumentTranslationProgress,
   ParsedDocument,
 } from "../utils/documents";
+import { formatStaleSettingItems, type StaleSettingKey } from "../utils/translationSettings";
 import { BackTranslationPanel } from "./BackTranslationPanel";
 import { DocumentWorkspace } from "./DocumentWorkspace";
 import { InlineSelectionToolbar } from "./InlineSelectionToolbar";
@@ -53,6 +56,7 @@ export interface WorkspaceTranslationProps {
   isFavorite: boolean;
   hasHistory: boolean;
   activeModelLabel: string;
+  staleSettings: StaleSettingKey[];
   error: string | null;
   onSourceTextChange: (text: string) => void;
   onClearSource: () => void;
@@ -73,7 +77,7 @@ export interface WorkspaceStyleProps {
   customInstruction: string;
   onSelectTone: (toneId: string) => void;
   onCustomInstructionChange: (val: string) => void;
-  onApplyCustomInstruction: () => void;
+  onSubmitCustomInstruction: () => void;
 }
 
 export interface WorkspaceBackTranslationProps {
@@ -97,6 +101,7 @@ export interface WorkspaceDocumentProps {
   isTranslating: boolean;
   progress: DocumentTranslationProgress | null;
   output: DocumentTranslationOutput | null;
+  staleSettings: StaleSettingKey[];
   error: string | null;
   onSelectFile: (file: File) => void;
   onClear: () => void;
@@ -213,6 +218,23 @@ export function TranslatorWorkspace({
   };
 
   const busy = translation.isStreaming || doc.isTranslating;
+  const hasStaleTextSettings =
+    Boolean(translation.translatedText) &&
+    !translation.isStreaming &&
+    translation.staleSettings.length > 0;
+  const staleTextSettingItems = hasStaleTextSettings
+    ? formatStaleSettingItems(
+        translation.staleSettings,
+        {
+          model: w.staleSettingModel,
+          sourceLang: w.staleSettingSourceLang,
+          targetLang: w.staleSettingTargetLang,
+          tone: w.staleSettingTone,
+          customInstruction: w.staleSettingCustomInstruction,
+        },
+        w.staleSettingsSeparator,
+      )
+    : "";
 
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-200/75 bg-white/60 shadow-sm backdrop-blur-xs dark:border-slate-800/80 dark:bg-slate-900/60">
@@ -385,6 +407,7 @@ export function TranslatorWorkspace({
           isTranslating={doc.isTranslating}
           progress={doc.progress}
           output={doc.output}
+          staleSettings={doc.staleSettings}
           translateError={doc.error}
           onSelectFile={doc.onSelectFile}
           onClearDocument={doc.onClear}
@@ -545,6 +568,31 @@ export function TranslatorWorkspace({
             {/* Right: Target Translation Pane */}
             <div className="@container flex min-h-[220px] flex-col bg-slate-50/30 p-3.5 md:min-h-[clamp(240px,46dvh,340px)] dark:bg-slate-950/25">
               <div ref={translatedAreaRef} className="relative flex-1">
+                {hasStaleTextSettings && (
+                  <div
+                    role="status"
+                    className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200/90 bg-amber-50/80 px-2.5 py-1.5 text-xs text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/35 dark:text-amber-200"
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <Info className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                      <span>
+                        {interpolate(w.staleSettingsNotice, {
+                          items: staleTextSettingItems,
+                        })}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={translation.onTranslate}
+                      disabled={!translation.sourceText.trim()}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-300/90 bg-white/90 px-2 py-0.5 text-[11px] font-semibold text-amber-800 transition-colors hover:bg-amber-100/80 disabled:opacity-45 dark:border-amber-700/80 dark:bg-amber-950/70 dark:text-amber-200 dark:hover:bg-amber-900/70"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>{w.retranslateWithChanges}</span>
+                    </button>
+                  </div>
+                )}
+
                 {/* Thinking model reasoning disclosure (cleanly separated from translation body) */}
                 <ThinkingDisclosure
                   reasoning={translation.reasoningText}
@@ -792,11 +840,8 @@ export function TranslatorWorkspace({
         customInstruction={style.customInstruction}
         onSelectTone={style.onSelectTone}
         onCustomInstructionChange={style.onCustomInstructionChange}
-        onApplyCustomInstruction={style.onApplyCustomInstruction}
+        onSubmitCustomInstruction={style.onSubmitCustomInstruction}
         disabled={busy}
-        hasTranslation={
-          workspaceMode === "text" ? Boolean(translation.translatedText) : Boolean(doc.output)
-        }
       />
     </section>
   );

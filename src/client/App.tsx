@@ -33,6 +33,11 @@ import {
   saveTonePreference,
   saveWorkspaceModePreference,
 } from "./utils/preferences";
+import {
+  getStaleTranslationSettings,
+  normalizeTonePreset,
+  type TranslationSettingsSnapshot,
+} from "./utils/translationSettings";
 
 export function App() {
   const { messages, localizeLanguage, localizeTone } = useI18n();
@@ -96,6 +101,8 @@ export function App() {
   );
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [currentHistory, setCurrentHistory] = useState<TranslationHistoryRecord | null>(null);
+  const [textAppliedSettings, setTextAppliedSettings] =
+    useState<TranslationSettingsSnapshot | null>(null);
 
   const qaPanelRef = useRef<QAPanelHandle | null>(null);
   const currentHistoryIdRef = useRef<string | null>(null);
@@ -170,6 +177,7 @@ export function App() {
     isTranslatingDoc,
     docProgress,
     docOutput,
+    docAppliedSettings,
     docError,
     selectDocumentFile,
     clearDocument,
@@ -178,6 +186,7 @@ export function App() {
   } = useDocumentTranslation({
     activeProvider,
     selectedModel,
+    selectedModelDisplayName,
     sourceLang,
     targetLang,
     selectedTone,
@@ -239,46 +248,71 @@ export function App() {
     onSetTranslatedText: setTranslatedText,
     onSetReasoningText: setReasoningText,
     onSetCurrentHistory: setCurrentHistory,
+    onSetAppliedSettings: setTextAppliedSettings,
     onSetQaMessages: setQaMessages,
     onResetBackTranslation: resetBackTranslation,
     onResetQaState: resetQaState,
     onRefreshHistories: refreshHistoriesSync,
   });
 
+  const currentModelId = selectedModel || activeProvider?.default_model || "";
+
+  const currentTranslationSettings = useMemo<TranslationSettingsSnapshot>(
+    () => ({
+      providerId: activeProvider?.id ?? "",
+      modelId: currentModelId || undefined,
+      modelName: selectedModelDisplayName,
+      sourceLang,
+      targetLang,
+      tone: normalizeTonePreset(selectedTone),
+      customInstruction,
+    }),
+    [
+      activeProvider?.id,
+      currentModelId,
+      selectedModelDisplayName,
+      sourceLang,
+      targetLang,
+      selectedTone,
+      customInstruction,
+    ],
+  );
+
+  const textStaleSettings = useMemo(
+    () =>
+      translatedText && !isTranslating && !isAutoTranslatePending
+        ? getStaleTranslationSettings(textAppliedSettings, currentTranslationSettings)
+        : [],
+    [
+      translatedText,
+      isTranslating,
+      isAutoTranslatePending,
+      textAppliedSettings,
+      currentTranslationSettings,
+    ],
+  );
+
+  const docStaleSettings = useMemo(
+    () =>
+      docOutput && !isTranslatingDoc
+        ? getStaleTranslationSettings(docAppliedSettings, currentTranslationSettings)
+        : [],
+    [docOutput, isTranslatingDoc, docAppliedSettings, currentTranslationSettings],
+  );
+
   const handleSelectTone = (toneId: string) => {
-    setSelectedTone(toneId);
-    if (workspaceMode === "text" && sourceText.trim() && translatedText.trim() && !isTranslating) {
-      void executeTranslation({
-        tone: toneId,
-        customInstruction,
-        usePreviousTranslation: true,
-      });
-    }
+    setSelectedTone(normalizeTonePreset(toneId));
   };
 
-  const handleApplyCustomInstruction = () => {
+  const handleSubmitCustomInstruction = () => {
     if (workspaceMode === "document") {
       if (!parsedDoc || isTranslatingDoc) return;
-      const nextTone =
-        customInstruction.trim() && selectedTone === "standard" ? "custom" : selectedTone;
-      if (nextTone !== selectedTone) {
-        setSelectedTone(nextTone);
-      }
-      void translateDocument(nextTone, customInstruction);
+      void translateDocument();
       return;
     }
 
     if (!sourceText.trim() || isTranslating) return;
-    const nextTone =
-      customInstruction.trim() && selectedTone === "standard" ? "custom" : selectedTone;
-    if (nextTone !== selectedTone) {
-      setSelectedTone(nextTone);
-    }
-    void executeTranslation({
-      tone: nextTone,
-      customInstruction,
-      usePreviousTranslation: Boolean(translatedText.trim()),
-    });
+    void executeTranslation({ usePreviousTranslation: false });
   };
 
   const handleSendDocumentToTextWorkspace = async () => {
@@ -286,6 +320,12 @@ export function App() {
     resetBackTranslation();
     const nextSource = parsedDoc.sourcePreview.slice(0, MAX_SOURCE_TEXT_CHARS);
     const nextTranslated = docOutput.previewText;
+    const transferredSettings: TranslationSettingsSnapshot =
+      docAppliedSettings ?? currentTranslationSettings;
+    const transferredProviderName =
+      providers.find((p) => p.id === transferredSettings.providerId)?.name ??
+      activeProvider?.name ??
+      "";
     markAutoTranslated({
       sourceLang,
       targetLang,
@@ -294,22 +334,23 @@ export function App() {
     setSourceText(nextSource);
     setTranslatedText(nextTranslated);
     setReasoningText("");
+    setTextAppliedSettings(transferredSettings);
     setTranslateError(null);
     setQaError(null);
 
     try {
       const saved = await historyStore.upsertTranslation({
         saveAsNew: true,
-        provider_id: activeProvider?.id ?? "",
-        provider_name: activeProvider?.name ?? "",
-        model_name: selectedModelDisplayName,
-        source_lang: sourceLang,
-        target_lang: targetLang,
+        provider_id: transferredSettings.providerId,
+        provider_name: transferredProviderName,
+        model_name: transferredSettings.modelName,
+        source_lang: transferredSettings.sourceLang,
+        target_lang: transferredSettings.targetLang,
         source_text: nextSource,
         translated_text: nextTranslated,
         reasoning_text: "",
-        tone: selectedTone,
-        custom_instruction: customInstruction,
+        tone: transferredSettings.tone,
+        custom_instruction: transferredSettings.customInstruction,
       });
       setCurrentHistory(saved);
       setQaMessages(saved.qa_messages);
@@ -339,6 +380,7 @@ export function App() {
       setTranslatedText("");
       setReasoningText("");
       setCurrentHistory(null);
+      setTextAppliedSettings(null);
       resetQaState([]);
     }
   };
@@ -354,6 +396,7 @@ export function App() {
     setCustomInstruction("");
     setTranslateError(null);
     setCurrentHistory(null);
+    setTextAppliedSettings(null);
     resetQaState([]);
   };
 
@@ -374,6 +417,7 @@ export function App() {
         targetLang: detail.target_lang,
         sourceText: detail.source_text,
       });
+      const normalizedTone = normalizeTonePreset(detail.tone);
       setCurrentHistory(detail);
       setWorkspaceMode("text");
       setSourceLang(detail.source_lang);
@@ -381,8 +425,16 @@ export function App() {
       setSourceText(detail.source_text);
       setTranslatedText(detail.translated_text);
       setReasoningText(detail.reasoning_text || "");
-      setSelectedTone(detail.tone || "standard");
+      setSelectedTone(normalizedTone);
       setCustomInstruction(detail.custom_instruction || "");
+      setTextAppliedSettings({
+        providerId: detail.provider_id,
+        modelName: detail.model_name,
+        sourceLang: detail.source_lang,
+        targetLang: detail.target_lang,
+        tone: normalizedTone,
+        customInstruction: detail.custom_instruction || "",
+      });
       resetQaState(detail.qa_messages || []);
       if (window.innerWidth < 1024) {
         setSidebarOpen(false);
@@ -602,6 +654,7 @@ export function App() {
                   isFavorite: Boolean(currentHistory?.is_favorite),
                   hasHistory: currentHistory !== null,
                   activeModelLabel,
+                  staleSettings: textStaleSettings,
                   error: translateError,
                   onSourceTextChange: setSourceText,
                   onClearSource: handleNewTranslation,
@@ -625,7 +678,7 @@ export function App() {
                   customInstruction,
                   onSelectTone: handleSelectTone,
                   onCustomInstructionChange: setCustomInstruction,
-                  onApplyCustomInstruction: handleApplyCustomInstruction,
+                  onSubmitCustomInstruction: handleSubmitCustomInstruction,
                 }}
                 backTranslation={{
                   open: backTranslateOpen,
@@ -647,6 +700,7 @@ export function App() {
                   isTranslating: isTranslatingDoc,
                   progress: docProgress,
                   output: docOutput,
+                  staleSettings: docStaleSettings,
                   error: docError,
                   onSelectFile: (file) => void selectDocumentFile(file),
                   onClear: clearDocument,

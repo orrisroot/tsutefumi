@@ -85,7 +85,15 @@
     "selectionAlternativesPrompt": "Suggest 3 alternative phrasings for \"{excerpt}\" in this translation, comparing their nuances and formality.",
     "selectionExplainPrompt": "Explain why \"{excerpt}\" was chosen in this translation, including its nuance and how it maps to the source text.",
     "selectionAskPrefix": "Regarding \"{excerpt}\" in the translation: ",
-    "selectionHint": "Tip: highlight a phrase in the translation for alternatives or nuance Q&A."
+    "selectionHint": "Tip: highlight a phrase in the translation for alternatives or nuance Q&A.",
+    "staleSettingsNotice": "Unapplied setting changes ({items})",
+    "staleSettingsSeparator": ", ",
+    "staleSettingModel": "Model",
+    "staleSettingSourceLang": "Source language",
+    "staleSettingTargetLang": "Target language",
+    "staleSettingTone": "Tone",
+    "staleSettingCustomInstruction": "Additional instruction",
+    "retranslateWithChanges": "Retranslate"
   },
   "document": {
     "dropTitle": "Drop a document here or click to browse",
@@ -118,11 +126,8 @@
   },
   "toneBar": {
     "label": "Tone",
-    "customPlaceholder": "Custom instruction (e.g., softer for senior clients, concise bullet points)",
-    "clearCustomAria": "Clear custom instruction",
-    "retranslate": "Retranslate",
-    "apply": "Apply",
-    "retranslateHint": " (Click a tone to retranslate the current text in that style)"
+    "customPlaceholder": "Additional instruction (e.g., softer for senior clients, concise bullet points)",
+    "clearCustomAria": "Clear additional instruction"
   },
   "thinking": {
     "inProgress": "Model is thinking...",

@@ -11,9 +11,15 @@ import {
   translateParsedDocument,
 } from "../utils/documents";
 
+import {
+  normalizeTonePreset,
+  type TranslationSettingsSnapshot,
+} from "../utils/translationSettings";
+
 export interface UseDocumentTranslationParams {
   activeProvider: LLMProvider | null;
   selectedModel: string;
+  selectedModelDisplayName: string;
   sourceLang: string;
   targetLang: string;
   selectedTone: string;
@@ -46,6 +52,7 @@ export function buildChunkCustomInstruction(
 export function useDocumentTranslation({
   activeProvider,
   selectedModel,
+  selectedModelDisplayName,
   sourceLang,
   targetLang,
   selectedTone,
@@ -61,6 +68,9 @@ export function useDocumentTranslation({
   const [isTranslatingDoc, setIsTranslatingDoc] = useState(false);
   const [docProgress, setDocProgress] = useState<DocumentTranslationProgress | null>(null);
   const [docOutput, setDocOutput] = useState<DocumentTranslationOutput | null>(null);
+  const [docAppliedSettings, setDocAppliedSettings] = useState<TranslationSettingsSnapshot | null>(
+    null,
+  );
   const [docError, setDocError] = useState<string | null>(null);
 
   const docAbortRef = useRef<AbortController | null>(null);
@@ -82,6 +92,7 @@ export function useDocumentTranslation({
     setDocParseError(null);
     setDocError(null);
     setDocOutput(null);
+    setDocAppliedSettings(null);
     setDocProgress(null);
 
     try {
@@ -110,6 +121,7 @@ export function useDocumentTranslation({
     setDocParseError(null);
     setDocError(null);
     setDocOutput(null);
+    setDocAppliedSettings(null);
     setDocProgress(null);
     setIsTranslatingDoc(false);
   }, []);
@@ -126,8 +138,19 @@ export function useDocumentTranslation({
         return;
       }
 
-      const toneToUse = overrideTone ?? selectedTone;
+      const toneToUse = normalizeTonePreset(overrideTone ?? selectedTone);
       const baseInstruction = (overrideInstruction ?? customInstruction).trim();
+      const requestedModelId = selectedModel || activeProvider.default_model || "";
+      const requestedSnapshot: TranslationSettingsSnapshot = {
+        providerId: activeProvider.id,
+        modelId: requestedModelId || undefined,
+        modelName: selectedModelDisplayName || requestedModelId,
+        sourceLang,
+        targetLang,
+        tone: toneToUse,
+        customInstruction: baseInstruction,
+      };
+      let resolvedModelName = requestedSnapshot.modelName;
 
       docAbortRef.current?.abort();
       const controller = new AbortController();
@@ -136,6 +159,7 @@ export function useDocumentTranslation({
       setIsTranslatingDoc(true);
       setDocError(null);
       setDocOutput(null);
+      setDocAppliedSettings(null);
 
       try {
         const result = await translateParsedDocument({
@@ -181,6 +205,9 @@ export function useDocumentTranslation({
                     break;
                   case "done":
                     finalContent = event.result.translated_text;
+                    if (event.result.model_name) {
+                      resolvedModelName = event.result.model_name;
+                    }
                     break;
                   case "error":
                     streamErr = event.message;
@@ -199,6 +226,10 @@ export function useDocumentTranslation({
 
         if (!controller.signal.aborted) {
           setDocOutput(result);
+          setDocAppliedSettings({
+            ...requestedSnapshot,
+            modelName: resolvedModelName || requestedSnapshot.modelName,
+          });
         }
       } catch (err) {
         if (
@@ -225,6 +256,7 @@ export function useDocumentTranslation({
       customInstruction,
       targetLang,
       selectedModel,
+      selectedModelDisplayName,
       sourceLang,
     ],
   );
@@ -236,6 +268,7 @@ export function useDocumentTranslation({
     isTranslatingDoc,
     docProgress,
     docOutput,
+    docAppliedSettings,
     docError,
     selectDocumentFile,
     clearDocument,

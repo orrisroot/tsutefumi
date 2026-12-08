@@ -8,10 +8,11 @@ import {
   MAX_CUSTOM_INSTRUCTION_CHARS,
   SOURCE_LANGUAGES,
   TARGET_LANGUAGES,
-  VALID_TONES,
+  TONE_PRESETS,
 } from "../../shared/constants.ts";
 import type { WorkspaceMode } from "../components/TranslatorWorkspace";
 import { safeGetStorageItem, safeRemoveStorageItem, safeSetStorageItem } from "./safeStorage";
+import { normalizeTonePreset } from "./translationSettings";
 
 export const STORAGE_KEYS = {
   theme: "tsutefumi_theme",
@@ -30,6 +31,7 @@ export const STORAGE_KEYS = {
 const DESKTOP_SIDEBAR_BREAKPOINT_PX = 1024;
 const VALID_SOURCE_LANG_CODES = new Set(SOURCE_LANGUAGES.map((lang) => lang.code));
 const VALID_TARGET_LANG_CODES = new Set(TARGET_LANGUAGES.map((lang) => lang.code));
+const PRESET_TONE_IDS = new Set(TONE_PRESETS.map((tone) => tone.id));
 
 export function providerModelStorageKey(providerId: string): string {
   return `${STORAGE_KEYS.modelPrefix}${providerId}`;
@@ -108,12 +110,11 @@ export function saveTargetLangPreference(lang: string): void {
 }
 
 export function loadTonePreference(): string {
-  const saved = safeGetStorageItem(STORAGE_KEYS.tone);
-  return saved && VALID_TONES.has(saved) ? saved : "standard";
+  return normalizeTonePreset(safeGetStorageItem(STORAGE_KEYS.tone));
 }
 
 export function saveTonePreference(tone: string): void {
-  if (VALID_TONES.has(tone)) {
+  if (PRESET_TONE_IDS.has(tone)) {
     safeSetStorageItem(STORAGE_KEYS.tone, tone);
   }
 }

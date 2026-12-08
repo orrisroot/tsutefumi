@@ -6,6 +6,7 @@ import {
   Download,
   FileText,
   FileUp,
+  Info,
   Loader2,
   MessageSquareText,
   RotateCcw,
@@ -25,6 +26,7 @@ import {
   type ParsedDocument,
   triggerDocumentDownload,
 } from "../utils/documents";
+import { formatStaleSettingItems, type StaleSettingKey } from "../utils/translationSettings";
 
 interface DocumentWorkspaceProps {
   doc: ParsedDocument | null;
@@ -33,6 +35,7 @@ interface DocumentWorkspaceProps {
   isTranslating: boolean;
   progress: DocumentTranslationProgress | null;
   output: DocumentTranslationOutput | null;
+  staleSettings: StaleSettingKey[];
   translateError: string | null;
   onSelectFile: (file: File) => void;
   onClearDocument: () => void;
@@ -50,6 +53,7 @@ export function DocumentWorkspace({
   isTranslating,
   progress,
   output,
+  staleSettings,
   translateError,
   onSelectFile,
   onClearDocument,
@@ -59,6 +63,21 @@ export function DocumentWorkspace({
 }: DocumentWorkspaceProps) {
   const { messages, formatNumber } = useI18n();
   const d = messages.document;
+  const w = messages.workspace;
+  const hasStaleSettings = Boolean(output) && !isTranslating && staleSettings.length > 0;
+  const staleSettingItems = hasStaleSettings
+    ? formatStaleSettingItems(
+        staleSettings,
+        {
+          model: w.staleSettingModel,
+          sourceLang: w.staleSettingSourceLang,
+          targetLang: w.staleSettingTargetLang,
+          tone: w.staleSettingTone,
+          customInstruction: w.staleSettingCustomInstruction,
+        },
+        w.staleSettingsSeparator,
+      )
+    : "";
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -278,7 +297,11 @@ export function DocumentWorkspace({
                   <button
                     type="button"
                     onClick={onTranslateDocument}
-                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                    className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                      hasStaleSettings
+                        ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100/80 dark:border-amber-700/80 dark:bg-amber-950/50 dark:text-amber-200 dark:hover:bg-amber-900/50"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                    }`}
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     <span>{d.retranslateButton}</span>
@@ -337,6 +360,21 @@ export function DocumentWorkspace({
                   style={{ width: `${output ? 100 : progressPercent}%` }}
                 />
               </div>
+            </div>
+          )}
+
+          {/* Unapplied setting changes notice */}
+          {hasStaleSettings && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-200/90 bg-amber-50/80 px-3 py-1.5 text-xs text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/35 dark:text-amber-200"
+            >
+              <Info className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>
+                {interpolate(w.staleSettingsNotice, {
+                  items: staleSettingItems,
+                })}
+              </span>
             </div>
           )}
 

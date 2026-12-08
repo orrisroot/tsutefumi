@@ -85,7 +85,15 @@
     "selectionAlternativesPrompt": "訳文の「{excerpt}」について、ニュアンスや丁寧さの異なる言い換え案を3つ提案してください。",
     "selectionExplainPrompt": "訳文で「{excerpt}」という表現を選んだ理由やニュアンス、原文との対応を解説してください。",
     "selectionAskPrefix": "訳文の「{excerpt}」について：",
-    "selectionHint": "ヒント：訳文の一部をドラッグ選択すると、言い換え案やニュアンスをすぐ質問できます。"
+    "selectionHint": "ヒント：訳文の一部をドラッグ選択すると、言い換え案やニュアンスをすぐ質問できます。",
+    "staleSettingsNotice": "未反映の設定変更があります（{items}）",
+    "staleSettingsSeparator": "・",
+    "staleSettingModel": "モデル",
+    "staleSettingSourceLang": "原文言語",
+    "staleSettingTargetLang": "出力言語",
+    "staleSettingTone": "トーン",
+    "staleSettingCustomInstruction": "追加指示",
+    "retranslateWithChanges": "再翻訳"
   },
   "document": {
     "dropTitle": "ここにドキュメントをドロップ、またはクリックして選択",
@@ -118,11 +126,8 @@
   },
   "toneBar": {
     "label": "トーン調整",
-    "customPlaceholder": "自由指示（例：目上の取引先向けに柔らかく、大阪弁で）",
-    "clearCustomAria": "カスタム指示をクリア",
-    "retranslate": "再翻訳",
-    "apply": "適用",
-    "retranslateHint": "（ボタンをクリックすると現在の原文をそのトーンで再翻訳します）"
+    "customPlaceholder": "追加指示（例：目上の取引先向けに柔らかく、大阪弁で）",
+    "clearCustomAria": "追加指示をクリア"
   },
   "thinking": {
     "inProgress": "モデルが思考中...",
