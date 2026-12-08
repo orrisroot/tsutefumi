@@ -607,7 +607,6 @@ export function App() {
                   onClearSource: handleNewTranslation,
                   onTranslate: () => void executeTranslation({ usePreviousTranslation: false }),
                   onStopTranslate: stopTranslate,
-                  onRetranslate: () => void executeTranslation({ usePreviousTranslation: false }),
                   onToggleAutoTranslate: toggleAutoTranslate,
                   onSourceCompositionChange: setIsSourceComposing,
                   onToggleFavorite: () => {

@@ -8,7 +8,6 @@ import {
   Languages,
   Loader2,
   MessageSquareText,
-  RotateCcw,
   Sparkles,
   Square,
   Star,
@@ -59,7 +58,6 @@ export interface WorkspaceTranslationProps {
   onClearSource: () => void;
   onTranslate: () => void;
   onStopTranslate: () => void;
-  onRetranslate: () => void;
   onToggleAutoTranslate: () => void;
   onSourceCompositionChange: (composing: boolean) => void;
   onToggleFavorite: () => void;
@@ -711,28 +709,18 @@ export function TranslatorWorkspace({
                         className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors ${
                           backTranslation.open
                             ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
-                            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                         }`}
                       >
                         <ArrowLeftRight className="h-3.5 w-3.5" />
-                        <span className="hidden @[490px]:inline">{w.backTranslateButton}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={translation.onRetranslate}
-                        title={w.retranslateTitle}
-                        aria-label={w.retranslateTitle}
-                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        <span className="hidden @[490px]:inline">{w.retranslate}</span>
+                        <span className="hidden @[460px]:inline">{w.backTranslateButton}</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={translation.onFocusQA}
-                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-teal-200 bg-teal-50/80 px-2 text-xs font-medium text-teal-700 transition-colors hover:bg-teal-100 dark:border-teal-800/80 dark:bg-teal-950/50 dark:text-teal-300 dark:hover:bg-teal-900/50"
+                        title={w.qaButtonTitle}
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                       >
                         <MessageSquareText className="h-3.5 w-3.5" />
                         <span>{w.qaButton}</span>
@@ -742,7 +730,7 @@ export function TranslatorWorkspace({
                         type="button"
                         onClick={translation.onOpenSaveModal}
                         title={w.saveButtonTitle}
-                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50/80 px-2 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-800/80 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                       >
                         <Download className="h-3.5 w-3.5" />
                         <span>{w.saveButton}</span>
@@ -751,7 +739,8 @@ export function TranslatorWorkspace({
                       <button
                         type="button"
                         onClick={handleCopy}
-                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                        title={w.copyTranslationTitle}
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                       >
                         {copied ? (
                           <>
