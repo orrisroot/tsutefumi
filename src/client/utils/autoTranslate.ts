@@ -2,7 +2,6 @@ import { STORAGE_KEYS } from "./preferences";
 import { safeGetStorageItem, safeSetStorageItem } from "./safeStorage";
 
 export const AUTO_TRANSLATE_DEBOUNCE_MS = 700;
-export const STORAGE_AUTO_TRANSLATE_KEY = STORAGE_KEYS.autoTranslate;
 
 export interface AutoTranslateSignatureInput {
   sourceLang: string;
@@ -47,9 +46,9 @@ export function shouldScheduleAutoTranslate(input: AutoTranslateEligibilityInput
 }
 
 export function loadAutoTranslatePreference(): boolean {
-  return safeGetStorageItem(STORAGE_AUTO_TRANSLATE_KEY) === "true";
+  return safeGetStorageItem(STORAGE_KEYS.autoTranslate) === "true";
 }
 
 export function saveAutoTranslatePreference(enabled: boolean): void {
-  safeSetStorageItem(STORAGE_AUTO_TRANSLATE_KEY, enabled ? "true" : "false");
+  safeSetStorageItem(STORAGE_KEYS.autoTranslate, enabled ? "true" : "false");
 }

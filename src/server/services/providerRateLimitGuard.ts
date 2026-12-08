@@ -11,8 +11,6 @@
 import type { CooldownBlock, CooldownStore } from "../stores/interfaces.ts";
 import type { ProviderConfig } from "./providerRegistry.ts";
 
-export type RateLimitBlock = CooldownBlock;
-
 export interface ProviderRateLimitGuardOptions {
   /** Injectable clock (milliseconds since epoch) for tests. */
   now?: () => number;
@@ -62,7 +60,7 @@ export class ProviderRateLimitGuard implements CooldownStore {
   }
 
   /** Return the active block for a provider (and optional model scope), or null when available. */
-  check(provider: ProviderConfig, scope?: string): RateLimitBlock | null {
+  check(provider: ProviderConfig, scope?: string): CooldownBlock | null {
     const key = scopeKey(provider, scope);
     const block = this.blocks.get(key);
     if (!block) {
@@ -92,7 +90,7 @@ export class ProviderRateLimitGuard implements CooldownStore {
     retryAfterSeconds?: number | null,
     reason = DEFAULT_REASON,
     scope?: string,
-  ): RateLimitBlock | null {
+  ): CooldownBlock | null {
     const requested =
       typeof retryAfterSeconds === "number" && retryAfterSeconds > 0
         ? retryAfterSeconds

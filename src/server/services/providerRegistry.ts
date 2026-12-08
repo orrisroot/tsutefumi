@@ -311,23 +311,6 @@ function parseExtraBody(rawExtraBody: unknown): Record<string, unknown> | undefi
 }
 
 /**
- * Flag configuration that still uses the removed `default` key instead of
- * `is_default`. The value is ignored so a single spelling governs defaults.
- */
-function warnUnsupportedDefaultKey(
-  record: Record<string, unknown>,
-  label: string,
-  logger?: StructuredLogger,
-): void {
-  if ("default" in record) {
-    emitConfigWarn(
-      logger,
-      `${label} uses "default"; use "is_default" instead (the "default" flag is ignored).`,
-    );
-  }
-}
-
-/**
  * Read a boolean configuration flag.
  *
  * Only literal JSON booleans are honoured; any other value (for example the
@@ -501,11 +484,6 @@ function parseConfiguredModels(
     const rawModelName = sanitizeDisplayName(record.name);
     const modelName = rawModelName === realModelId ? "" : rawModelName;
     const modelSettings = parseModelSettings(record);
-    warnUnsupportedDefaultKey(
-      record,
-      `Provider ${JSON.stringify(providerId)}: model ${JSON.stringify(realModelId)}`,
-      logger,
-    );
     const modelIsDefault = parseBooleanFlag(
       record,
       "is_default",
@@ -577,7 +555,6 @@ function parseConfiguredModels(
           firstVariantPublicId = publicModelId;
         }
         const variantLabelForLog = `Provider ${JSON.stringify(providerId)}: variant ${JSON.stringify(displayName)}`;
-        warnUnsupportedDefaultKey(variantRecord, variantLabelForLog, logger);
         if (
           parseBooleanFlag(variantRecord, "is_default", false, variantLabelForLog, logger) &&
           !childDefaultPublicId
@@ -1056,16 +1033,10 @@ export async function getProviderAsync(
   return selectProviderFromList(await loadProvidersAsync(options), providerId);
 }
 
-export type DiscoveredModelsLookup = ReadonlySet<string> | ReadonlyMap<string, string>;
-
-function isReadonlyMap(value: DiscoveredModelsLookup): value is ReadonlyMap<string, string> {
-  return value instanceof Map || "get" in value;
-}
-
 export function resolveModelForProvider(
   provider: ProviderConfig,
   requestedModel = "",
-  discoveredModels?: DiscoveredModelsLookup | null,
+  discoveredModels?: ReadonlyMap<string, string> | null,
 ): ResolvedProviderModel {
   const requested = (requestedModel || "").trim();
   const publicToVariant = new Map<string, ProviderModelVariant>();
@@ -1078,38 +1049,15 @@ export function resolveModelForProvider(
     variant = publicToVariant.get(requested) ?? null;
 
     if (!variant && discoveredModels) {
-      if (isReadonlyMap(discoveredModels)) {
-        // Fast O(1) lookup from precomputed publicModelId -> realModelId map
-        const realId = discoveredModels.get(requested);
-        if (realId) {
-          variant = {
-            realModelId: realId,
-            publicModelId: requested,
-            displayName: requested,
-            modelDisplayName: requested,
-            settings: {},
-          };
-        }
-      } else {
-        const configuredRealModels = new Set(
-          provider.modelVariants.map((item) => item.realModelId),
-        );
-        for (const realId of discoveredModels) {
-          if (!realId || configuredRealModels.has(realId)) {
-            continue;
-          }
-          const publicModelId = toPublicModelId(provider, realId);
-          if (publicModelId === requested) {
-            variant = {
-              realModelId: realId,
-              publicModelId,
-              displayName: publicModelId,
-              modelDisplayName: publicModelId,
-              settings: {},
-            };
-            break;
-          }
-        }
+      const realId = discoveredModels.get(requested);
+      if (realId) {
+        variant = {
+          realModelId: realId,
+          publicModelId: requested,
+          displayName: requested,
+          modelDisplayName: requested,
+          settings: {},
+        };
       }
     }
   } else {
@@ -1143,7 +1091,7 @@ export function resolveProviderAndModel(
   options: ProviderRegistryOptions,
   providerId?: string | null,
   requestedModel = "",
-  discoveredModels?: DiscoveredModelsLookup | null,
+  discoveredModels?: ReadonlyMap<string, string> | null,
 ): ResolvedProviderModel {
   const pid = (providerId ?? "").trim() || null;
   const provider = getProvider(options, pid);
@@ -1163,7 +1111,7 @@ export async function resolveProviderAndModelAsync(
   options: ProviderRegistryOptions,
   providerId?: string | null,
   requestedModel = "",
-  discoveredModels?: DiscoveredModelsLookup | null,
+  discoveredModels?: ReadonlyMap<string, string> | null,
 ): Promise<ResolvedProviderModel> {
   const pid = (providerId ?? "").trim() || null;
   const provider = await getProviderAsync(options, pid);

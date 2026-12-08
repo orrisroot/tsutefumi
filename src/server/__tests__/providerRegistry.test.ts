@@ -444,44 +444,6 @@ describe("providerRegistry", () => {
     }
   });
 
-  it("warns on the removed model/variant `default` key and ignores it", () => {
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const providers = parseProviderEntries([
-        {
-          id: "legacy-default",
-          name: "Legacy Default",
-          base_url: "https://llm.example/v1",
-          models: [
-            { id: "model-a", name: "First", default: true },
-            {
-              id: "model-b",
-              name: "Second",
-              variants: [
-                { name: "Fast", reasoning_effort: "low", default: true },
-                { name: "Deep", reasoning_effort: "high" },
-              ],
-            },
-          ],
-          discover_models: false,
-        },
-      ]);
-
-      const provider = providers[0];
-      expect(provider?.defaultModel).toBe("model-a");
-
-      const warnings = warnSpy.mock.calls.map(([message]) => String(message));
-      expect(warnings).toEqual(
-        expect.arrayContaining([
-          expect.stringContaining('use "is_default" instead'),
-          expect.stringContaining('"Second (Fast)" uses "default"'),
-        ]),
-      );
-    } finally {
-      warnSpy.mockRestore();
-    }
-  });
-
   it("only honours literal JSON booleans for config flags", () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {

@@ -255,16 +255,7 @@ export function isTrustedProxyRequest(
   return createIpMatcher(allowedProxies)(socketPeer.canonical);
 }
 
-export function getClientIp(
-  c: Context,
-  optionsOrTrustProxy: ClientIpOptions | boolean,
-  trustedProxyHopsArg = 1,
-): string {
-  const options: ClientIpOptions =
-    typeof optionsOrTrustProxy === "boolean"
-      ? { trustProxy: optionsOrTrustProxy, trustedProxyHops: trustedProxyHopsArg }
-      : optionsOrTrustProxy;
-
+export function getClientIp(c: Context, options: ClientIpOptions): string {
   const socketPeer = resolveSocketIp(c, options.socketIp);
   const trustedProxy = isTrustedProxyRequest(c, options);
 
@@ -568,9 +559,6 @@ export class SlidingWindowRateLimiter implements RateLimitStore {
     }
   }
 }
-
-/** Backwards-compatible alias for SlidingWindowRateLimiter. */
-export const FixedWindowRateLimiter = SlidingWindowRateLimiter;
 
 export class StreamConcurrencyLimiter implements ConcurrencyLimitStore {
   private readonly maxGlobal: number;
