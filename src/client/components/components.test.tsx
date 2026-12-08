@@ -5,6 +5,7 @@ import type { HistorySummaryRecord, LanguageOption, TonePreset } from "../types"
 import { parsePlainTextDocument } from "../utils/documents/plainTextDoc";
 import { DisclaimerModal } from "./DisclaimerModal";
 import { DocumentWorkspace } from "./DocumentWorkspace";
+import { Dropdown } from "./Dropdown";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Footer } from "./Footer";
 import { Header } from "./Header";
@@ -116,6 +117,26 @@ describe("React component rendering & security invariants", () => {
     const privateHtml = renderWithI18n(<Header {...baseProps} privateMode={true} />);
     expect(privateHtml).toContain('aria-pressed="true"');
     expect(privateHtml).toContain("Private");
+  });
+
+  it("renders the shared Dropdown trigger with menu semantics and selected label", () => {
+    const html = renderToStaticMarkup(
+      <Dropdown
+        options={[
+          { value: "text", label: "Text" },
+          { value: "document", label: "Document" },
+        ]}
+        value="document"
+        onChange={() => {}}
+        ariaLabel="Input mode"
+      />,
+    );
+
+    expect(html).toContain('aria-haspopup="menu"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('aria-label="Input mode: Document"');
+    expect(html).toContain("Document");
+    expect(html).not.toContain('role="menu"');
   });
 
   it("renders lightweight HistorySummaryRecord items, Private Mode banner, and memory-fallback notice in HistorySidebar", () => {

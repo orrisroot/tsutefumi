@@ -2,6 +2,7 @@ import { EyeOff, Globe, History, Moon, Sun } from "lucide-react";
 import { memo } from "react";
 import { type Locale, SUPPORTED_LOCALES, useI18n } from "../i18n";
 import type { LLMProvider, ModelInfo } from "../types";
+import { Dropdown } from "./Dropdown";
 import { ProviderModelSelector } from "./ProviderModelSelector";
 
 export interface HeaderProps {
@@ -108,21 +109,19 @@ export const Header = memo(function Header({
             {privateMode && <span className="hidden sm:inline">{h.privateModeBadge}</span>}
           </button>
 
-          <div className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-slate-600 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700">
-            <Globe className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
-            <select
-              aria-label={h.languageSwitcherAria}
-              value={locale}
-              onChange={(e) => setLocale(e.target.value as Locale)}
-              className="cursor-pointer bg-transparent text-xs font-medium text-slate-700 focus:outline-none dark:text-slate-200"
-            >
-              {SUPPORTED_LOCALES.map((item) => (
-                <option key={item.code} value={item.code} className="bg-white dark:bg-slate-800">
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          <Dropdown
+            variant="boxed"
+            size="sm"
+            options={SUPPORTED_LOCALES.map((item) => ({
+              value: item.code,
+              label: item.label,
+            }))}
+            value={locale}
+            onChange={(next) => setLocale(next as Locale)}
+            ariaLabel={h.languageSwitcherAria}
+            leadingIcon={Globe}
+            align="end"
+          />
 
           <button
             type="button"

@@ -30,6 +30,7 @@ import type {
 import { formatStaleSettingItems, type StaleSettingKey } from "../utils/translationSettings";
 import { BackTranslationPanel } from "./BackTranslationPanel";
 import { DocumentWorkspace } from "./DocumentWorkspace";
+import { Dropdown } from "./Dropdown";
 import { InlineSelectionToolbar } from "./InlineSelectionToolbar";
 import { ThinkingDisclosure } from "./ThinkingDisclosure";
 import { ToneBar } from "./ToneBar";
@@ -244,58 +245,44 @@ export function TranslatorWorkspace({
     <section className="overflow-hidden rounded-2xl border border-slate-200/75 bg-white/80 shadow-sm backdrop-blur-xs dark:border-slate-800/80 dark:bg-slate-900/80">
       {/* Unified Mode & Language Bar */}
       <div className="@container border-b border-slate-200/70 bg-slate-50/35 dark:border-slate-800/80 dark:bg-slate-900/35">
-        <div className="flex flex-col gap-2 px-3 py-2 @3xl:flex-row @3xl:items-center @3xl:justify-between @6xl:grid @6xl:grid-cols-[1fr_auto_1fr]">
-          {/* Left: Mode switcher + Source language */}
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-            <div
-              role="tablist"
-              aria-label={w.modeSwitcherAria}
-              className="inline-flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-200/85 bg-slate-200/65 p-0.5 dark:border-slate-700/80 dark:bg-slate-800/90"
-            >
-              <button
-                type="button"
-                role="tab"
-                disabled={busy}
-                aria-selected={workspaceMode === "text"}
-                onClick={() => onWorkspaceModeChange("text")}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
-                  workspaceMode === "text"
-                    ? "bg-white text-emerald-700 shadow-2xs dark:bg-slate-900 dark:text-emerald-300"
-                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
-                }`}
-              >
-                <Languages className="h-3.5 w-3.5" />
-                <span>{w.modeText}</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                disabled={busy}
-                aria-selected={workspaceMode === "document"}
-                onClick={() => onWorkspaceModeChange("document")}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
-                  workspaceMode === "document"
-                    ? "bg-white text-emerald-700 shadow-2xs dark:bg-slate-900 dark:text-emerald-300"
-                    : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
-                }`}
-              >
-                <FileText className="h-3.5 w-3.5" />
-                <span>{w.modeDocument}</span>
-              </button>
-            </div>
+        <div className="flex flex-col gap-2 px-3 py-2 @[660px]:grid @[660px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] @[660px]:items-center @[660px]:gap-x-2">
+          {/* Left: Mode selector + Source language */}
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+            <Dropdown
+              options={[
+                { value: "text", label: w.modeText, icon: Languages },
+                { value: "document", label: w.modeDocument, icon: FileText },
+              ]}
+              value={workspaceMode}
+              onChange={(next) => onWorkspaceModeChange(next as WorkspaceMode)}
+              ariaLabel={w.modeSwitcherAria}
+              disabled={busy}
+              className="shrink-0"
+            />
 
             <span
               aria-hidden="true"
               className="hidden h-4 w-px shrink-0 bg-slate-200/90 @lg:inline-block dark:bg-slate-700"
             />
 
-            <div className="flex flex-wrap items-center gap-1">
+            <Dropdown
+              options={languages.sourceOptions.map((lang) => ({
+                value: lang.code,
+                label: lang.label,
+              }))}
+              value={languages.sourceLang}
+              onChange={languages.onSourceChange}
+              ariaLabel={w.sourceLanguageAria}
+              className="max-w-[160px] shrink-0 @[1056px]:hidden"
+            />
+
+            <div className="hidden min-w-0 flex-wrap items-center gap-1 @[1056px]:flex">
               {quickSourceLangs.map((lang) => (
                 <button
                   key={lang.code}
                   type="button"
                   onClick={() => languages.onSourceChange(lang.code)}
-                  className={`rounded-lg px-2 py-1 text-xs font-medium transition-colors ${
+                  className={`rounded-lg px-1.5 py-1 text-xs font-medium transition-colors ${
                     languages.sourceLang === lang.code
                       ? "bg-white text-emerald-700 shadow-2xs ring-1 ring-slate-200 dark:bg-slate-800 dark:text-emerald-300 dark:ring-slate-700"
                       : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
@@ -305,35 +292,21 @@ export function TranslatorWorkspace({
                 </button>
               ))}
               {extraSourceLangs.length > 0 && (
-                <select
-                  aria-label={w.moreSourceLanguagesAria}
+                <Dropdown
+                  options={extraSourceLangs.map((lang) => ({
+                    value: lang.code,
+                    label: lang.label,
+                  }))}
                   value={
                     extraSourceLangs.some((l) => l.code === languages.sourceLang)
                       ? languages.sourceLang
                       : ""
                   }
-                  onChange={(e) => {
-                    if (e.target.value) languages.onSourceChange(e.target.value);
-                  }}
-                  className={`max-w-[140px] rounded-lg px-2 py-1 text-xs font-medium focus:outline-none ${
-                    extraSourceLangs.some((l) => l.code === languages.sourceLang)
-                      ? "bg-white text-emerald-700 shadow-2xs ring-1 ring-slate-200 dark:bg-slate-800 dark:text-emerald-300 dark:ring-slate-700"
-                      : "bg-transparent text-slate-500 hover:bg-slate-200/50 dark:text-slate-400 dark:hover:bg-slate-800"
-                  }`}
-                >
-                  <option value="" className="bg-white dark:bg-slate-800">
-                    {w.moreOption}
-                  </option>
-                  {extraSourceLangs.map((lang) => (
-                    <option
-                      key={lang.code}
-                      value={lang.code}
-                      className="bg-white dark:bg-slate-800"
-                    >
-                      {lang.label}
-                    </option>
-                  ))}
-                </select>
+                  onChange={languages.onSourceChange}
+                  ariaLabel={w.moreSourceLanguagesAria}
+                  placeholder={w.moreOption}
+                  className="max-w-[160px]"
+                />
               )}
             </div>
           </div>
@@ -352,48 +325,53 @@ export function TranslatorWorkspace({
           </div>
 
           {/* Right: Target language (+ active model badge in document mode on wide screens) */}
-          <div className="flex flex-wrap items-center gap-1 @3xl:justify-end">
-            {quickTargetLangs.map((lang) => (
-              <button
-                key={lang.code}
-                type="button"
-                onClick={() => languages.onTargetChange(lang.code)}
-                className={`rounded-lg px-2 py-1 text-xs font-medium transition-colors ${
-                  languages.targetLang === lang.code
-                    ? "bg-white text-emerald-700 shadow-2xs ring-1 ring-slate-200 dark:bg-slate-800 dark:text-emerald-300 dark:ring-slate-700"
-                    : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                }`}
-              >
-                {lang.label}
-              </button>
-            ))}
-            {extraTargetLangs.length > 0 && (
-              <select
-                aria-label={w.moreTargetLanguagesAria}
-                value={
-                  extraTargetLangs.some((l) => l.code === languages.targetLang)
-                    ? languages.targetLang
-                    : ""
-                }
-                onChange={(e) => {
-                  if (e.target.value) languages.onTargetChange(e.target.value);
-                }}
-                className={`max-w-[140px] rounded-lg px-2 py-1 text-xs font-medium focus:outline-none ${
-                  extraTargetLangs.some((l) => l.code === languages.targetLang)
-                    ? "bg-white text-emerald-700 shadow-2xs ring-1 ring-slate-200 dark:bg-slate-800 dark:text-emerald-300 dark:ring-slate-700"
-                    : "bg-transparent text-slate-500 hover:bg-slate-200/50 dark:text-slate-400 dark:hover:bg-slate-800"
-                }`}
-              >
-                <option value="" className="bg-white dark:bg-slate-800">
-                  {w.moreOption}
-                </option>
-                {extraTargetLangs.map((lang) => (
-                  <option key={lang.code} value={lang.code} className="bg-white dark:bg-slate-800">
-                    {lang.label}
-                  </option>
-                ))}
-              </select>
-            )}
+          <div className="flex min-w-0 flex-wrap items-center gap-1 @[660px]:justify-end">
+            <Dropdown
+              options={languages.targetOptions.map((lang) => ({
+                value: lang.code,
+                label: lang.label,
+              }))}
+              value={languages.targetLang}
+              onChange={languages.onTargetChange}
+              ariaLabel={w.targetLanguageAria}
+              align="end"
+              className="max-w-[160px] shrink-0 @[1056px]:hidden"
+            />
+
+            <div className="hidden min-w-0 flex-wrap items-center gap-1 @[1056px]:flex">
+              {quickTargetLangs.map((lang) => (
+                <button
+                  key={lang.code}
+                  type="button"
+                  onClick={() => languages.onTargetChange(lang.code)}
+                  className={`rounded-lg px-1.5 py-1 text-xs font-medium transition-colors ${
+                    languages.targetLang === lang.code
+                      ? "bg-white text-emerald-700 shadow-2xs ring-1 ring-slate-200 dark:bg-slate-800 dark:text-emerald-300 dark:ring-slate-700"
+                      : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                  }`}
+                >
+                  {lang.label}
+                </button>
+              ))}
+              {extraTargetLangs.length > 0 && (
+                <Dropdown
+                  options={extraTargetLangs.map((lang) => ({
+                    value: lang.code,
+                    label: lang.label,
+                  }))}
+                  value={
+                    extraTargetLangs.some((l) => l.code === languages.targetLang)
+                      ? languages.targetLang
+                      : ""
+                  }
+                  onChange={languages.onTargetChange}
+                  ariaLabel={w.moreTargetLanguagesAria}
+                  placeholder={w.moreOption}
+                  align="end"
+                  className="max-w-[160px]"
+                />
+              )}
+            </div>
             {translation.activeModelLabel && workspaceMode === "document" && (
               <span className="ml-1 hidden max-w-[180px] truncate rounded bg-slate-200/60 px-1.5 py-0.5 text-[10px] text-slate-600 @6xl:inline-block dark:bg-slate-800 dark:text-slate-400">
                 {translation.activeModelLabel}

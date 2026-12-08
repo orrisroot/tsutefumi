@@ -1,6 +1,7 @@
 import { Cpu, RefreshCw, Server } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { LLMProvider, ModelInfo } from "../types";
+import { Dropdown } from "./Dropdown";
 
 export interface ProviderModelSelectorProps {
   variant: "desktop" | "mobile";
@@ -38,46 +39,55 @@ export function ProviderModelSelector({
       ? [{ id: selectedModel, name: selectedModel, owned_by: "" }, ...availableModels]
       : availableModels;
 
+  const providerOptions = providers.map((provider) => ({
+    value: provider.id,
+    label: provider.name,
+  }));
+  const modelItems = modelOptions.map((model) => ({
+    value: model.id,
+    label: model.name || model.id,
+  }));
+
   if (variant === "mobile") {
     return (
       <div className="flex flex-col gap-1.5 rounded-xl border border-slate-200/75 bg-white/65 p-2.5 text-xs backdrop-blur-xs sm:flex-row sm:items-center sm:gap-2 md:hidden dark:border-slate-800/80 dark:bg-slate-900/65">
-        <div className="flex items-center gap-2 sm:min-w-0 sm:flex-1">
-          <Server className="h-3.5 w-3.5 shrink-0 text-teal-600 dark:text-teal-400" />
-          <select
-            aria-label={messages.app.mobileSelectProviderAria}
+        <div className="sm:min-w-0 sm:flex-1">
+          <Dropdown
+            variant="boxed"
+            size="sm"
+            options={providerOptions}
             value={activeProvider.id}
-            onChange={(e) => onSelectProvider(e.target.value)}
-            className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-          >
-            {providers.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+            onChange={onSelectProvider}
+            ariaLabel={messages.app.mobileSelectProviderAria}
+            leadingIcon={Server}
+            iconClassName="text-teal-600 dark:text-teal-400"
+            menuWidth="trigger"
+            className="w-full"
+          />
         </div>
 
         <div className="flex items-center gap-2 sm:min-w-0 sm:flex-1">
-          <Cpu className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-          {modelOptions.length > 0 ? (
-            <select
-              aria-label={messages.app.mobileSelectModelAria}
-              value={selectedModel}
-              onChange={(e) => onSelectModel(e.target.value)}
-              className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            >
-              {!selectedModel && <option value="">{h.selectModelPlaceholder}</option>}
-              {modelOptions.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name || m.id}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <span className="flex-1 text-slate-400">
-              {loadingModels ? h.loadingModels : messages.app.noAvailableModels}
-            </span>
-          )}
+          <div className="min-w-0 flex-1">
+            {modelOptions.length > 0 ? (
+              <Dropdown
+                variant="boxed"
+                size="sm"
+                options={modelItems}
+                value={selectedModel}
+                onChange={onSelectModel}
+                ariaLabel={messages.app.mobileSelectModelAria}
+                leadingIcon={Cpu}
+                iconClassName="text-emerald-600 dark:text-emerald-400"
+                placeholder={h.selectModelPlaceholder}
+                menuWidth="trigger"
+                className="w-full"
+              />
+            ) : (
+              <span className="text-slate-400">
+                {loadingModels ? h.loadingModels : messages.app.noAvailableModels}
+              </span>
+            )}
+          </div>
 
           {activeProvider.discover_models && (
             <button
@@ -97,47 +107,33 @@ export function ProviderModelSelector({
 
   return (
     <div className="hidden items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/90 px-2 py-1 md:flex dark:border-slate-700 dark:bg-slate-800/80">
-      <div
-        className="flex items-center gap-1.5"
+      <Dropdown
+        variant="ghost"
+        options={providerOptions}
+        value={activeProvider.id}
+        onChange={onSelectProvider}
+        ariaLabel={h.selectProviderAria}
+        leadingIcon={Server}
+        iconClassName="text-teal-600 dark:text-teal-400"
         title={activeProvider.description || activeProvider.name}
-      >
-        <Server className="h-3.5 w-3.5 shrink-0 text-teal-600 dark:text-teal-400" />
-        <select
-          aria-label={h.selectProviderAria}
-          value={activeProvider.id}
-          onChange={(e) => onSelectProvider(e.target.value)}
-          className="max-w-[180px] cursor-pointer bg-transparent text-xs font-semibold text-slate-800 focus:outline-none dark:text-slate-100"
-        >
-          {providers.map((p) => (
-            <option key={p.id} value={p.id} className="bg-white dark:bg-slate-800">
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </div>
+        className="max-w-[180px]"
+      />
 
       <span className="h-4 w-px bg-slate-200 dark:bg-slate-700" />
 
-      <div className="flex items-center gap-1.5">
-        <Cpu className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+      <div className="flex items-center gap-1">
         {modelOptions.length > 0 ? (
-          <select
-            aria-label={h.selectModelAria}
+          <Dropdown
+            variant="ghost"
+            options={modelItems}
             value={selectedModel}
-            onChange={(e) => onSelectModel(e.target.value)}
-            className="max-w-[230px] cursor-pointer bg-transparent text-xs text-slate-700 focus:outline-none dark:text-slate-200"
-          >
-            {!selectedModel && (
-              <option value="" className="bg-white dark:bg-slate-800">
-                {h.selectModelPlaceholder}
-              </option>
-            )}
-            {modelOptions.map((m) => (
-              <option key={m.id} value={m.id} className="bg-white dark:bg-slate-800">
-                {m.name || m.id}
-              </option>
-            ))}
-          </select>
+            onChange={onSelectModel}
+            ariaLabel={h.selectModelAria}
+            leadingIcon={Cpu}
+            iconClassName="text-emerald-600 dark:text-emerald-400"
+            placeholder={h.selectModelPlaceholder}
+            className="max-w-[230px]"
+          />
         ) : (
           <span className="px-1 text-xs text-slate-400">
             {loadingModels ? h.loadingModels : h.noModels}

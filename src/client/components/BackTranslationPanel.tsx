@@ -12,6 +12,7 @@ import {
 import { useState } from "react";
 import { useI18n } from "../i18n";
 import type { LanguageOption } from "../types";
+import { Dropdown } from "./Dropdown";
 import { ThinkingDisclosure } from "./ThinkingDisclosure";
 
 export interface BackTranslationPanelProps {
@@ -75,19 +76,19 @@ export function BackTranslationPanel({
             <span aria-hidden="true" className="text-slate-400">
               →
             </span>
-            <select
-              aria-label={w.backTranslateTargetAria}
+            <Dropdown
+              variant="bare"
+              size="none"
+              options={targetLanguages.map((lang) => ({
+                value: lang.code,
+                label: lang.label,
+              }))}
               value={backTranslateLang}
+              onChange={onChangeLang}
+              ariaLabel={w.backTranslateTargetAria}
               disabled={isBackTranslating}
-              onChange={(e) => onChangeLang(e.target.value)}
-              className="cursor-pointer bg-transparent font-semibold text-emerald-700 focus:outline-none disabled:opacity-50 dark:text-emerald-300"
-            >
-              {targetLanguages.map((lang) => (
-                <option key={lang.code} value={lang.code} className="bg-white dark:bg-slate-800">
-                  {lang.label}
-                </option>
-              ))}
-            </select>
+              className="px-0.5 py-0 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+            />
           </div>
 
           {!isBackTranslating && ttsSupported && backTranslatedText && (
