@@ -73,12 +73,6 @@ cp providers.example.json providers.json
     "api_key": "",
     "models": [],
     "discover_models": true,
-    "temperature": 0.3,
-    "max_tokens": null,
-    "qa_max_tokens": null,
-    "timeout_seconds": 120,
-    "rate_limit_cooldown_seconds": 60,
-    "extra_headers": {},
     "is_default": true
   },
   {
@@ -87,14 +81,13 @@ cp providers.example.json providers.json
     "description": "Authenticated server with a curated model allowlist",
     "base_url": "http://192.168.1.100:8000/v1",
     "api_key": "sk-replace-with-your-api-key",
-    "models": ["qwen3-32b", "gemma-3-27b-it"],
+    "models": [
+      { "id": "qwen3-32b", "name": "Standard", "is_default": true },
+      { "id": "gemma-3-27b-it", "name": "Fast" }
+    ],
     "discover_models": false,
-    "temperature": 0.3,
     "max_tokens": 4096,
     "qa_max_tokens": 2048,
-    "timeout_seconds": 120,
-    "rate_limit_cooldown_seconds": 60,
-    "extra_headers": {},
     "is_default": false
   }
 ]
@@ -104,7 +97,7 @@ Configuration notes:
 
 - Leave `models` empty with `"discover_models": true` to fetch models dynamically from the provider's `/v1/models` endpoint (or list specific entries in `models` alongside `"discover_models": true` to pin a default model or customize display names/variants while still discovering remaining models).
 - Specify an explicit `models` list with `"discover_models": false` to restrict frontend users to an approved set of models.
-- `models` entries may be strings or objects. Object entries accept an optional display `name`, `default: true`, per-model request settings (`reasoning_effort`, `extra_body`), and nested `variants`:
+- `models` entries may be strings or objects. Object entries accept an optional display `name`, `is_default: true`, per-model request settings (`reasoning_effort`, `extra_body`), and nested `variants`:
 
   ```json
   "models": [
@@ -113,7 +106,7 @@ Configuration notes:
       "id": "gemma-3-27b-it",
       "name": "Standard",
       "reasoning_effort": "low",
-      "default": true
+      "is_default": true
     },
     {
       "id": "qwen3-8b",
@@ -121,8 +114,6 @@ Configuration notes:
     }
   ]
   ```
-
-  `name` sets the client-facing display name. Real upstream model IDs are always hidden behind stable server-generated opaque IDs (`m_...`) and direct requests using real IDs are rejected; unnamed models (including models discovered via `/v1/models`) display using their opaque ID. `reasoning_effort` is sent as the top-level `reasoning_effort` field (string or number). `extra_body` is merged into the chat completion request for provider-specific options; `model`, `messages`, `temperature`, `stream`, `max_tokens`, and `reasoning_effort` cannot be overridden through `extra_body`. These settings apply only when that model or variant is selected and are never exposed via `/api/providers`.
 - Use nested `variants` inside a model object to expose multiple reasoning-effort or `extra_body` presets for the same upstream model without repeating its `id`:
 
   ```json
@@ -132,19 +123,18 @@ Configuration notes:
       "id": "qwen4-35b-a3b",
       "name": "Standard",
       "variants": [
-        { "name": "Fast", "reasoning_effort": "low", "default": true },
+        { "name": "Fast", "reasoning_effort": "low", "is_default": true },
         { "name": "Deep", "reasoning_effort": "high" }
       ]
     }
   ]
   ```
-
-  Variants appear in the model selector as combined labels (for example `Standard (Fast)` and `Standard (Deep)`) with opaque client IDs. Parent model `extra_body` and `reasoning_effort` are inherited by child variants and can be overridden per variant (set `"reasoning_effort": null` on a variant to clear an inherited effort). Mark any model or variant with `"default": true` to make it the default selection; if omitted, the first configured entry in `models` is used (or the first discovered model when `models` is empty).
+- The same `is_default` key marks the default provider, model, or variant. If no provider is marked, the first enabled provider is used; if no model is marked, the first configured model (or first discovered model) is used.
+- Real upstream model IDs are always hidden behind stable server-generated opaque IDs (`m_...`); unnamed models display using their opaque ID.
 - `temperature` is clamped to `0.0`–`2.0` (default `0.3`); `timeout_seconds` is clamped to `5`–`600` (default `120`).
-- `rate_limit_cooldown_seconds` controls how long a rate-limited model/discovery endpoint is skipped after an upstream `429` response (default `60`, clamped to `0`–`300`; `0` disables the cooldown). An upstream `Retry-After` header takes precedence when present (also capped at `300`s by default), and cooldowns expire automatically.
-- `qa_max_tokens` overrides the Q&A completion token limit for that provider. When omitted or `null`, Q&A falls back to `max_tokens` (or leaves `max_tokens` unset when both are `null`, which is recommended for reasoning models so thinking tokens are not truncated before the final answer).
 - Set `"enabled": false` to hide a provider entry temporarily.
-- Override the config file path via `LLM_PROVIDERS_FILE` or pass a JSON array directly via `LLM_PROVIDERS_JSON`.
+
+See [docs/providers.md](./docs/providers.md) for the complete field reference, validation rules, request-setting precedence, and annotated examples. Override the config file path via `LLM_PROVIDERS_FILE` or pass a JSON array directly via `LLM_PROVIDERS_JSON`.
 
 ## Environment Variables
 

@@ -143,7 +143,7 @@ describe("providerRegistry", () => {
         base_url: "https://llm.example/v1",
         api_key: "sk-hidden-test",
         models: [
-          { id: "real-default", name: "Standard", default: true },
+          { id: "real-default", name: "Standard", is_default: true },
           { id: "real-other" },
           { id: "real-same-name", name: "real-same-name" },
         ],
@@ -217,7 +217,7 @@ describe("providerRegistry", () => {
                 name: "Deep",
                 reasoning_effort: "high",
                 extra_body: { enable_thinking: true },
-                default: true,
+                is_default: true,
               },
             ],
           },
@@ -325,7 +325,7 @@ describe("providerRegistry", () => {
           {
             ...baseModel,
             variants: [
-              { name: "Fast", reasoning_effort: "low", default: true },
+              { name: "Fast", reasoning_effort: "low", is_default: true },
               { name: "Deep", reasoning_effort: "high" },
             ],
           },
@@ -342,7 +342,7 @@ describe("providerRegistry", () => {
           {
             ...baseModel,
             variants: [
-              { name: "Deep", reasoning_effort: "high", default: true },
+              { name: "Deep", reasoning_effort: "high", is_default: true },
               { name: "Fast", reasoning_effort: "low" },
             ],
           },
@@ -368,7 +368,7 @@ describe("providerRegistry", () => {
         models: [
           {
             id: "secret-model",
-            variants: [{ reasoning_effort: "low" }, { reasoning_effort: "high", default: true }],
+            variants: [{ reasoning_effort: "low" }, { reasoning_effort: "high", is_default: true }],
           },
         ],
         discover_models: false,
@@ -403,7 +403,7 @@ describe("providerRegistry", () => {
             {
               id: "real-b",
               name: "Second",
-              default: true,
+              is_default: true,
               variants: [
                 { name: "Fast", reasoning_effort: "low" },
                 { name: "Deep", reasoning_effort: "high" },
@@ -439,6 +439,87 @@ describe("providerRegistry", () => {
       expect(secondProvider?.modelVariants).toEqual([]);
       expect(secondProvider?.defaultModel).toBe("");
       expect(secondProvider?.defaultPublicModelId).toBe("");
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("warns on the removed model/variant `default` key and ignores it", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const providers = parseProviderEntries([
+        {
+          id: "legacy-default",
+          name: "Legacy Default",
+          base_url: "https://llm.example/v1",
+          models: [
+            { id: "model-a", name: "First", default: true },
+            {
+              id: "model-b",
+              name: "Second",
+              variants: [
+                { name: "Fast", reasoning_effort: "low", default: true },
+                { name: "Deep", reasoning_effort: "high" },
+              ],
+            },
+          ],
+          discover_models: false,
+        },
+      ]);
+
+      const provider = providers[0];
+      expect(provider?.defaultModel).toBe("model-a");
+
+      const warnings = warnSpy.mock.calls.map(([message]) => String(message));
+      expect(warnings).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('use "is_default" instead'),
+          expect.stringContaining('"Second (Fast)" uses "default"'),
+        ]),
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("only honours literal JSON booleans for config flags", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const providers = parseProviderEntries([
+        {
+          id: "string-flags",
+          name: "String Flags",
+          base_url: "https://llm.example/v1",
+          models: [{ id: "model-a" }, { id: "model-b", is_default: "true" }],
+          discover_models: "false",
+          is_default: "true",
+        },
+        {
+          id: "real-flags",
+          name: "Real Flags",
+          base_url: "https://llm.example/v1",
+          models: ["model-b"],
+          discover_models: false,
+          is_default: true,
+        },
+      ]);
+
+      // "false" is a truthy string, but must not enable discovery.
+      expect(providers[0]?.discoverModels).toBe(false);
+      // "true" is a string, so the second model is not treated as the default.
+      expect(providers[0]?.modelVariants).toHaveLength(2);
+      expect(providers[0]?.defaultModel).toBe("model-a");
+      // The explicit boolean provider default still wins.
+      expect(providers[0]?.isDefault).toBe(false);
+      expect(providers[1]?.isDefault).toBe(true);
+
+      const warnings = warnSpy.mock.calls.map(([message]) => String(message));
+      expect(warnings).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('"discover_models" must be a JSON boolean'),
+          expect.stringContaining('"is_default" must be a JSON boolean'),
+        ]),
+      );
     } finally {
       warnSpy.mockRestore();
     }

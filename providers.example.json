@@ -7,13 +7,8 @@
     "api_key": "",
     "models": [],
     "discover_models": true,
-    "temperature": 0.3,
-    "max_tokens": null,
-    "qa_max_tokens": null,
-    "timeout_seconds": 120,
-    "rate_limit_cooldown_seconds": 60,
-    "extra_headers": {},
-    "is_default": true
+    "is_default": true,
+    "enabled": true
   },
   {
     "id": "ollama",
@@ -23,13 +18,8 @@
     "api_key": "",
     "models": [],
     "discover_models": true,
-    "temperature": 0.3,
-    "max_tokens": null,
-    "qa_max_tokens": null,
-    "timeout_seconds": 120,
-    "rate_limit_cooldown_seconds": 60,
-    "extra_headers": {},
-    "is_default": false
+    "is_default": false,
+    "enabled": true
   },
   {
     "id": "private-llm",
@@ -37,14 +27,13 @@
     "description": "Example authenticated server with a curated model allowlist",
     "base_url": "http://192.168.1.100:8000/v1",
     "api_key": "sk-replace-with-your-api-key",
-    "models": ["qwen3-32b", "gemma-3-27b-it"],
+    "models": [
+      { "id": "qwen3-32b", "name": "Standard", "is_default": true },
+      { "id": "gemma-3-27b-it", "name": "Fast" }
+    ],
     "discover_models": false,
-    "temperature": 0.3,
     "max_tokens": 4096,
     "qa_max_tokens": 2048,
-    "timeout_seconds": 120,
-    "rate_limit_cooldown_seconds": 60,
-    "extra_headers": {},
     "is_default": false,
     "enabled": false
   },
@@ -59,7 +48,7 @@
         "id": "reasoner-a",
         "name": "Reasoner",
         "variants": [
-          { "name": "Fast", "reasoning_effort": "low", "default": true },
+          { "name": "Fast", "reasoning_effort": "low", "is_default": true },
           { "name": "Deep", "reasoning_effort": "high" }
         ]
       },
@@ -70,12 +59,6 @@
       }
     ],
     "discover_models": false,
-    "temperature": 0.3,
-    "max_tokens": null,
-    "qa_max_tokens": null,
-    "timeout_seconds": 120,
-    "rate_limit_cooldown_seconds": 60,
-    "extra_headers": {},
     "is_default": false,
     "enabled": false
   }

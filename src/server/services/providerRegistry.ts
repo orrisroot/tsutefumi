@@ -310,6 +310,54 @@ function parseExtraBody(rawExtraBody: unknown): Record<string, unknown> | undefi
   return Object.keys(filtered).length > 0 ? filtered : undefined;
 }
 
+/**
+ * Flag configuration that still uses the removed `default` key instead of
+ * `is_default`. The value is ignored so a single spelling governs defaults.
+ */
+function warnUnsupportedDefaultKey(
+  record: Record<string, unknown>,
+  label: string,
+  logger?: StructuredLogger,
+): void {
+  if ("default" in record) {
+    emitConfigWarn(
+      logger,
+      `${label} uses "default"; use "is_default" instead (the "default" flag is ignored).`,
+    );
+  }
+}
+
+/**
+ * Read a boolean configuration flag.
+ *
+ * Only literal JSON booleans are honoured; any other value (for example the
+ * string `"false"`, which is truthy in JavaScript) falls back to `fallback`
+ * and emits a configuration warning so a typo cannot silently flip behaviour.
+ */
+function parseBooleanFlag(
+  record: Record<string, unknown>,
+  key: string,
+  fallback: boolean,
+  label: string,
+  logger?: StructuredLogger,
+): boolean {
+  if (!(key in record)) {
+    return fallback;
+  }
+  const raw = record[key];
+  if (typeof raw === "boolean") {
+    return raw;
+  }
+  if (raw === null || raw === undefined) {
+    return fallback;
+  }
+  emitConfigWarn(
+    logger,
+    `${label}: "${key}" must be a JSON boolean (true or false), got ${JSON.stringify(raw)}; using ${fallback}.`,
+  );
+  return fallback;
+}
+
 function parseModelSettings(record: Record<string, unknown>): ModelRequestSettings {
   const reasoningEffort = parseReasoningEffort(record.reasoning_effort);
   const extraBody = parseExtraBody(record.extra_body);
@@ -453,7 +501,18 @@ function parseConfiguredModels(
     const rawModelName = sanitizeDisplayName(record.name);
     const modelName = rawModelName === realModelId ? "" : rawModelName;
     const modelSettings = parseModelSettings(record);
-    const modelIsDefault = record.default === true;
+    warnUnsupportedDefaultKey(
+      record,
+      `Provider ${JSON.stringify(providerId)}: model ${JSON.stringify(realModelId)}`,
+      logger,
+    );
+    const modelIsDefault = parseBooleanFlag(
+      record,
+      "is_default",
+      false,
+      `Provider ${JSON.stringify(providerId)}: model ${JSON.stringify(realModelId)}`,
+      logger,
+    );
 
     const rawVariants: Record<string, unknown>[] = [];
     if (Array.isArray(record.variants)) {
@@ -517,7 +576,12 @@ function parseConfiguredModels(
         if (!firstVariantPublicId) {
           firstVariantPublicId = publicModelId;
         }
-        if (variantRecord.default === true && !childDefaultPublicId) {
+        const variantLabelForLog = `Provider ${JSON.stringify(providerId)}: variant ${JSON.stringify(displayName)}`;
+        warnUnsupportedDefaultKey(variantRecord, variantLabelForLog, logger);
+        if (
+          parseBooleanFlag(variantRecord, "is_default", false, variantLabelForLog, logger) &&
+          !childDefaultPublicId
+        ) {
           childDefaultPublicId = publicModelId;
         }
       }
@@ -610,11 +674,13 @@ export function parseProviderEntries(
       continue;
     }
     const entry = rawEntry as Record<string, unknown>;
-    if (entry.enabled === false) {
+    const entryId = String(entry.id ?? "").trim();
+    const entryLabel = entryId ? `Provider ${JSON.stringify(entryId)}` : `Provider entry #${idx}`;
+    if (!parseBooleanFlag(entry, "enabled", true, entryLabel, logger)) {
       continue;
     }
 
-    const id = String(entry.id ?? "").trim();
+    const id = entryId;
     const name = String(entry.name ?? "").trim();
     const rawUrl = String(entry.base_url ?? "").trim();
 
@@ -645,8 +711,13 @@ export function parseProviderEntries(
       secret,
       logger,
     );
-    const discoverModels =
-      "discover_models" in entry ? Boolean(entry.discover_models) : models.length === 0;
+    const discoverModels = parseBooleanFlag(
+      entry,
+      "discover_models",
+      models.length === 0,
+      `Provider ${JSON.stringify(id)}`,
+      logger,
+    );
 
     const defaultVariant = explicitDefaultPublicId
       ? (modelVariants.find((variant) => variant.publicModelId === explicitDefaultPublicId) ??
@@ -732,7 +803,13 @@ export function parseProviderEntries(
       timeoutSeconds,
       rateLimitCooldownSeconds,
       extraHeaders: parseHeaders(entry.extra_headers),
-      isDefault: Boolean(entry.is_default ?? false),
+      isDefault: parseBooleanFlag(
+        entry,
+        "is_default",
+        false,
+        `Provider ${JSON.stringify(id)}`,
+        logger,
+      ),
       modelIdSecret: secret,
     });
   }
