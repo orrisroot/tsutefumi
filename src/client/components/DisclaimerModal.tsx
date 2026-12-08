@@ -38,7 +38,7 @@ export function DisclaimerModal({ onClose }: DisclaimerModalProps) {
   }, [onClose]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
+    <div className="fixed inset-0 z-50 flex items-stretch justify-center sm:items-center sm:p-4">
       {/* Accessible backdrop dismiss layer */}
       <button
         type="button"
@@ -47,19 +47,14 @@ export function DisclaimerModal({ onClose }: DisclaimerModalProps) {
         className="fixed inset-0 bg-slate-950/55 backdrop-blur-xs"
       />
 
-      {/* Responsive Modal Container: Bottom-sheet on mobile, centered dialog on desktop */}
+      {/* Full-screen on mobile, centered dialog on desktop */}
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={summaryId}
-        className="relative z-10 flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-slate-200/90 bg-white shadow-2xl sm:max-h-[85dvh] sm:max-w-2xl sm:rounded-2xl sm:border dark:border-slate-700/80 dark:bg-slate-900"
+        className="relative z-10 flex h-dvh max-h-dvh w-full flex-col overflow-hidden bg-white sm:h-auto sm:max-h-[85dvh] sm:max-w-2xl sm:rounded-2xl sm:border sm:border-slate-200/90 sm:shadow-2xl dark:bg-slate-900 sm:dark:border-slate-700/80"
       >
-        {/* Mobile grab handle */}
-        <div className="flex justify-center pt-2 pb-0.5 sm:hidden" aria-hidden="true">
-          <span className="h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
-        </div>
-
         {/* Sticky Modal Header */}
         <div className="shrink-0 border-b border-slate-200/80 px-4 pt-2.5 pb-3 sm:px-5 sm:pt-3.5 dark:border-slate-800">
           <div className="flex items-start justify-between gap-3">
