@@ -81,6 +81,7 @@ export const DocumentWorkspace = memo(function DocumentWorkspace({
           targetLang: w.staleSettingTargetLang,
           tone: w.staleSettingTone,
           customInstruction: w.staleSettingCustomInstruction,
+          personalization: w.staleSettingPersonalization,
         },
         w.staleSettingsSeparator,
       )

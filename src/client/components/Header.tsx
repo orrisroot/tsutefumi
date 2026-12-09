@@ -1,6 +1,6 @@
-import { EyeOff, Globe, History, Moon, Sun } from "lucide-react";
+import { EyeOff, Globe, History, Moon, SlidersHorizontal, Sun } from "lucide-react";
 import { memo } from "react";
-import { type Locale, SUPPORTED_LOCALES, useI18n } from "../i18n";
+import { interpolate, type Locale, SUPPORTED_LOCALES, useI18n } from "../i18n";
 import type { LLMProvider, ModelInfo } from "../types";
 import { Dropdown } from "./Dropdown";
 import { ProviderModelSelector } from "./ProviderModelSelector";
@@ -14,9 +14,12 @@ export interface HeaderProps {
   sidebarOpen: boolean;
   darkMode: boolean;
   privateMode: boolean;
+  personalizationEnabled?: boolean;
+  personalizationActiveCount?: number;
   onToggleSidebar: () => void;
   onToggleDarkMode: () => void;
   onTogglePrivateMode: () => void;
+  onOpenPersonalization?: () => void;
   onSelectProvider: (providerId: string) => void;
   onSelectModel: (model: string) => void;
   onRefreshModels: () => void;
@@ -31,9 +34,12 @@ export const Header = memo(function Header({
   sidebarOpen,
   darkMode,
   privateMode,
+  personalizationEnabled = true,
+  personalizationActiveCount = 0,
   onToggleSidebar,
   onToggleDarkMode,
   onTogglePrivateMode,
+  onOpenPersonalization,
   onSelectProvider,
   onSelectModel,
   onRefreshModels,
@@ -92,6 +98,44 @@ export const Header = memo(function Header({
             onSelectModel={onSelectModel}
             onRefreshModels={onRefreshModels}
           />
+
+          {onOpenPersonalization && (
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              onClick={onOpenPersonalization}
+              aria-label={
+                privateMode
+                  ? h.personalizationTitlePrivate
+                  : personalizationEnabled
+                    ? interpolate(h.personalizationTitle, {
+                        count: personalizationActiveCount,
+                      })
+                    : h.personalizationTitleOff
+              }
+              title={
+                privateMode
+                  ? h.personalizationTitlePrivate
+                  : personalizationEnabled
+                    ? interpolate(h.personalizationTitle, {
+                        count: personalizationActiveCount,
+                      })
+                    : h.personalizationTitleOff
+              }
+              className={`inline-flex h-8 items-center justify-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors ${
+                !privateMode && personalizationEnabled && personalizationActiveCount > 0
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/70 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
+                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+              {!privateMode && personalizationEnabled && personalizationActiveCount > 0 && (
+                <span className="rounded-full bg-emerald-600/15 px-1.5 py-0.25 text-[10px] font-semibold tabular-nums dark:bg-emerald-400/20">
+                  {personalizationActiveCount}
+                </span>
+              )}
+            </button>
+          )}
 
           <button
             type="button"

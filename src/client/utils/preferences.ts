@@ -27,6 +27,7 @@ export const STORAGE_KEYS = {
   tone: "tsutefumi_tone",
   customInstruction: "tsutefumi_custom_instruction",
   privateMode: "tsutefumi_private_mode",
+  personalizationEnabled: "tsutefumi_personalization_enabled",
 } as const;
 
 const DESKTOP_SIDEBAR_BREAKPOINT_PX = 1024;
@@ -144,4 +145,17 @@ export function savePrivateModePreference(enabled: boolean): void {
     return;
   }
   safeSetStorageItem(STORAGE_KEYS.privateMode, "true");
+}
+
+export function loadPersonalizationEnabledPreference(): boolean {
+  const saved = safeGetStorageItem(STORAGE_KEYS.personalizationEnabled);
+  return saved !== "false";
+}
+
+export function savePersonalizationEnabledPreference(enabled: boolean): void {
+  if (enabled) {
+    safeRemoveStorageItem(STORAGE_KEYS.personalizationEnabled);
+    return;
+  }
+  safeSetStorageItem(STORAGE_KEYS.personalizationEnabled, "false");
 }

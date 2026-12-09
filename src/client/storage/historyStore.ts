@@ -1,8 +1,16 @@
 import type { HistorySummaryRecord, QAMessage, TranslationHistoryRecord } from "../types";
+import {
+  createTabSyncChannel,
+  createTsutefumiDbOpener,
+  defaultTsutefumiDb,
+  generateClientId,
+  requestToPromise,
+  TSUTEFUMI_STORES,
+  type TsutefumiDbOpener,
+  transactionDone,
+} from "./tsutefumiDb";
 
-const DEFAULT_DB_NAME = "tsutefumi_db";
-const DB_VERSION = 1;
-const STORE_NAME = "translation_histories";
+const STORE_NAME = TSUTEFUMI_STORES.translationHistories;
 const SYNC_CHANNEL_NAME = "tsutefumi_history_sync";
 const DEFAULT_MAX_NON_FAVORITE_RECORDS = 500;
 const HISTORY_PREVIEW_MAX_CHARS = 240;
@@ -65,25 +73,13 @@ export interface HistoryStore {
 export interface CreateHistoryStoreOptions {
   dbName?: string;
   idbFactory?: IDBFactory | null;
+  dbOpener?: TsutefumiDbOpener;
   now?: () => string;
   generateId?: () => string;
   maxNonFavoriteRecords?: number;
 }
 
-export function generateHistoryId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
-    const bytes = new Uint8Array(16);
-    crypto.getRandomValues(bytes);
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0"));
-    return `${hex.slice(0, 4).join("")}-${hex.slice(4, 6).join("")}-${hex.slice(6, 8).join("")}-${hex.slice(8, 10).join("")}-${hex.slice(10, 16).join("")}`;
-  }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-}
+export const generateHistoryId = generateClientId;
 
 function normalizeQAMessage(raw: QAMessage): QAMessage {
   return {
@@ -205,97 +201,32 @@ function filterAndSortRecords(
   return { results, total };
 }
 
-function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error("IndexedDB request failed"));
-  });
-}
-
-function transactionDone(tx: IDBTransaction): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error("IndexedDB transaction failed"));
-    tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
-  });
-}
-
 export function createHistoryStore(options?: CreateHistoryStoreOptions): HistoryStore {
-  const dbName = options?.dbName ?? DEFAULT_DB_NAME;
   const now = options?.now ?? (() => new Date().toISOString());
   const nextId = options?.generateId ?? generateHistoryId;
   const maxNonFavoriteRecords =
     options?.maxNonFavoriteRecords !== undefined
       ? Math.max(0, Math.floor(options.maxNonFavoriteRecords))
       : DEFAULT_MAX_NON_FAVORITE_RECORDS;
-  const idbFactory =
-    options && "idbFactory" in options
-      ? options.idbFactory
-      : typeof globalThis !== "undefined" && "indexedDB" in globalThis
-        ? globalThis.indexedDB
-        : null;
+
+  const dbOpener: TsutefumiDbOpener =
+    options?.dbOpener ??
+    (options && ("dbName" in options || "idbFactory" in options)
+      ? createTsutefumiDbOpener({
+          dbName: options.dbName,
+          ...("idbFactory" in options ? { idbFactory: options.idbFactory } : {}),
+        })
+      : defaultTsutefumiDb);
 
   const memoryFallback = new Map<string, TranslationHistoryRecord>();
-  let useMemoryFallback = !idbFactory;
-  let dbPromise: Promise<IDBDatabase> | null = null;
+  const tabSync = createTabSyncChannel(`${SYNC_CHANNEL_NAME}:${dbOpener.dbName}`);
+  const notifyOtherTabs = () => tabSync.notify();
 
-  const notifyOtherTabs = () => {
-    if (typeof BroadcastChannel === "undefined") return;
-    try {
-      const channel = new BroadcastChannel(SYNC_CHANNEL_NAME);
-      channel.postMessage({ type: "changed" });
-      channel.close();
-    } catch {
-      // Ignore BroadcastChannel errors in restricted environments
-    }
-  };
-
-  const openDb = async (): Promise<IDBDatabase | null> => {
-    if (useMemoryFallback || !idbFactory) {
-      return null;
-    }
-    if (!dbPromise) {
-      dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
-        try {
-          const req = idbFactory.open(dbName, DB_VERSION);
-          req.onupgradeneeded = () => {
-            const db = req.result;
-            if (!db.objectStoreNames.contains(STORE_NAME)) {
-              const store = db.createObjectStore(STORE_NAME, { keyPath: "id" });
-              store.createIndex("updated_at", "updated_at", { unique: false });
-            }
-          };
-          req.onsuccess = () => {
-            const db = req.result;
-            db.onversionchange = () => {
-              db.close();
-              dbPromise = null;
-            };
-            db.onclose = () => {
-              dbPromise = null;
-            };
-            resolve(db);
-          };
-          req.onerror = () => reject(req.error ?? new Error("Failed to open IndexedDB"));
-          req.onblocked = () => reject(new Error("IndexedDB open request was blocked"));
-        } catch (err) {
-          reject(err);
-        }
-      });
-    }
-
-    try {
-      return await dbPromise;
-    } catch {
-      dbPromise = null;
-      useMemoryFallback = true;
-      return null;
-    }
-  };
+  const openDb = () => dbOpener.openDb();
 
   return {
     isUsingMemoryFallback(): boolean {
-      return useMemoryFallback;
+      return dbOpener.isUsingMemoryFallback();
     },
 
     async list(params?: HistoryListParams): Promise<HistoryListResult> {
@@ -330,7 +261,7 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
         return {
           results: filtered.results.map(toHistorySummary),
           total: filtered.total,
-          usingMemoryFallback: useMemoryFallback,
+          usingMemoryFallback: dbOpener.isUsingMemoryFallback(),
         };
       }
 
@@ -371,7 +302,7 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
         return {
           results,
           total,
-          usingMemoryFallback: useMemoryFallback,
+          usingMemoryFallback: dbOpener.isUsingMemoryFallback(),
         };
       }
 
@@ -383,7 +314,7 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
       return {
         results: filtered.results.map(toHistorySummary),
         total: filtered.total,
-        usingMemoryFallback: useMemoryFallback,
+        usingMemoryFallback: dbOpener.isUsingMemoryFallback(),
       };
     },
 
@@ -671,18 +602,7 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
     },
 
     subscribe(listener: () => void): () => void {
-      if (typeof BroadcastChannel === "undefined") {
-        return () => {};
-      }
-      try {
-        const channel = new BroadcastChannel(SYNC_CHANNEL_NAME);
-        channel.onmessage = () => listener();
-        return () => {
-          channel.close();
-        };
-      } catch {
-        return () => {};
-      }
+      return tabSync.subscribe(listener);
     },
   };
 }

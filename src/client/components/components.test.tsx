@@ -11,6 +11,8 @@ import { Footer } from "./Footer";
 import { Header } from "./Header";
 import { HistorySidebar } from "./HistorySidebar";
 import { MarkdownPreview } from "./MarkdownPreview";
+import { PersonalizationModal } from "./PersonalizationModal";
+import { QAPanel } from "./QAPanel";
 
 const SAMPLE_LANGUAGES: LanguageOption[] = [
   { code: "auto", label: "Auto Detect", native_label: "Auto" },
@@ -267,5 +269,231 @@ describe("React component rendering & security invariants", () => {
     expect(html).toContain("2. Limitation of Liability");
     expect(html).toContain("3. Input Data and Browser History");
     expect(html).toContain("4. User Responsibility and Service Changes");
+  });
+
+  it("renders Header personalization button badge and pauses it in Private Mode", () => {
+    const baseProps = {
+      providers: [],
+      activeProvider: null,
+      selectedModel: "",
+      availableModels: [],
+      loadingModels: false,
+      sidebarOpen: true,
+      darkMode: false,
+      personalizationEnabled: true,
+      personalizationActiveCount: 3,
+      onToggleSidebar: () => {},
+      onToggleDarkMode: () => {},
+      onTogglePrivateMode: () => {},
+      onOpenPersonalization: () => {},
+      onSelectProvider: () => {},
+      onSelectModel: () => {},
+      onRefreshModels: () => {},
+    };
+
+    const normalHtml = renderWithI18n(<Header {...baseProps} privateMode={false} />);
+    expect(normalHtml).toContain('aria-haspopup="dialog"');
+    expect(normalHtml).toContain('aria-label="Manage personalization rules (3 active)"');
+    expect(normalHtml).toContain(">3<");
+
+    const privateHtml = renderWithI18n(<Header {...baseProps} privateMode={true} />);
+    expect(privateHtml).toContain("Personalization is paused in Private Mode");
+    expect(privateHtml).not.toContain(">3<");
+  });
+
+  it("renders PersonalizationModal with rules, master toggle, and Private Mode read-only guard", () => {
+    const sampleRule = {
+      id: "rule-1",
+      schema_version: 1 as const,
+      profile_id: "default",
+      category: "style" as const,
+      rule: "Avoid excessive loanwords in Japanese",
+      applies_to: ["translate" as const, "qa" as const],
+      scope: { source_lang: "en", target_lang: "ja", tones: [] },
+      enabled: true,
+      priority: 0,
+      origin: "qa_extract" as const,
+      provenance: { snippet: "Requested natural Japanese phrasing" },
+      created_at: "2026-12-09T00:00:00.000Z",
+      updated_at: "2026-12-09T00:00:00.000Z",
+    };
+
+    const normalHtml = renderWithI18n(
+      <PersonalizationModal
+        rules={[sampleRule]}
+        personalizationEnabled={true}
+        privateMode={false}
+        usingMemoryFallback={false}
+        languages={SAMPLE_LANGUAGES}
+        tones={SAMPLE_TONES}
+        defaultTargetLang="ja"
+        onToggleEnabled={() => {}}
+        onAddRule={async () => null}
+        onUpdateRule={async () => null}
+        onToggleRule={async () => {}}
+        onDeleteRule={async () => {}}
+        onClearRules={async () => {}}
+        onExportJson={async () => {}}
+        onImportJson={async () => ({
+          profilesImported: 0,
+          preferenceRulesImported: 0,
+          glossaryEntriesImported: 0,
+          skipped: 0,
+        })}
+        onClose={() => {}}
+      />,
+    );
+    expect(normalHtml).toContain('role="dialog"');
+    expect(normalHtml).toContain("Avoid excessive loanwords in Japanese");
+    expect(normalHtml).toContain("From Q&amp;A");
+    expect(normalHtml).toContain("Add rule");
+
+    const privateHtml = renderWithI18n(
+      <PersonalizationModal
+        rules={[sampleRule]}
+        personalizationEnabled={true}
+        privateMode={true}
+        usingMemoryFallback={false}
+        languages={SAMPLE_LANGUAGES}
+        tones={SAMPLE_TONES}
+        defaultTargetLang="ja"
+        onToggleEnabled={() => {}}
+        onAddRule={async () => null}
+        onUpdateRule={async () => null}
+        onToggleRule={async () => {}}
+        onDeleteRule={async () => {}}
+        onClearRules={async () => {}}
+        onExportJson={async () => {}}
+        onImportJson={async () => ({
+          profilesImported: 0,
+          preferenceRulesImported: 0,
+          glossaryEntriesImported: 0,
+          skipped: 0,
+        })}
+        onClose={() => {}}
+      />,
+    );
+    expect(privateHtml).toContain("Private Mode is active");
+    expect(privateHtml).toContain("Paused in Private Mode");
+    expect(privateHtml).not.toContain("Add rule");
+  });
+
+  it("renders inline preference extraction controls and candidates in QAPanel", () => {
+    const html = renderWithI18n(
+      <QAPanel
+        historyId="hist-1"
+        messages={[
+          {
+            id: "m1",
+            role: "user",
+            content: "Prefer concise bullet points.",
+            reasoning_text: "",
+            model_name: "qwen3",
+            created_at: "2026-12-09T00:00:00.000Z",
+          },
+          {
+            id: "m2",
+            role: "assistant",
+            content: "Here is a concise bullet breakdown.",
+            reasoning_text: "",
+            model_name: "qwen3",
+            created_at: "2026-12-09T00:00:01.000Z",
+          },
+        ]}
+        suggestions={[]}
+        isStreaming={false}
+        streamingAnswer=""
+        streamingReasoning=""
+        error={null}
+        personalization={{
+          privateMode: false,
+          isExtracting: false,
+          extractReasoning: "",
+          extractCandidates: [
+            {
+              kind: "preference",
+              category: "qa",
+              rule: "Use concise bullet points in Q&A answers",
+              applies_to: ["qa"],
+              scope: { source_lang: null, target_lang: null, tones: [] },
+              reason: "User explicitly requested concise bullet points",
+            },
+          ],
+          extractError: null,
+          extractCompleted: true,
+          savedNoticeCount: 0,
+          languages: SAMPLE_LANGUAGES,
+          tones: SAMPLE_TONES,
+          onExtract: () => {},
+          onStopExtract: () => {},
+          onDismissExtract: () => {},
+          onSaveExtracted: async () => 1,
+          onDismissSavedNotice: () => {},
+          onOpenManage: () => {},
+        }}
+        onSendQuestion={() => {}}
+        onStopStreaming={() => {}}
+        onClearQA={() => {}}
+      />,
+    );
+
+    expect(html).toContain("Extract preferences");
+    expect(html).toContain("Extracted Preference Candidates");
+    expect(html).toContain("Use concise bullet points in Q&amp;A answers");
+    expect(html).toContain('aria-label="Source language"');
+    expect(html).toContain("Save selected (1)");
+
+    // Private-origin ephemeral history must keep preference extraction disabled even if privateMode is toggled off
+    const privateOriginHtml = renderWithI18n(
+      <QAPanel
+        historyId="private:temp-1"
+        messages={[
+          {
+            id: "m1",
+            role: "user",
+            content: "Secret?",
+            reasoning_text: "",
+            model_name: "qwen3",
+            created_at: "2026-12-09T00:00:00.000Z",
+          },
+          {
+            id: "m2",
+            role: "assistant",
+            content: "Answer.",
+            reasoning_text: "",
+            model_name: "qwen3",
+            created_at: "2026-12-09T00:00:01.000Z",
+          },
+        ]}
+        suggestions={[]}
+        isStreaming={false}
+        streamingAnswer=""
+        streamingReasoning=""
+        error={null}
+        personalization={{
+          privateMode: false,
+          isExtracting: false,
+          extractReasoning: "",
+          extractCandidates: [],
+          extractError: null,
+          extractCompleted: false,
+          savedNoticeCount: 0,
+          languages: SAMPLE_LANGUAGES,
+          tones: SAMPLE_TONES,
+          onExtract: () => {},
+          onStopExtract: () => {},
+          onDismissExtract: () => {},
+          onSaveExtracted: async () => 0,
+          onDismissSavedNotice: () => {},
+          onOpenManage: () => {},
+        }}
+        onSendQuestion={() => {}}
+        onStopStreaming={() => {}}
+        onClearQA={() => {}}
+      />,
+    );
+    expect(privateOriginHtml).toContain(
+      "Preference extraction and saving are disabled in Private Mode",
+    );
   });
 });

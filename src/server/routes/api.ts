@@ -8,6 +8,7 @@ import {
   MAX_STREAM_OUTPUT_CHARS,
 } from "../../shared/constants.ts";
 import type {
+  ExtractPreferencesStreamEvent,
   FormatStreamEvent,
   ModelInfo,
   QAStreamEvent,
@@ -38,8 +39,10 @@ import {
   ModelDiscoveryCache,
   redactProviderModelIds,
 } from "../services/modelDiscoveryCache.ts";
+import { parseExtractedRuleCandidates } from "../services/preferenceExtractor.ts";
 import {
   buildMarkdownFormatMessages,
+  buildPreferenceExtractionMessages,
   buildQaMessages,
   buildTranslationMessages,
 } from "../services/prompts.ts";
@@ -61,6 +64,7 @@ import {
   type RateLimitStore,
 } from "../stores/interfaces.ts";
 import {
+  validateExtractPreferencesRequest,
   validateFormatRequest,
   validateQaRequest,
   validateTranslateRequest,
@@ -123,6 +127,7 @@ function classifyApiRoute(pathname: string): TelemetryRouteKind {
   if (rel === "/translate/stream") return "translate";
   if (rel === "/qa/stream") return "qa";
   if (rel === "/format/stream") return "format";
+  if (rel === "/preferences/extract/stream") return "extract";
   if (MODELS_ROUTE_RE.test(rel)) return "models";
   if (rel === "/meta") return "meta";
   if (rel === "/health") return "health";
@@ -508,6 +513,8 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
           tone: data.tone,
           customInstruction: data.custom_instruction,
           previousTranslation: data.previous_translation,
+          userPreferences: data.user_preferences,
+          glossaryTerms: data.glossary_terms,
         }),
       getTemperature: (provider) => provider.temperature,
       getMaxTokens: (provider) => provider.maxTokens,
@@ -516,6 +523,8 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
         target_lang: data.target_lang,
         tone: data.tone,
         source_chars: data.source_text.length,
+        user_preferences_count: data.user_preferences.length,
+        glossary_terms_count: data.glossary_terms.length,
       }),
       buildDoneEvent: ({ provider, model, content, reasoning }): TranslateStreamEvent => ({
         type: "done",
@@ -552,12 +561,16 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
           pastMessages: data.past_messages.slice(-MAX_QA_CONTEXT_MESSAGES),
           question: data.question,
           uiLang: data.ui_lang,
+          userPreferences: data.user_preferences,
+          glossaryTerms: data.glossary_terms,
         }),
       getTemperature: (provider) => Math.min(Math.max(provider.temperature, 0.2), 0.8),
       getMaxTokens: (provider) => provider.qaMaxTokens ?? provider.maxTokens,
       getCompletedLogFields: (data) => ({
         question_chars: data.question.length,
         past_message_count: Math.min(data.past_messages.length, MAX_QA_CONTEXT_MESSAGES),
+        user_preferences_count: data.user_preferences.length,
+        glossary_terms_count: data.glossary_terms.length,
       }),
       buildDoneEvent: ({ provider, model, content, reasoning }): QAStreamEvent => ({
         type: "done",
@@ -613,6 +626,68 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
     }),
   );
   api.all("/format/stream", (c) => methodNotAllowed(c, "POST"));
+
+  api.post(
+    "/preferences/extract/stream",
+    enforcePostGuards,
+    enforceBodyLimit,
+    createLlmStreamHandler(streamDeps, {
+      kind: "extract",
+      emptyKind: "extract",
+      emitContentDeltas: false,
+      unexpectedErrorMessage:
+        "An unexpected error occurred while extracting preferences from the Q&A conversation.",
+      validate: validateExtractPreferencesRequest,
+      getProviderSelection: (data) => ({ providerId: data.provider_id, model: data.model }),
+      buildMessages: (data) =>
+        buildPreferenceExtractionMessages({
+          sourceText: data.source_text,
+          translatedText: data.translated_text,
+          sourceLang: data.source_lang,
+          targetLang: data.target_lang,
+          tone: data.tone,
+          customInstruction: data.custom_instruction,
+          qaMessages: data.qa_messages.slice(-MAX_QA_CONTEXT_MESSAGES),
+          existingPreferences: data.existing_preferences,
+          includeGlossary: data.include_glossary,
+          uiLang: data.ui_lang,
+        }),
+      getTemperature: (provider) => Math.min(Math.max(provider.temperature, 0.0), 0.2),
+      getMaxTokens: (provider) => provider.qaMaxTokens ?? provider.maxTokens,
+      getCompletedLogFields: (data) => ({
+        qa_message_count: Math.min(data.qa_messages.length, MAX_QA_CONTEXT_MESSAGES),
+        existing_preferences_count: data.existing_preferences.length,
+        include_glossary: data.include_glossary,
+      }),
+      buildDoneEvent: ({
+        provider,
+        model,
+        content,
+        reasoning,
+        data,
+      }): ExtractPreferencesStreamEvent => {
+        const parsed = parseExtractedRuleCandidates(content, {
+          includeGlossary: data.include_glossary,
+          existingPreferences: data.existing_preferences,
+          defaultTargetLang: data.target_lang,
+        });
+        if (!parsed.ok) {
+          return { type: "error", message: parsed.error };
+        }
+        return {
+          type: "done",
+          result: {
+            provider_id: provider.id,
+            provider_name: provider.name,
+            model_name: model,
+            candidates: parsed.candidates,
+            reasoning_text: reasoning,
+          },
+        };
+      },
+    }),
+  );
+  api.all("/preferences/extract/stream", (c) => methodNotAllowed(c, "POST"));
 
   // Return JSON 404 for unmatched /api/* routes
   api.all("*", (c) => c.json({ detail: "Not Found" }, 404));

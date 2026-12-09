@@ -236,6 +236,7 @@ export function TranslatorWorkspace({
           targetLang: w.staleSettingTargetLang,
           tone: w.staleSettingTone,
           customInstruction: w.staleSettingCustomInstruction,
+          personalization: w.staleSettingPersonalization,
         },
         w.staleSettingsSeparator,
       )

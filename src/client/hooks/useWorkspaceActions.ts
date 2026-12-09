@@ -43,6 +43,12 @@ export interface UseWorkspaceActionsParams {
   setCurrentHistory: React.Dispatch<React.SetStateAction<TranslationHistoryRecord | null>>;
   setTextAppliedSettings: (snapshot: TranslationSettingsSnapshot | null) => void;
   currentTranslationSettings: TranslationSettingsSnapshot;
+  computePersonalizationSignature?: (params: {
+    sourceLang: string;
+    targetLang: string;
+    sourceText: string;
+    tone: string;
+  }) => string | undefined;
   isTranslating: boolean;
   setTranslateError: (err: string | null) => void;
   executeTranslation: (options?: ExecuteTranslationOptions) => Promise<void>;
@@ -90,6 +96,7 @@ export function useWorkspaceActions({
   setCurrentHistory,
   setTextAppliedSettings,
   currentTranslationSettings,
+  computePersonalizationSignature,
   isTranslating,
   setTranslateError,
   executeTranslation,
@@ -328,6 +335,14 @@ export function useWorkspaceActions({
         setReasoningText(detail.reasoning_text || "");
         setSelectedTone(normalizedTone);
         setCustomInstruction(detail.custom_instruction || "");
+        const loadedPersonalizationSignature = computePersonalizationSignature
+          ? computePersonalizationSignature({
+              sourceLang: detail.source_lang,
+              targetLang: detail.target_lang,
+              sourceText: detail.source_text,
+              tone: normalizedTone,
+            })
+          : undefined;
         setTextAppliedSettings({
           providerId: detail.provider_id,
           modelName: detail.model_name,
@@ -335,6 +350,9 @@ export function useWorkspaceActions({
           targetLang: detail.target_lang,
           tone: normalizedTone,
           customInstruction: detail.custom_instruction || "",
+          ...(loadedPersonalizationSignature !== undefined
+            ? { personalizationSignature: loadedPersonalizationSignature }
+            : {}),
         });
         resetQaState(detail.qa_messages || []);
         if (window.innerWidth < 1024) {
@@ -363,6 +381,7 @@ export function useWorkspaceActions({
       setSelectedTone,
       setCustomInstruction,
       setTextAppliedSettings,
+      computePersonalizationSignature,
       resetQaState,
       setSidebarOpen,
     ],

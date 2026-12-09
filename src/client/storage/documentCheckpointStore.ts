@@ -19,6 +19,7 @@ export interface DocumentFingerprintParams {
   targetLang: string;
   tone: string;
   customInstruction: string;
+  personalizationSignature?: string;
   chunkTexts: readonly string[];
 }
 
@@ -51,6 +52,9 @@ export function buildDocumentFingerprint(params: DocumentFingerprintParams): str
     params.targetLang,
     params.tone,
     params.customInstruction.trim(),
+    ...(params.personalizationSignature
+      ? [`pref:${params.personalizationSignature.length}:${params.personalizationSignature}`]
+      : []),
     String(params.chunkTexts.length),
   ];
   for (const chunk of params.chunkTexts) {

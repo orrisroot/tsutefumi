@@ -12,7 +12,7 @@ const LOG_LEVEL_WEIGHT: Record<LogLevel, number> = {
 };
 
 const SENSITIVE_KEY_RE =
-  /(?:^|[_-])(api[_-]?key|authorization|auth[_-]?token|access[_-]?token|refresh[_-]?token|bearer[_-]?token|secret|password|cookie|extra[_-]?headers|base[_-]?url|source[_-]?text|translated[_-]?text|formatted[_-]?text|previous[_-]?translation|custom[_-]?instruction|past[_-]?messages|reasoning[_-]?text)$|^(token|question)$/i;
+  /(?:^|[_-])(api[_-]?key|authorization|auth[_-]?token|access[_-]?token|refresh[_-]?token|bearer[_-]?token|secret|password|cookie|extra[_-]?headers|base[_-]?url|source[_-]?text|translated[_-]?text|formatted[_-]?text|previous[_-]?translation|custom[_-]?instruction|past[_-]?messages|qa[_-]?messages|reasoning[_-]?text|user[_-]?preferences|glossary[_-]?terms|existing[_-]?preferences|candidates)$|^(token|question)$/i;
 
 /** Scrub common secret/credential patterns from free-form error messages before logging. */
 export function scrubLogSecrets(text: string): string {

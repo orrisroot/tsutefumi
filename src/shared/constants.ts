@@ -68,6 +68,12 @@ export const TONE_PRESETS: TonePreset[] = [
 ];
 
 export const VALID_TONES: ReadonlySet<string> = new Set(TONE_PRESETS.map((tone) => tone.id));
+export const VALID_SOURCE_LANGS: ReadonlySet<string> = new Set(
+  SOURCE_LANGUAGES.map((lang) => lang.code),
+);
+export const VALID_TARGET_LANGS: ReadonlySet<string> = new Set(
+  TARGET_LANGUAGES.map((lang) => lang.code),
+);
 
 export const MARKDOWN_FORMAT_TEMPLATES: readonly MarkdownFormatTemplate[] = [
   "document",
@@ -77,6 +83,49 @@ export const MARKDOWN_FORMAT_TEMPLATES: readonly MarkdownFormatTemplate[] = [
 ];
 
 export const VALID_FORMAT_TEMPLATES: ReadonlySet<string> = new Set(MARKDOWN_FORMAT_TEMPLATES);
+
+export const DEFAULT_PROFILE_ID = "default";
+
+export const PREFERENCE_RULE_CATEGORIES = ["style", "tone", "terminology", "qa"] as const;
+export const VALID_PREFERENCE_CATEGORIES: ReadonlySet<string> = new Set(PREFERENCE_RULE_CATEGORIES);
+
+export const RULE_APPLY_TARGETS = ["translate", "qa"] as const;
+export const VALID_RULE_APPLY_TARGETS: ReadonlySet<string> = new Set(RULE_APPLY_TARGETS);
+
+export const RULE_ORIGINS = [
+  "manual",
+  "qa_extract",
+  "qa_auto",
+  "selection",
+  "merged",
+  "import",
+] as const;
+export const VALID_RULE_ORIGINS: ReadonlySet<string> = new Set(RULE_ORIGINS);
+
+export const PERSONALIZATION_BUNDLE_FORMAT = "tsutefumi-personalization";
+export const PERSONALIZATION_SCHEMA_VERSION = 1;
+
+export const MAX_USER_PREFERENCE_RULES = 20;
+export const MAX_USER_PREFERENCE_RULE_CHARS = 200;
+export const MAX_USER_PREFERENCE_TOTAL_CHARS = 2000;
+export const MAX_STORED_PREFERENCE_RULES = 200;
+export const MAX_STORED_GLOSSARY_ENTRIES = 2000;
+export const MAX_STORED_PROFILES = 50;
+export const MAX_PERSONALIZATION_IMPORT_BYTES = 2 * 1024 * 1024;
+export const MAX_PERSONALIZATION_IMPORT_RAW_ITEMS = 10_000;
+
+export const MAX_GLOSSARY_TERMS_PER_REQUEST = 50;
+export const MAX_GLOSSARY_TERM_CHARS = 120;
+export const MAX_GLOSSARY_NOTE_CHARS = 200;
+export const MAX_GLOSSARY_TOTAL_CHARS = 4000;
+
+export const MAX_EXTRACT_CANDIDATES = 5;
+export const MAX_EXTRACT_REASON_CHARS = 240;
+export const MAX_EXISTING_PREFERENCES_FOR_EXTRACT = 40;
+export const MAX_EXISTING_PREFERENCES_TOTAL_CHARS = 4000;
+export const MAX_RULE_SNIPPET_CHARS = 240;
+export const MAX_PROFILE_NAME_CHARS = 80;
+export const MAX_PROFILE_DESC_CHARS = 300;
 
 export const QUICK_QA_SUGGESTIONS: string[] = [
   "Explain the nuances and key phrasing choices in this translation.",

@@ -1775,3 +1775,270 @@ describe("Single-server static frontend & SPA fallback", () => {
     expect(await errRes.json()).toEqual({ detail: "Internal Server Error" });
   });
 });
+
+describe("Personalization & preference extraction API", () => {
+  it("accepts validated user_preferences and glossary_terms on translate/qa and rejects oversized or malformed payloads", async () => {
+    let capturedPrompt = "";
+    const app = createApp({
+      registry: { providers: TEST_PROVIDERS },
+      streamChatCompletion: async function* (params: StreamChatCompletionParams) {
+        capturedPrompt = params.messages.map((m) => m.content).join("\n");
+        yield { kind: "content", text: "自然な日本語の訳文です。" };
+        yield { kind: "finish", finishReason: "stop" };
+      },
+    });
+
+    const okRes = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "local-lm",
+        source_text: "Deploy TsuteFumi",
+        source_lang: "en",
+        target_lang: "ja",
+        tone: "standard",
+        user_preferences: [{ category: "style", rule: "カタカナ語は控えめに" }],
+        glossary_terms: [{ source_term: "TsuteFumi", do_not_translate: true }],
+      }),
+    });
+    expect(okRes.status).toBe(200);
+    await okRes.text();
+    expect(capturedPrompt).toContain("カタカナ語は控えめに");
+    expect(capturedPrompt).toContain('"TsuteFumi" -> KEEP AS-IS');
+
+    // Invalid category rejected with 400
+    const badCat = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "local-lm",
+        source_text: "Hello",
+        target_lang: "ja",
+        user_preferences: [{ category: "invalid", rule: "Test" }],
+      }),
+    });
+    expect(badCat.status).toBe(400);
+
+    // Control characters in preference rule rejected with 400
+    const badCtrl = await app.request("/api/qa/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "local-lm",
+        source_text: "Hello",
+        translated_text: "こんにちは",
+        source_lang: "en",
+        target_lang: "ja",
+        tone: "standard",
+        question: "Any alternatives?",
+        user_preferences: [{ category: "qa", rule: "Bad\nnewline" }],
+      }),
+    });
+    expect(badCtrl.status).toBe(400);
+  });
+
+  it("streams reasoning and parsed candidates from /api/preferences/extract/stream without leaking raw JSON deltas", async () => {
+    const app = createApp({
+      registry: { providers: TEST_PROVIDERS },
+      streamChatCompletion: async function* () {
+        yield { kind: "reasoning", text: "Checking for recurring preferences..." };
+        yield {
+          kind: "content",
+          text: JSON.stringify({
+            candidates: [
+              {
+                kind: "preference",
+                category: "tone",
+                rule: "社内チャットでは過剰にへりくだらない表現を優先する",
+                applies_to: ["translate", "qa"],
+                scope: { source_lang: null, target_lang: "ja", tones: [] },
+                reason: "社内向けの距離感を継続的に希望しているため",
+              },
+              {
+                kind: "preference",
+                category: "style",
+                rule: "カタカナ語控えめ",
+                reason: "既存と重複",
+              },
+            ],
+          }),
+        };
+        yield { kind: "finish", finishReason: "stop" };
+      },
+    });
+
+    const getRes = await app.request("/api/preferences/extract/stream");
+    expect(getRes.status).toBe(405);
+
+    const res = await app.request("/api/preferences/extract/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "local-lm",
+        source_text: "Could you take a look at this?",
+        translated_text: "こちらをご確認いただけますでしょうか。",
+        source_lang: "en",
+        target_lang: "ja",
+        tone: "standard",
+        qa_messages: [
+          { role: "user", content: "社内チャットなので今後はもう少し柔らかくしたいです。" },
+          { role: "assistant", content: "「こちら見てもらえますか？」などが自然です。" },
+        ],
+        existing_preferences: [{ category: "style", rule: "カタカナ語控えめ" }],
+        ui_lang: "ja",
+      }),
+    });
+    expect(res.status).toBe(200);
+    const events = await parseSseResponse(res);
+
+    expect(events.some((e) => e.type === "content")).toBe(false);
+    expect(events.some((e) => e.type === "reasoning")).toBe(true);
+    const doneEvt = events.find((e) => e.type === "done") as
+      | {
+          type: "done";
+          result: {
+            candidates: Array<{ kind: string; rule: string; category: string }>;
+            reasoning_text: string;
+          };
+        }
+      | undefined;
+    expect(doneEvt).toBeTruthy();
+    expect(doneEvt?.result.reasoning_text).toBe("Checking for recurring preferences...");
+    // Duplicate rule was filtered out on the server
+    expect(doneEvt?.result.candidates).toHaveLength(1);
+    expect(doneEvt?.result.candidates[0]).toMatchObject({
+      kind: "preference",
+      category: "tone",
+      rule: "社内チャットでは過剰にへりくだらない表現を優先する",
+    });
+  });
+
+  it("returns an SSE error when extraction output is unparseable and enforces qa_messages validation", async () => {
+    const app = createApp({
+      registry: { providers: TEST_PROVIDERS },
+      streamChatCompletion: async function* () {
+        yield { kind: "content", text: "Not valid JSON at all." };
+        yield { kind: "finish", finishReason: "stop" };
+      },
+    });
+
+    // Empty qa_messages rejected with 400
+    const badReq = await app.request("/api/preferences/extract/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "local-lm",
+        source_text: "Hello",
+        translated_text: "こんにちは",
+        source_lang: "en",
+        target_lang: "ja",
+        tone: "standard",
+        qa_messages: [],
+      }),
+    });
+    expect(badReq.status).toBe(400);
+
+    // Unparseable model output produces an SSE error event rather than fake empty candidates
+    const badModelRes = await app.request("/api/preferences/extract/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "local-lm",
+        source_text: "Hello",
+        translated_text: "こんにちは",
+        source_lang: "en",
+        target_lang: "ja",
+        tone: "standard",
+        qa_messages: [
+          { role: "user", content: "Make it warmer" },
+          { role: "assistant", content: "Sure!" },
+        ],
+      }),
+    });
+    expect(badModelRes.status).toBe(200);
+    const events = await parseSseResponse(badModelRes);
+    expect(events.some((e) => e.type === "error")).toBe(true);
+    expect(events.some((e) => e.type === "done")).toBe(false);
+  });
+
+  it("rejects prototype-property language bypasses and bidi/invisible chars, and does not poison provider health on parse errors", async () => {
+    const app = createApp({
+      registry: { providers: TEST_PROVIDERS },
+      metrics: { enabled: true },
+      streamChatCompletion: async function* () {
+        yield { kind: "content", text: "Unparseable output" };
+        yield { kind: "finish", finishReason: "stop" };
+      },
+    });
+
+    // Prototype property names must be rejected on translate & extract endpoints
+    const protoSource = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "local-lm",
+        source_text: "Hello",
+        source_lang: "constructor",
+        target_lang: "ja",
+      }),
+    });
+    expect(protoSource.status).toBe(400);
+
+    const protoTarget = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "local-lm",
+        source_text: "Hello",
+        source_lang: "en",
+        target_lang: "toString",
+      }),
+    });
+    expect(protoTarget.status).toBe(400);
+
+    // Bidi override characters inside user_preferences must be rejected with 400
+    const bidiPref = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "local-lm",
+        source_text: "Hello",
+        source_lang: "en",
+        target_lang: "ja",
+        user_preferences: [{ category: "style", rule: "Keep\u202E hidden" }],
+      }),
+    });
+    expect(bidiPref.status).toBe(400);
+
+    // 3 consecutive extraction parse errors must NOT flip provider health to unhealthy
+    for (let i = 0; i < 3; i++) {
+      const res = await app.request("/api/preferences/extract/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider_id: "local-lm",
+          source_text: "Hello",
+          translated_text: "こんにちは",
+          source_lang: "en",
+          target_lang: "ja",
+          tone: "standard",
+          qa_messages: [
+            { role: "user", content: "Prefer concise style" },
+            { role: "assistant", content: "Noted" },
+          ],
+        }),
+      });
+      expect(res.status).toBe(200);
+      await res.text();
+    }
+
+    const metricsRes = await app.request("/api/metrics");
+    expect(metricsRes.status).toBe(200);
+    const snap = (await metricsRes.json()) as {
+      providers: Array<{ provider_id: string; status: string; consecutive_failures: number }>;
+    };
+    const localLm = snap.providers.find((p) => p.provider_id === "local-lm");
+    expect(localLm?.consecutive_failures).toBe(0);
+    expect(localLm?.status).toBe("healthy");
+  });
+});

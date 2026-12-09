@@ -7,7 +7,7 @@ import {
   type DocumentCheckpoint,
   documentCheckpointStore,
 } from "../storage/documentCheckpointStore";
-import type { LLMProvider } from "../types";
+import type { LLMProvider, PromptPreferenceRule } from "../types";
 import {
   type DocumentTranslationOutput,
   type DocumentTranslationProgress,
@@ -15,6 +15,7 @@ import {
   parseDocumentFile,
   translateParsedDocument,
 } from "../utils/documents";
+import { buildPersonalizationSignature } from "../utils/personalizationPrompt";
 import { createRafBatcher } from "../utils/rafBatch";
 import {
   normalizeTonePreset,
@@ -29,6 +30,12 @@ export interface UseDocumentTranslationParams {
   targetLang: string;
   selectedTone: string;
   customInstruction: string;
+  resolvePreferences?: (params: {
+    sourceLang: string;
+    targetLang: string;
+    sourceText: string;
+    tone: string;
+  }) => PromptPreferenceRule[];
   privateMode?: boolean;
 }
 
@@ -38,6 +45,7 @@ function computeDocumentFingerprint(
   targetLang: string,
   tone: string,
   customInstruction: string,
+  personalizationSignature: string,
 ): string {
   return buildDocumentFingerprint({
     fileName: doc.filename,
@@ -47,6 +55,7 @@ function computeDocumentFingerprint(
     targetLang,
     tone,
     customInstruction,
+    personalizationSignature,
     chunkTexts: doc.chunks.map((c) => (c.kind === "text" ? c.text : c.segments.join("\u001e"))),
   });
 }
@@ -82,6 +91,7 @@ export function useDocumentTranslation({
   targetLang,
   selectedTone,
   customInstruction,
+  resolvePreferences,
   privateMode = false,
 }: UseDocumentTranslationParams) {
   const { messages } = useI18n();
@@ -102,18 +112,32 @@ export function useDocumentTranslation({
 
   const docAbortRef = useRef<AbortController | null>(null);
   const parseSeqRef = useRef(0);
+  const currentFingerprintRef = useRef<string | null>(null);
+  const privateModeRef = useRef(privateMode);
+  privateModeRef.current = privateMode;
 
   const normalizedTone = normalizeTonePreset(selectedTone);
   const currentFingerprint = useMemo(() => {
     if (!parsedDoc) return null;
+    const resolvedPrefs = resolvePreferences
+      ? resolvePreferences({
+          sourceLang,
+          targetLang,
+          sourceText: parsedDoc.sourcePreview,
+          tone: normalizedTone,
+        })
+      : [];
     return computeDocumentFingerprint(
       parsedDoc,
       sourceLang,
       targetLang,
       normalizedTone,
       customInstruction.trim(),
+      buildPersonalizationSignature(resolvedPrefs),
     );
-  }, [parsedDoc, sourceLang, targetLang, normalizedTone, customInstruction]);
+  }, [parsedDoc, sourceLang, targetLang, normalizedTone, customInstruction, resolvePreferences]);
+
+  currentFingerprintRef.current = currentFingerprint;
 
   useEffect(() => {
     if (privateMode || !currentFingerprint) {
@@ -195,6 +219,15 @@ export function useDocumentTranslation({
 
       const toneToUse = normalizeTonePreset(overrideTone ?? selectedTone);
       const baseInstruction = (overrideInstruction ?? customInstruction).trim();
+      const resolvedPreferences = resolvePreferences
+        ? resolvePreferences({
+            sourceLang,
+            targetLang,
+            sourceText: parsedDoc.sourcePreview,
+            tone: toneToUse,
+          })
+        : [];
+      const personalizationSignature = buildPersonalizationSignature(resolvedPreferences);
       const requestedModelId = selectedModel || activeProvider.default_model || "";
       const requestedSnapshot: TranslationSettingsSnapshot = {
         providerId: activeProvider.id,
@@ -204,6 +237,7 @@ export function useDocumentTranslation({
         targetLang,
         tone: toneToUse,
         customInstruction: baseInstruction,
+        personalizationSignature,
       };
       let resolvedModelName = requestedSnapshot.modelName;
 
@@ -213,6 +247,7 @@ export function useDocumentTranslation({
         targetLang,
         toneToUse,
         baseInstruction,
+        personalizationSignature,
       );
 
       let initialCompletedChunks: ReadonlyArray<string | string[]> | undefined;
@@ -248,7 +283,7 @@ export function useDocumentTranslation({
           signal: controller.signal,
           initialCompletedChunks,
           onChunkCompleted: (completedChunks) => {
-            if (privateMode || controller.signal.aborted) return;
+            if (privateModeRef.current || controller.signal.aborted) return;
             documentCheckpointStore.save({
               fingerprint: activeFingerprint,
               fileName: parsedDoc.filename,
@@ -285,6 +320,9 @@ export function useDocumentTranslation({
                 tone: toneToUse,
                 custom_instruction: combinedInstruction,
                 previous_translation: "",
+                ...(resolvedPreferences.length > 0
+                  ? { user_preferences: resolvedPreferences }
+                  : {}),
               },
               (event) => {
                 if (signal?.aborted) return;
@@ -341,8 +379,10 @@ export function useDocumentTranslation({
         }
       } finally {
         progressBatcher.cancel();
-        if (!privateMode) {
-          setResumableCheckpoint(documentCheckpointStore.load(activeFingerprint));
+        if (!privateModeRef.current && currentFingerprintRef.current) {
+          setResumableCheckpoint(documentCheckpointStore.load(currentFingerprintRef.current));
+        } else {
+          setResumableCheckpoint(null);
         }
         if (docAbortRef.current === controller) {
           docAbortRef.current = null;
@@ -355,6 +395,7 @@ export function useDocumentTranslation({
       activeProvider,
       selectedTone,
       customInstruction,
+      resolvePreferences,
       targetLang,
       selectedModel,
       selectedModelDisplayName,

@@ -11,6 +11,7 @@ import { useI18n } from "../i18n";
 import { generateHistoryId, historyStore, isPrivateHistoryId } from "../storage/historyStore";
 import type {
   LLMProvider,
+  PromptPreferenceRule,
   QAMessage,
   QAPastMessage,
   QAStreamResult,
@@ -78,6 +79,7 @@ export interface UseQaChatParams {
   currentHistoryIdRef: React.RefObject<string | null>;
   activeProvider: LLMProvider | null;
   selectedModel: string;
+  activePreferences?: PromptPreferenceRule[];
   privateMode?: boolean;
   onUpdateCurrentHistory: (record: TranslationHistoryRecord) => void;
   onRefreshHistories: () => void;
@@ -88,6 +90,7 @@ export function useQaChat({
   currentHistoryIdRef,
   activeProvider,
   selectedModel,
+  activePreferences = [],
   privateMode = false,
   onUpdateCurrentHistory,
   onRefreshHistories,
@@ -172,6 +175,7 @@ export function useQaChat({
             provider_id: activeProvider?.id || targetHistory.provider_id || null,
             model: selectedModel || activeProvider?.default_model || "",
             ui_lang: locale,
+            ...(activePreferences.length > 0 ? { user_preferences: activePreferences } : {}),
           },
           (event) => {
             if (controller.signal.aborted) return;
@@ -283,6 +287,7 @@ export function useQaChat({
       qaMessages,
       activeProvider,
       selectedModel,
+      activePreferences,
       privateMode,
       locale,
       currentHistoryIdRef,

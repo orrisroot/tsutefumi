@@ -111,19 +111,45 @@ describe("translationSettings utilities", () => {
     ).toEqual([]);
   });
 
+  it("detects personalization signature changes without falsely flagging legacy snapshots", () => {
+    const withPref: TranslationSettingsSnapshot = {
+      ...BASE_SNAPSHOT,
+      personalizationSignature: "style\u001fAvoid katakana",
+    };
+
+    // Legacy snapshot without personalizationSignature should not falsely flag
+    expect(getStaleTranslationSettings(BASE_SNAPSHOT, withPref)).toEqual([]);
+
+    // Live snapshot detects changes when rules are added, modified, or toggled
+    expect(
+      getStaleTranslationSettings(withPref, {
+        ...withPref,
+        personalizationSignature: "style\u001fAvoid katakana\u001etone\u001fKeep warm",
+      }),
+    ).toEqual(["personalization"]);
+
+    expect(
+      getStaleTranslationSettings(withPref, {
+        ...withPref,
+        personalizationSignature: "",
+      }),
+    ).toEqual(["personalization"]);
+  });
+
   it("formats stale setting keys into a localized summary list", () => {
     expect(
       formatStaleSettingItems(
-        ["model", "targetLang", "tone"],
+        ["model", "targetLang", "tone", "personalization"],
         {
           model: "モデル",
           sourceLang: "原文言語",
           targetLang: "出力言語",
           tone: "トーン",
           customInstruction: "追加指示",
+          personalization: "パーソナライズ",
         },
         "・",
       ),
-    ).toBe("モデル・出力言語・トーン");
+    ).toBe("モデル・出力言語・トーン・パーソナライズ");
   });
 });

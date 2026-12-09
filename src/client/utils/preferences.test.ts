@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_CUSTOM_INSTRUCTION_CHARS } from "../../shared/constants.ts";
 import {
   loadCustomInstructionPreference,
+  loadPersonalizationEnabledPreference,
   loadSelectedModelPreference,
   loadSelectedProviderPreference,
   loadSidebarOpenPreference,
@@ -13,6 +14,7 @@ import {
   providerModelStorageKey,
   STORAGE_KEYS,
   saveCustomInstructionPreference,
+  savePersonalizationEnabledPreference,
   saveSelectedModelPreference,
   saveSelectedProviderPreference,
   saveSidebarOpenPreference,
@@ -61,6 +63,7 @@ describe("client localStorage preferences", () => {
     expect(loadTargetLangPreference()).toBe("en");
     expect(loadTonePreference()).toBe("standard");
     expect(loadCustomInstructionPreference()).toBe("");
+    expect(loadPersonalizationEnabledPreference()).toBe(true);
 
     // Narrow mobile viewports default the sidebar to closed when unset
     stubWindow(768);
@@ -112,6 +115,14 @@ describe("client localStorage preferences", () => {
     saveCustomInstructionPreference("");
     expect(store.has("tsutefumi_custom_instruction")).toBe(false);
     expect(loadCustomInstructionPreference()).toBe("");
+
+    savePersonalizationEnabledPreference(false);
+    expect(store.get("tsutefumi_personalization_enabled")).toBe("false");
+    expect(loadPersonalizationEnabledPreference()).toBe(false);
+
+    savePersonalizationEnabledPreference(true);
+    expect(store.has("tsutefumi_personalization_enabled")).toBe(false);
+    expect(loadPersonalizationEnabledPreference()).toBe(true);
   });
 
   it("falls back safely when stored preference values are invalid or oversized", () => {

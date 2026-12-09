@@ -6,6 +6,7 @@ export type TelemetryRouteKind =
   | "translate"
   | "qa"
   | "format"
+  | "extract"
   | "models"
   | "meta"
   | "health"
@@ -252,6 +253,7 @@ export class TelemetryCollector {
     translate: 0,
     qa: 0,
     format: 0,
+    extract: 0,
     models: 0,
     meta: 0,
     health: 0,
@@ -447,7 +449,10 @@ export class TelemetryCollector {
         provider.aborted += 1;
       } else {
         provider.failed += 1;
-        provider.consecutiveFailures += 1;
+        // Client-influenced structured parse errors should not poison upstream provider health
+        if (params.errorKind !== "parse") {
+          provider.consecutiveFailures += 1;
+        }
         provider.lastErrorAt = timestamp;
         provider.lastErrorKind =
           params.errorKind ?? (params.outcome === "empty" ? "empty_response" : "error");

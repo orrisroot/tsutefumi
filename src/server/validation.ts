@@ -1,7 +1,12 @@
 import {
-  LANGUAGE_PROMPT_NAMES,
   MAX_CUSTOM_INSTRUCTION_CHARS,
+  MAX_EXISTING_PREFERENCES_FOR_EXTRACT,
+  MAX_EXISTING_PREFERENCES_TOTAL_CHARS,
   MAX_FORMAT_INSTRUCTION_CHARS,
+  MAX_GLOSSARY_NOTE_CHARS,
+  MAX_GLOSSARY_TERM_CHARS,
+  MAX_GLOSSARY_TERMS_PER_REQUEST,
+  MAX_GLOSSARY_TOTAL_CHARS,
   MAX_MODEL_NAME_CHARS,
   MAX_PROVIDER_ID_CHARS,
   MAX_QA_CONTEXT_MESSAGES,
@@ -11,10 +16,23 @@ import {
   MAX_QA_QUESTION_CHARS,
   MAX_SOURCE_TEXT_CHARS,
   MAX_TRANSLATED_TEXT_CHARS,
+  MAX_USER_PREFERENCE_RULE_CHARS,
+  MAX_USER_PREFERENCE_RULES,
+  MAX_USER_PREFERENCE_TOTAL_CHARS,
   VALID_FORMAT_TEMPLATES,
+  VALID_PREFERENCE_CATEGORIES,
+  VALID_SOURCE_LANGS,
+  VALID_TARGET_LANGS,
   VALID_TONES,
 } from "../shared/constants.ts";
-import type { MarkdownFormatTemplate, QAPastMessage } from "../shared/types.ts";
+import { hasDisallowedInvisibleChars } from "../shared/personalization.ts";
+import type {
+  MarkdownFormatTemplate,
+  PreferenceRuleCategory,
+  PromptGlossaryEntry,
+  PromptPreferenceRule,
+  QAPastMessage,
+} from "../shared/types.ts";
 
 export interface ValidatedTranslateRequest {
   provider_id: string;
@@ -25,6 +43,8 @@ export interface ValidatedTranslateRequest {
   tone: string;
   custom_instruction: string;
   previous_translation: string;
+  user_preferences: PromptPreferenceRule[];
+  glossary_terms: PromptGlossaryEntry[];
 }
 
 export interface ValidatedQaRequest {
@@ -39,6 +59,8 @@ export interface ValidatedQaRequest {
   provider_id: string;
   model: string;
   ui_lang: string;
+  user_preferences: PromptPreferenceRule[];
+  glossary_terms: PromptGlossaryEntry[];
 }
 
 export interface ValidatedFormatRequest {
@@ -53,6 +75,21 @@ export interface ValidatedFormatRequest {
   ui_lang: string;
 }
 
+export interface ValidatedExtractPreferencesRequest {
+  source_text: string;
+  translated_text: string;
+  source_lang: string;
+  target_lang: string;
+  tone: string;
+  custom_instruction: string;
+  qa_messages: QAPastMessage[];
+  existing_preferences: PromptPreferenceRule[];
+  include_glossary: boolean;
+  provider_id: string;
+  model: string;
+  ui_lang: string;
+}
+
 export type ValidationResult<T> =
   | { ok: true; data: T }
   | { ok: false; errors: Record<string, string[]> };
@@ -62,13 +99,7 @@ const SAFE_UI_LANG_RE = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}$/;
 const MAX_SHORT_TOKEN_CHARS = 32;
 
 function hasDisallowedControlChars(value: string): boolean {
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) {
-      return true;
-    }
-  }
-  return false;
+  return hasDisallowedInvisibleChars(value);
 }
 
 function addError(errors: Record<string, string[]>, field: string, message: string): void {
@@ -174,10 +205,10 @@ function parseCommonLlmFields(
     errors,
   );
 
-  if (!errors.source_lang && !(source_lang in LANGUAGE_PROMPT_NAMES)) {
+  if (!errors.source_lang && !VALID_SOURCE_LANGS.has(source_lang)) {
     addError(errors, "source_lang", "Unsupported source language.");
   }
-  if (!errors.target_lang && (target_lang === "auto" || !(target_lang in LANGUAGE_PROMPT_NAMES))) {
+  if (!errors.target_lang && !VALID_TARGET_LANGS.has(target_lang)) {
     addError(errors, "target_lang", "Unsupported target language.");
   }
 
@@ -217,6 +248,279 @@ function parseToneField(record: Record<string, unknown>, errors: Record<string, 
   return tone;
 }
 
+function parseUserPreferencesField(
+  record: Record<string, unknown>,
+  field: string,
+  errors: Record<string, string[]>,
+  limits: { maxItems: number; maxTotalChars: number } = {
+    maxItems: MAX_USER_PREFERENCE_RULES,
+    maxTotalChars: MAX_USER_PREFERENCE_TOTAL_CHARS,
+  },
+): PromptPreferenceRule[] {
+  const raw = record[field];
+  if (raw === undefined) {
+    return [];
+  }
+  if (!Array.isArray(raw)) {
+    addError(errors, field, `${field} must be an array.`);
+    return [];
+  }
+  if (raw.length > limits.maxItems) {
+    addError(errors, field, `${field} must contain at most ${limits.maxItems} items.`);
+    return [];
+  }
+
+  const parsed: PromptPreferenceRule[] = [];
+  let totalChars = 0;
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      addError(errors, field, "Each preference rule must be an object.");
+      return [];
+    }
+    const entry = item as Record<string, unknown>;
+    const category = entry.category;
+    if (typeof category !== "string" || !VALID_PREFERENCE_CATEGORIES.has(category)) {
+      addError(errors, field, "Unsupported preference category.");
+      return [];
+    }
+    if (typeof entry.rule !== "string" || !entry.rule.trim()) {
+      addError(errors, field, "Preference rule text cannot be empty.");
+      return [];
+    }
+    if (entry.rule.length > MAX_USER_PREFERENCE_RULE_CHARS) {
+      addError(
+        errors,
+        field,
+        `Preference rule text must be at most ${MAX_USER_PREFERENCE_RULE_CHARS} characters.`,
+      );
+      return [];
+    }
+    if (hasDisallowedControlChars(entry.rule)) {
+      addError(errors, field, "Preference rule text contains invalid control characters.");
+      return [];
+    }
+    const trimmedRule = entry.rule.trim();
+    totalChars += trimmedRule.length;
+    if (totalChars > limits.maxTotalChars) {
+      addError(
+        errors,
+        field,
+        `${field} must be at most ${limits.maxTotalChars} characters in total.`,
+      );
+      return [];
+    }
+    parsed.push({
+      category: category as PreferenceRuleCategory,
+      rule: trimmedRule,
+    });
+  }
+
+  return parsed;
+}
+
+function parseGlossaryTermsField(
+  record: Record<string, unknown>,
+  field: string,
+  errors: Record<string, string[]>,
+): PromptGlossaryEntry[] {
+  const raw = record[field];
+  if (raw === undefined) {
+    return [];
+  }
+  if (!Array.isArray(raw)) {
+    addError(errors, field, `${field} must be an array.`);
+    return [];
+  }
+  if (raw.length > MAX_GLOSSARY_TERMS_PER_REQUEST) {
+    addError(
+      errors,
+      field,
+      `${field} must contain at most ${MAX_GLOSSARY_TERMS_PER_REQUEST} items.`,
+    );
+    return [];
+  }
+
+  const parsed: PromptGlossaryEntry[] = [];
+  let totalChars = 0;
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      addError(errors, field, "Each glossary term must be an object.");
+      return [];
+    }
+    const entry = item as Record<string, unknown>;
+    if (typeof entry.source_term !== "string" || !entry.source_term.trim()) {
+      addError(errors, field, "Glossary source_term cannot be empty.");
+      return [];
+    }
+    if (entry.source_term.length > MAX_GLOSSARY_TERM_CHARS) {
+      addError(
+        errors,
+        field,
+        `Glossary source_term must be at most ${MAX_GLOSSARY_TERM_CHARS} characters.`,
+      );
+      return [];
+    }
+    if (hasDisallowedControlChars(entry.source_term)) {
+      addError(errors, field, "Glossary source_term contains invalid control characters.");
+      return [];
+    }
+
+    const doNotTranslate = entry.do_not_translate === true;
+    if (entry.do_not_translate !== undefined && typeof entry.do_not_translate !== "boolean") {
+      addError(errors, field, "Glossary do_not_translate must be a boolean.");
+      return [];
+    }
+
+    let targetTerm = "";
+    if (entry.target_term !== undefined) {
+      if (typeof entry.target_term !== "string") {
+        addError(errors, field, "Glossary target_term must be a string.");
+        return [];
+      }
+      if (entry.target_term.length > MAX_GLOSSARY_TERM_CHARS) {
+        addError(
+          errors,
+          field,
+          `Glossary target_term must be at most ${MAX_GLOSSARY_TERM_CHARS} characters.`,
+        );
+        return [];
+      }
+      if (hasDisallowedControlChars(entry.target_term)) {
+        addError(errors, field, "Glossary target_term contains invalid control characters.");
+        return [];
+      }
+      targetTerm = entry.target_term.trim();
+    }
+
+    if (!doNotTranslate && !targetTerm) {
+      addError(errors, field, "Glossary target_term is required unless do_not_translate is true.");
+      return [];
+    }
+
+    let note = "";
+    if (entry.note !== undefined) {
+      if (typeof entry.note !== "string") {
+        addError(errors, field, "Glossary note must be a string.");
+        return [];
+      }
+      if (entry.note.length > MAX_GLOSSARY_NOTE_CHARS) {
+        addError(
+          errors,
+          field,
+          `Glossary note must be at most ${MAX_GLOSSARY_NOTE_CHARS} characters.`,
+        );
+        return [];
+      }
+      if (hasDisallowedControlChars(entry.note)) {
+        addError(errors, field, "Glossary note contains invalid control characters.");
+        return [];
+      }
+      note = entry.note.trim();
+    }
+
+    const sourceTerm = entry.source_term.trim();
+    totalChars += sourceTerm.length + targetTerm.length + note.length;
+    if (totalChars > MAX_GLOSSARY_TOTAL_CHARS) {
+      addError(
+        errors,
+        field,
+        `${field} must be at most ${MAX_GLOSSARY_TOTAL_CHARS} characters in total.`,
+      );
+      return [];
+    }
+
+    parsed.push({
+      source_term: sourceTerm,
+      ...(targetTerm ? { target_term: targetTerm } : {}),
+      ...(doNotTranslate ? { do_not_translate: true } : {}),
+      ...(note ? { note } : {}),
+    });
+  }
+
+  return parsed;
+}
+
+function parseConversationPairsField(
+  record: Record<string, unknown>,
+  field: string,
+  errors: Record<string, string[]>,
+  options: { required?: boolean } = {},
+): QAPastMessage[] {
+  const raw = record[field];
+  if (raw === undefined) {
+    if (options.required) {
+      addError(errors, field, `${field} is required.`);
+    }
+    return [];
+  }
+  if (!Array.isArray(raw)) {
+    addError(errors, field, `${field} must be an array.`);
+    return [];
+  }
+  if (options.required && raw.length === 0) {
+    addError(errors, field, `${field} must contain at least one completed exchange.`);
+    return [];
+  }
+  if (raw.length > MAX_QA_PAST_MESSAGES_INPUT) {
+    addError(errors, field, `${field} must contain at most ${MAX_QA_PAST_MESSAGES_INPUT} items.`);
+    return [];
+  }
+
+  const parsed: QAPastMessage[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      addError(errors, field, "Invalid message format.");
+      return [];
+    }
+    const m = item as Record<string, unknown>;
+    if (m.role !== "user" && m.role !== "assistant") {
+      addError(errors, field, 'Message role must be "user" or "assistant".');
+      return [];
+    }
+    const expectedRole = parsed.length % 2 === 0 ? "user" : "assistant";
+    if (m.role !== expectedRole) {
+      addError(
+        errors,
+        field,
+        `${field} must alternate user and assistant turns starting with user.`,
+      );
+      return [];
+    }
+    if (typeof m.content !== "string" || !m.content.trim()) {
+      addError(errors, field, "Message content cannot be empty.");
+      return [];
+    }
+    if (m.content.length > MAX_QA_PAST_MESSAGE_CHARS) {
+      addError(
+        errors,
+        field,
+        `Message content must be at most ${MAX_QA_PAST_MESSAGE_CHARS} characters.`,
+      );
+      return [];
+    }
+    parsed.push({ role: m.role, content: m.content });
+  }
+
+  if (parsed.length % 2 !== 0) {
+    addError(errors, field, `${field} must consist of completed user and assistant pairs.`);
+    return [];
+  }
+
+  if (parsed.length > 0) {
+    const activeContext = parsed.slice(-MAX_QA_CONTEXT_MESSAGES);
+    const totalContextChars = activeContext.reduce((sum, item) => sum + item.content.length, 0);
+    if (totalContextChars > MAX_QA_PAST_MESSAGES_TOTAL_CHARS) {
+      addError(
+        errors,
+        field,
+        `Recent conversation history must be at most ${MAX_QA_PAST_MESSAGES_TOTAL_CHARS} characters in total.`,
+      );
+    }
+  }
+
+  return parsed;
+}
+
 export function validateTranslateRequest(
   raw: unknown,
 ): ValidationResult<ValidatedTranslateRequest> {
@@ -247,6 +551,8 @@ export function validateTranslateRequest(
     { defaultValue: "", maxLength: MAX_TRANSLATED_TEXT_CHARS },
     errors,
   );
+  const user_preferences = parseUserPreferencesField(record, "user_preferences", errors);
+  const glossary_terms = parseGlossaryTermsField(record, "glossary_terms", errors);
 
   if (Object.keys(errors).length > 0) {
     return { ok: false, errors };
@@ -263,6 +569,8 @@ export function validateTranslateRequest(
       tone,
       custom_instruction,
       previous_translation,
+      user_preferences,
+      glossary_terms,
     },
   };
 }
@@ -308,71 +616,11 @@ export function validateQaRequest(raw: unknown): ValidationResult<ValidatedQaReq
     errors,
   );
 
-  const past_messages: QAPastMessage[] = [];
-  if (record.past_messages !== undefined) {
-    if (!Array.isArray(record.past_messages)) {
-      addError(errors, "past_messages", "past_messages must be an array.");
-    } else if (record.past_messages.length > MAX_QA_PAST_MESSAGES_INPUT) {
-      addError(
-        errors,
-        "past_messages",
-        `past_messages must contain at most ${MAX_QA_PAST_MESSAGES_INPUT} items.`,
-      );
-    } else {
-      for (const item of record.past_messages) {
-        if (!item || typeof item !== "object" || Array.isArray(item)) {
-          addError(errors, "past_messages", "Invalid message format.");
-          break;
-        }
-        const m = item as Record<string, unknown>;
-        if (m.role !== "user" && m.role !== "assistant") {
-          addError(errors, "past_messages", 'Message role must be "user" or "assistant".');
-          break;
-        }
-        const expectedRole = past_messages.length % 2 === 0 ? "user" : "assistant";
-        if (m.role !== expectedRole) {
-          addError(
-            errors,
-            "past_messages",
-            "past_messages must alternate user and assistant turns starting with user.",
-          );
-          break;
-        }
-        if (typeof m.content !== "string" || !m.content.trim()) {
-          addError(errors, "past_messages", "Message content cannot be empty.");
-          break;
-        }
-        if (m.content.length > MAX_QA_PAST_MESSAGE_CHARS) {
-          addError(
-            errors,
-            "past_messages",
-            `Message content must be at most ${MAX_QA_PAST_MESSAGE_CHARS} characters.`,
-          );
-          break;
-        }
-        past_messages.push({ role: m.role, content: m.content });
-      }
-      if (!errors.past_messages && past_messages.length % 2 !== 0) {
-        addError(
-          errors,
-          "past_messages",
-          "past_messages must consist of completed user and assistant pairs.",
-        );
-      }
-    }
-  }
-
-  if (!errors.past_messages && past_messages.length > 0) {
-    const activeContext = past_messages.slice(-MAX_QA_CONTEXT_MESSAGES);
-    const totalContextChars = activeContext.reduce((sum, item) => sum + item.content.length, 0);
-    if (totalContextChars > MAX_QA_PAST_MESSAGES_TOTAL_CHARS) {
-      addError(
-        errors,
-        "past_messages",
-        `Recent conversation history must be at most ${MAX_QA_PAST_MESSAGES_TOTAL_CHARS} characters in total.`,
-      );
-    }
-  }
+  const past_messages = parseConversationPairsField(record, "past_messages", errors, {
+    required: false,
+  });
+  const user_preferences = parseUserPreferencesField(record, "user_preferences", errors);
+  const glossary_terms = parseGlossaryTermsField(record, "glossary_terms", errors);
 
   if (Object.keys(errors).length > 0) {
     return { ok: false, errors };
@@ -389,6 +637,79 @@ export function validateQaRequest(raw: unknown): ValidationResult<ValidatedQaReq
       custom_instruction,
       past_messages,
       question: questionRaw.trim(),
+      provider_id,
+      model,
+      ui_lang,
+      user_preferences,
+      glossary_terms,
+    },
+  };
+}
+
+export function validateExtractPreferencesRequest(
+  raw: unknown,
+): ValidationResult<ValidatedExtractPreferencesRequest> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, errors: { detail: ["Request body must be a JSON object."] } };
+  }
+  const record = raw as Record<string, unknown>;
+  const errors: Record<string, string[]> = {};
+
+  const { provider_id, model, source_lang, target_lang, ui_lang } = parseCommonLlmFields(
+    record,
+    errors,
+    { includeUiLang: true },
+  );
+  const tone = parseToneField(record, errors);
+  const source_text = asRequiredNonBlankString(
+    record,
+    "source_text",
+    MAX_SOURCE_TEXT_CHARS,
+    "Source text is required.",
+    errors,
+  );
+  const translated_text = asRequiredNonBlankString(
+    record,
+    "translated_text",
+    MAX_TRANSLATED_TEXT_CHARS,
+    "Translated text is required.",
+    errors,
+  );
+  const custom_instruction = asOptionalString(
+    record,
+    "custom_instruction",
+    { defaultValue: "", maxLength: MAX_CUSTOM_INSTRUCTION_CHARS },
+    errors,
+  );
+  const qa_messages = parseConversationPairsField(record, "qa_messages", errors, {
+    required: true,
+  });
+  const existing_preferences = parseUserPreferencesField(record, "existing_preferences", errors, {
+    maxItems: MAX_EXISTING_PREFERENCES_FOR_EXTRACT,
+    maxTotalChars: MAX_EXISTING_PREFERENCES_TOTAL_CHARS,
+  });
+
+  if (record.include_glossary !== undefined && typeof record.include_glossary !== "boolean") {
+    addError(errors, "include_glossary", "include_glossary must be a boolean.");
+  }
+  const include_glossary = record.include_glossary === true;
+
+  if (Object.keys(errors).length > 0) {
+    return { ok: false, errors };
+  }
+
+  return {
+    ok: true,
+    data: {
+      source_text,
+      translated_text,
+      source_lang,
+      target_lang,
+      tone,
+      custom_instruction,
+      qa_messages,
+      existing_preferences,
+      include_glossary,
       provider_id,
       model,
       ui_lang,

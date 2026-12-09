@@ -1,5 +1,7 @@
 import type {
   AppMeta,
+  ExtractPreferencesStreamEvent,
+  ExtractPreferencesStreamRequest,
   FormatStreamEvent,
   FormatStreamRequest,
   LLMProvider,
@@ -258,5 +260,20 @@ export const api = {
     idleTimeoutMs?: number,
   ): Promise<void> {
     return streamPost<FormatStreamEvent>("/format/stream", payload, onEvent, signal, idleTimeoutMs);
+  },
+
+  streamExtractPreferences(
+    payload: ExtractPreferencesStreamRequest,
+    onEvent: (event: ExtractPreferencesStreamEvent) => void,
+    signal?: AbortSignal,
+    idleTimeoutMs?: number,
+  ): Promise<void> {
+    return streamPost<ExtractPreferencesStreamEvent>(
+      "/preferences/extract/stream",
+      payload,
+      onEvent,
+      signal,
+      idleTimeoutMs,
+    );
   },
 };

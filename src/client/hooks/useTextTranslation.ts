@@ -10,6 +10,7 @@ import {
 } from "../storage/historyStore";
 import type {
   LLMProvider,
+  PromptPreferenceRule,
   QAMessage,
   TranslateStreamResult,
   TranslationHistoryRecord,
@@ -21,6 +22,7 @@ import {
   saveAutoTranslatePreference,
   shouldScheduleAutoTranslate,
 } from "../utils/autoTranslate";
+import { buildPersonalizationSignature } from "../utils/personalizationPrompt";
 import { createRafBatcher } from "../utils/rafBatch";
 import { createStreamAccumulator } from "../utils/streamAccumulator";
 import {
@@ -38,6 +40,12 @@ export interface UseTextTranslationParams {
   translatedText: string;
   selectedTone: string;
   customInstruction: string;
+  resolvePreferences?: (params: {
+    sourceLang: string;
+    targetLang: string;
+    sourceText: string;
+    tone: string;
+  }) => PromptPreferenceRule[];
   privateMode?: boolean;
   currentHistory: TranslationHistoryRecord | null;
   onSetTranslatedText: (text: string) => void;
@@ -67,6 +75,7 @@ export function useTextTranslation({
   translatedText,
   selectedTone,
   customInstruction,
+  resolvePreferences,
   privateMode = false,
   currentHistory,
   onSetTranslatedText,
@@ -125,6 +134,15 @@ export function useTextTranslation({
 
       const toneToUse = normalizeTonePreset(options?.tone ?? selectedTone);
       const instructionToUse = options?.customInstruction ?? customInstruction;
+      const resolvedPreferences = resolvePreferences
+        ? resolvePreferences({
+            sourceLang,
+            targetLang,
+            sourceText,
+            tone: toneToUse,
+          })
+        : [];
+      const personalizationSignature = buildPersonalizationSignature(resolvedPreferences);
       const prevTranslation = options?.usePreviousTranslation ? translatedText : "";
       const requestedProviderId = activeProvider.id;
       const requestedModelId = selectedModel || activeProvider.default_model || "";
@@ -181,6 +199,7 @@ export function useTextTranslation({
             tone: toneToUse,
             custom_instruction: instructionToUse,
             previous_translation: prevTranslation,
+            ...(resolvedPreferences.length > 0 ? { user_preferences: resolvedPreferences } : {}),
           },
           (event) => {
             if (controller.signal.aborted) return;
@@ -224,6 +243,7 @@ export function useTextTranslation({
             targetLang: requestedTargetLang,
             tone: toneToUse,
             customInstruction: instructionToUse,
+            personalizationSignature,
           });
           if (privateMode) {
             const nowIso = new Date().toISOString();
@@ -306,6 +326,7 @@ export function useTextTranslation({
       activeProvider,
       selectedTone,
       customInstruction,
+      resolvePreferences,
       privateMode,
       translatedText,
       currentHistory,

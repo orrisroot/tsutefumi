@@ -34,6 +34,113 @@ export interface LLMProvider {
   is_default: boolean;
 }
 
+export type RuleProfileOwnership = "personal" | "team";
+export type PreferenceRuleCategory = "style" | "tone" | "terminology" | "qa";
+export type RuleApplyTarget = "translate" | "qa";
+export type RuleOrigin = "manual" | "qa_extract" | "qa_auto" | "selection" | "merged" | "import";
+
+export interface RuleScope {
+  /** Source language code (e.g. "en", "ja") or null for any source language. */
+  source_lang: string | null;
+  /** Target language code (e.g. "ja", "en") or null for any target language. */
+  target_lang: string | null;
+  /** Tone preset IDs where this rule applies; empty array means all tones. */
+  tones: string[];
+}
+
+export interface RuleProvenance {
+  history_id?: string | null;
+  qa_message_ids?: string[];
+  snippet?: string;
+  merged_from_ids?: string[];
+}
+
+export interface RuleSyncMetadata {
+  remote_id?: string | null;
+  etag?: string | null;
+  revision?: number;
+  synced_at?: string | null;
+}
+
+export interface RuleProfileRecord {
+  id: string;
+  schema_version: 1;
+  name: string;
+  description: string;
+  is_default: boolean;
+  ownership: RuleProfileOwnership;
+  read_only: boolean;
+  enabled: boolean;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+  sync?: RuleSyncMetadata;
+}
+
+export interface PreferenceRuleRecord {
+  id: string;
+  schema_version: 1;
+  profile_id: string;
+  category: PreferenceRuleCategory;
+  rule: string;
+  applies_to: RuleApplyTarget[];
+  scope: RuleScope;
+  enabled: boolean;
+  priority: number;
+  origin: RuleOrigin;
+  provenance: RuleProvenance | null;
+  created_at: string;
+  updated_at: string;
+  sync?: RuleSyncMetadata;
+}
+
+export interface GlossaryEntryRecord {
+  id: string;
+  schema_version: 1;
+  profile_id: string;
+  source_term: string;
+  source_term_normalized: string;
+  target_term: string;
+  do_not_translate: boolean;
+  case_sensitive: boolean;
+  note: string;
+  scope: RuleScope;
+  enabled: boolean;
+  priority: number;
+  origin: RuleOrigin;
+  provenance: RuleProvenance | null;
+  created_at: string;
+  updated_at: string;
+  sync?: RuleSyncMetadata;
+}
+
+export interface PersonalizationMetaRecord {
+  key: string;
+  value: unknown;
+  updated_at: string;
+}
+
+export interface PersonalizationExportBundle {
+  format: "tsutefumi-personalization";
+  schema_version: 1;
+  exported_at: string;
+  profiles: RuleProfileRecord[];
+  preference_rules: PreferenceRuleRecord[];
+  glossary_entries: GlossaryEntryRecord[];
+}
+
+export interface PromptPreferenceRule {
+  category: PreferenceRuleCategory;
+  rule: string;
+}
+
+export interface PromptGlossaryEntry {
+  source_term: string;
+  target_term?: string;
+  do_not_translate?: boolean;
+  note?: string;
+}
+
 export interface TranslateStreamRequest {
   provider_id?: string | null;
   model?: string;
@@ -43,6 +150,8 @@ export interface TranslateStreamRequest {
   tone: string;
   custom_instruction?: string;
   previous_translation?: string;
+  user_preferences?: PromptPreferenceRule[];
+  glossary_terms?: PromptGlossaryEntry[];
 }
 
 export interface TranslateStreamResult {
@@ -78,6 +187,8 @@ export interface QAStreamRequest {
   provider_id?: string | null;
   model?: string;
   ui_lang?: string;
+  user_preferences?: PromptPreferenceRule[];
+  glossary_terms?: PromptGlossaryEntry[];
 }
 
 export interface QAStreamResult {
@@ -124,4 +235,55 @@ export type FormatStreamEvent =
   | { type: "promote_to_reasoning"; delta: string }
   | { type: "content"; delta: string }
   | { type: "done"; result: FormatStreamResult }
+  | { type: "error"; message: string };
+
+export interface ExtractedPreferenceCandidate {
+  kind: "preference";
+  category: PreferenceRuleCategory;
+  rule: string;
+  applies_to: RuleApplyTarget[];
+  scope: RuleScope;
+  reason: string;
+}
+
+export interface ExtractedGlossaryCandidate {
+  kind: "glossary";
+  source_term: string;
+  target_term: string;
+  do_not_translate: boolean;
+  note: string;
+  scope: RuleScope;
+  reason: string;
+}
+
+export type ExtractedRuleCandidate = ExtractedPreferenceCandidate | ExtractedGlossaryCandidate;
+
+export interface ExtractPreferencesStreamRequest {
+  source_text: string;
+  translated_text: string;
+  source_lang: string;
+  target_lang: string;
+  tone: string;
+  custom_instruction?: string;
+  qa_messages: QAPastMessage[];
+  existing_preferences?: PromptPreferenceRule[];
+  include_glossary?: boolean;
+  provider_id?: string | null;
+  model?: string;
+  ui_lang?: string;
+}
+
+export interface ExtractPreferencesStreamResult {
+  provider_id: string;
+  provider_name: string;
+  model_name: string;
+  candidates: ExtractedRuleCandidate[];
+  reasoning_text: string;
+}
+
+export type ExtractPreferencesStreamEvent =
+  | { type: "start"; provider_id: string; provider_name: string; model: string }
+  | { type: "reasoning"; delta: string }
+  | { type: "promote_to_reasoning"; delta: string }
+  | { type: "done"; result: ExtractPreferencesStreamResult }
   | { type: "error"; message: string };

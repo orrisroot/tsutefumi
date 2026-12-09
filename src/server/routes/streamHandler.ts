@@ -4,7 +4,12 @@
 
 import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
-import type { FormatStreamEvent, QAStreamEvent, TranslateStreamEvent } from "../../shared/types.ts";
+import type {
+  ExtractPreferencesStreamEvent,
+  FormatStreamEvent,
+  QAStreamEvent,
+  TranslateStreamEvent,
+} from "../../shared/types.ts";
 import {
   LLMClientError,
   type StreamChatCompletionParams,
@@ -44,14 +49,20 @@ export type ApiBindings = {
 
 export type ApiContext = Context<ApiBindings>;
 
-export type StreamKind = "translate" | "qa" | "format";
-export type EmptyResponseKind = "translation" | "qa" | "format";
-export type AnyStreamEvent = TranslateStreamEvent | QAStreamEvent | FormatStreamEvent;
+export type StreamKind = "translate" | "qa" | "format" | "extract";
+export type EmptyResponseKind = "translation" | "qa" | "format" | "extract";
+export type AnyStreamEvent =
+  | TranslateStreamEvent
+  | QAStreamEvent
+  | FormatStreamEvent
+  | ExtractPreferencesStreamEvent;
 
 export interface StreamEndpointSpec<TData, TEvent extends AnyStreamEvent> {
   kind: StreamKind;
   emptyKind: EmptyResponseKind;
   unexpectedErrorMessage: string;
+  /** Set false for structured endpoints that parse final output on the server instead of streaming raw content tokens. */
+  emitContentDeltas?: boolean;
   validate: (raw: unknown) => ValidationResult<TData>;
   getProviderSelection: (data: TData) => { providerId: string; model: string };
   buildMessages: (data: TData) => ChatMessage[];
@@ -64,6 +75,7 @@ export interface StreamEndpointSpec<TData, TEvent extends AnyStreamEvent> {
     model: string;
     content: string;
     reasoning: string;
+    data: TData;
   }) => TEvent;
 }
 
@@ -103,6 +115,15 @@ const EMPTY_RESPONSE_MESSAGES: Record<
       "The model only returned reasoning output without a translation. Please retry or try another model.",
     empty:
       "The model returned an empty translation. Please select another model or check your input.",
+  },
+  extract: {
+    lengthWithReasoning:
+      "The model reached the token limit while reasoning before extracting preferences. Increase or clear qa_max_tokens / max_tokens in providers.json, or try another model.",
+    lengthWithoutReasoning:
+      "The model reached the token limit before extracting preferences. Increase or clear qa_max_tokens / max_tokens in providers.json, or try another model.",
+    reasoningOnly:
+      "The model only returned reasoning output without extracted preferences. Please retry or try another model.",
+    empty: "The model returned an empty response while extracting preferences.",
   },
 };
 
@@ -466,17 +487,27 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
                 reasoningParts.push(evt.text);
                 await sendEvent({ type: "reasoning", delta: evt.text });
               } else if (evt.kind === "promote_to_reasoning") {
-                if (contentParts.length > 0) {
-                  reasoningParts.push(...contentParts);
+                const promotedBuffered = contentParts.length > 0 ? contentParts.join("") : "";
+                if (promotedBuffered) {
+                  reasoningParts.push(promotedBuffered);
                   contentParts.length = 0;
                 }
                 if (evt.text) {
                   reasoningParts.push(evt.text);
                 }
-                await sendEvent({ type: "promote_to_reasoning", delta: evt.text });
+                if (spec.emitContentDeltas === false) {
+                  const fullPromoted = promotedBuffered + evt.text;
+                  if (fullPromoted) {
+                    await sendEvent({ type: "reasoning", delta: fullPromoted });
+                  }
+                } else {
+                  await sendEvent({ type: "promote_to_reasoning", delta: evt.text });
+                }
               } else {
                 contentParts.push(evt.text);
-                await sendEvent({ type: "content", delta: evt.text });
+                if (spec.emitContentDeltas !== false) {
+                  await sendEvent({ type: "content", delta: evt.text });
+                }
               }
             }
           }
@@ -531,6 +562,39 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
             return;
           }
 
+          const finalEvent = spec.buildDoneEvent({
+            provider,
+            model: displayName,
+            content: outputText,
+            reasoning: reasoningText,
+            data,
+          });
+
+          if (finalEvent.type === "error") {
+            recordOutcomeOnce({
+              providerId: provider.id,
+              providerName: provider.name,
+              model: publicModel,
+              outcome: "error",
+              durationMs,
+              ttftMs,
+              errorKind: "parse",
+              reportedUsage,
+              estimatedUsage,
+            });
+            deps.logger.warn("llm.stream.error", {
+              request_id: requestId,
+              kind: spec.kind,
+              provider_id: provider.id,
+              model,
+              error_kind: "parse",
+              output_chars: outputText.length,
+              duration_ms: durationMs,
+            });
+            await sendEvent(finalEvent);
+            return;
+          }
+
           recordOutcomeOnce({
             providerId: provider.id,
             providerName: provider.name,
@@ -559,14 +623,7 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
             token_source: reportedUsage ? "upstream" : "estimated",
           });
 
-          await sendEvent(
-            spec.buildDoneEvent({
-              provider,
-              model: displayName,
-              content: outputText,
-              reasoning: reasoningText,
-            }),
-          );
+          await sendEvent(finalEvent);
         } catch (err) {
           if (outcomeRecorded) {
             return;

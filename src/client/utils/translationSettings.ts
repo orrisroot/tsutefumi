@@ -2,7 +2,13 @@ import { TONE_PRESETS } from "../../shared/constants.ts";
 
 const PRESET_TONE_ID_SET = new Set(TONE_PRESETS.map((tone) => tone.id));
 
-export type StaleSettingKey = "model" | "sourceLang" | "targetLang" | "tone" | "customInstruction";
+export type StaleSettingKey =
+  | "model"
+  | "sourceLang"
+  | "targetLang"
+  | "tone"
+  | "customInstruction"
+  | "personalization";
 
 export interface TranslationSettingsSnapshot {
   providerId: string;
@@ -14,6 +20,8 @@ export interface TranslationSettingsSnapshot {
   targetLang: string;
   tone: string;
   customInstruction: string;
+  /** Canonical signature of active personalization rules applied during the run. */
+  personalizationSignature?: string;
 }
 
 /**
@@ -79,6 +87,13 @@ export function getStaleTranslationSettings(
   if (applied.customInstruction.trim() !== current.customInstruction.trim()) {
     stale.push("customInstruction");
   }
+  if (
+    applied.personalizationSignature !== undefined &&
+    current.personalizationSignature !== undefined &&
+    applied.personalizationSignature !== current.personalizationSignature
+  ) {
+    stale.push("personalization");
+  }
 
   return stale;
 }
@@ -89,6 +104,7 @@ export interface StaleSettingLabels {
   targetLang: string;
   tone: string;
   customInstruction: string;
+  personalization: string;
 }
 
 export function formatStaleSettingItems(

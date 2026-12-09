@@ -1,9 +1,11 @@
 import {
+  BookmarkPlus,
   Check,
   ChevronDown,
   ChevronUp,
   Copy,
   Download,
+  Loader2,
   MessageSquareText,
   SendHorizontal,
   Sparkles,
@@ -13,13 +15,15 @@ import {
 import { memo, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { MAX_QA_QUESTION_CHARS } from "../../shared/constants.ts";
 import { interpolate, useI18n } from "../i18n";
-import type { QAMessage } from "../types";
+import { isPrivateHistoryId } from "../storage/historyStore";
+import type { ExtractedPreferenceCandidate, LanguageOption, QAMessage, TonePreset } from "../types";
 import {
   downloadMarkdownFile,
   suggestMarkdownFilename,
   unwrapOuterMarkdownFence,
 } from "../utils/markdownSave";
 import { MarkdownPreview } from "./MarkdownPreview";
+import { ExtractSavedBanner, PreferenceExtractPanel } from "./PreferenceExtractPanel";
 import { ThinkingDisclosure } from "./ThinkingDisclosure";
 
 export interface QAPanelHandle {
@@ -32,6 +36,24 @@ type PendingPanelAction = {
   type: "focus" | "focus-end" | "scroll";
 };
 
+export interface QAPersonalizationProps {
+  privateMode: boolean;
+  isExtracting: boolean;
+  extractReasoning: string;
+  extractCandidates: readonly ExtractedPreferenceCandidate[];
+  extractError: string | null;
+  extractCompleted: boolean;
+  savedNoticeCount: number;
+  languages: readonly LanguageOption[];
+  tones: readonly TonePreset[];
+  onExtract: () => void;
+  onStopExtract: () => void;
+  onDismissExtract: () => void;
+  onSaveExtracted: (selected: ExtractedPreferenceCandidate[]) => Promise<number>;
+  onDismissSavedNotice: () => void;
+  onOpenManage: (openAddForm?: boolean) => void;
+}
+
 interface QAPanelProps {
   historyId: string | null;
   messages: QAMessage[];
@@ -41,6 +63,7 @@ interface QAPanelProps {
   streamingReasoning: string;
   error: string | null;
   draftQuestion?: { id: number; text: string } | null;
+  personalization?: QAPersonalizationProps;
   onSendQuestion: (question: string) => void;
   onStopStreaming: () => void;
   onClearQA: () => void;
@@ -56,6 +79,7 @@ export const QAPanel = memo(function QAPanel({
   streamingReasoning,
   error,
   draftQuestion,
+  personalization,
   onSendQuestion,
   onStopStreaming,
   onClearQA,
@@ -157,6 +181,9 @@ export const QAPanel = memo(function QAPanel({
   };
 
   const exchangeCount = Math.ceil(messages.length / 2);
+  const extractionBlockedByPrivacy = Boolean(
+    personalization?.privateMode || isPrivateHistoryId(historyId),
+  );
 
   return (
     <section
@@ -192,6 +219,38 @@ export const QAPanel = memo(function QAPanel({
         </button>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {personalization && historyId && messages.length >= 2 && !isStreaming && (
+            <button
+              type="button"
+              disabled={extractionBlockedByPrivacy || personalization.isExtracting}
+              aria-label={
+                extractionBlockedByPrivacy
+                  ? qa.extractPreferencesPrivateTitle
+                  : personalization.isExtracting
+                    ? qa.extractingPreferences
+                    : qa.extractPreferences
+              }
+              onClick={() => {
+                setExpanded(true);
+                personalization.onExtract();
+              }}
+              title={
+                extractionBlockedByPrivacy
+                  ? qa.extractPreferencesPrivateTitle
+                  : qa.extractPreferencesTitle
+              }
+              className="inline-flex items-center gap-1 rounded-lg border border-teal-200/80 bg-teal-50/70 px-2 py-1 text-xs font-medium text-teal-700 transition-colors hover:bg-teal-100/80 disabled:cursor-not-allowed disabled:opacity-50 dark:border-teal-800/80 dark:bg-teal-950/50 dark:text-teal-300 dark:hover:bg-teal-900/50"
+            >
+              {personalization.isExtracting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <BookmarkPlus className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline">
+                {personalization.isExtracting ? qa.extractingPreferences : qa.extractPreferences}
+              </span>
+            </button>
+          )}
           {messages.length > 0 && !isStreaming && (
             <button
               type="button"
@@ -342,6 +401,35 @@ export const QAPanel = memo(function QAPanel({
 
                   <div ref={bottomRef} />
                 </div>
+              )}
+
+              {personalization &&
+                (personalization.isExtracting ||
+                  personalization.extractError ||
+                  personalization.extractCompleted) && (
+                  <PreferenceExtractPanel
+                    isExtracting={personalization.isExtracting}
+                    reasoning={personalization.extractReasoning}
+                    candidates={personalization.extractCandidates}
+                    error={personalization.extractError}
+                    completed={personalization.extractCompleted}
+                    languages={personalization.languages}
+                    tones={personalization.tones}
+                    privateMode={extractionBlockedByPrivacy}
+                    onStop={personalization.onStopExtract}
+                    onRetry={personalization.onExtract}
+                    onClose={personalization.onDismissExtract}
+                    onSaveSelected={personalization.onSaveExtracted}
+                    onOpenManualAdd={() => personalization.onOpenManage(true)}
+                  />
+                )}
+
+              {personalization && personalization.savedNoticeCount > 0 && (
+                <ExtractSavedBanner
+                  count={personalization.savedNoticeCount}
+                  onOpenManage={() => personalization.onOpenManage(false)}
+                  onDismiss={personalization.onDismissSavedNotice}
+                />
               )}
 
               {error && (
