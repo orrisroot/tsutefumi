@@ -1,7 +1,7 @@
 {
   "name": "tsutefumi",
   "private": true,
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Contextual translation workspace with backend-managed OpenAI-compatible local LLM providers",
   "license": "MIT",
   "homepage": "https://github.com/orrisroot/tsutefumi",
@@ -32,7 +32,7 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
-    "hono": "^5.0.0",
+    "hono": "^5.0.1",
     "lucide-react": "^1.89.0",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
@@ -43,7 +43,7 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
     "@tailwindcss/vite": "^4.3.5",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",

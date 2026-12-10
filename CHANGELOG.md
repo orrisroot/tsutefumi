@@ -4,6 +4,18 @@ All notable changes to **TsuteFumi** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0]
+
+### Added
+
+- **Preference Learning & Personalization Rules**: Extract reusable preferences from follow-up Q&A exchanges via `POST /api/preferences/extract/stream`, review candidates in the inline PreferenceExtractPanel, and manage saved rules (add, edit, delete, enable/disable, JSON export/import) in the new Personalization modal; enabled rules are sanitized and injected as nonced sections into translate and Q&A prompts.
+- **IndexedDB v2 Storage**: Upgrade `tsutefumi_db` in place to v2 with profiles, preference rules, glossary entries, and meta stores — with JSON bundle import/export — as the foundation for glossaries and profiles, respecting Private Mode pause/block guards, stale-setting checks, and document checkpoint fingerprinting.
+- **User Manuals**: Add English and Japanese user manuals (`docs/manual.en.md`, `docs/manual.ja.md`) covering screen layout, text and document translation workflows, history management, and personalization settings, with localized UI screenshots linked from the README.
+
+### Changed
+
+- **Dependencies**: Upgrade `hono` to `5.0.1` and `@types/node` to `26.6.12`.
+
 ## [0.3.1] - 2026-12-09
 
 ### Added
@@ -102,6 +114,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Prevented empty responses with reasoning models by leaving completion token caps unset unless explicitly configured and handling prefilled reasoning blocks cleanly.
 
+[0.4.0]: https://github.com/orrisroot/tsutefumi/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/orrisroot/tsutefumi/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/orrisroot/tsutefumi/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/orrisroot/tsutefumi/compare/v0.1.0...v0.2.0
