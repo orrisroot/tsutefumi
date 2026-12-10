@@ -1,0 +1,412 @@
+# TsuteFumi User Manual
+
+TsuteFumi is a translation workspace that emphasizes context and nuance. This manual explains the screen layout and basic operations — from text translation to document translation and history management.
+
+> **Japanese version:** [manual.ja.md](./manual.ja.md)
+>
+> **About the names shown in screenshots**
+> Provider and model names in the screenshots (for example, `LM Studio (Local)` / `Standard (Fast)`) and the translation examples are illustrative. The names actually displayed depend on the providers and models configured by your administrator on the backend, and translation results vary with the model used.
+
+## Table of Contents
+
+- [1. Understanding the Screen](#1-understanding-the-screen)
+- [2. Basic Translation (Text Mode)](#2-basic-translation-text-mode)
+- [3. Tone and Additional Instructions](#3-tone-and-additional-instructions)
+- [4. Reviewing the Translation](#4-reviewing-the-translation)
+- [5. Follow-up Q&A](#5-follow-up-qa)
+- [6. Saving the Translation (Markdown)](#6-saving-the-translation-markdown)
+- [7. Translating Documents](#7-translating-documents)
+- [8. Translation History](#8-translation-history)
+- [9. Personalization](#9-personalization)
+- [10. Display Settings](#10-display-settings)
+- [11. Private Mode](#11-private-mode)
+- [12. Troubleshooting](#12-troubleshooting)
+- [13. Notices and Disclaimer](#13-notices-and-disclaimer)
+- [Appendix: Limits and Supported Formats](#appendix-limits-and-supported-formats)
+
+---
+
+## 1. Understanding the Screen
+
+On startup, the screen is laid out as follows.
+
+![Initial screen (English UI)](assets/manual-en/01-overview-empty.png)
+
+_Figure 1: The initial screen. The source text is on the left and the translation on the right (the history sidebar is closed by default)._
+
+| Area                                     | Description                                                                                                                                                                                                                                                                 |
+| :--------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Clock icon at the left of the header     | Opens and closes the translation history sidebar ([8. Translation History](#8-translation-history)).                                                                                                                                                                        |
+| Provider / model selectors in the header | Switches the LLM provider and model configured by the administrator. For providers with automatic model discovery enabled, the refresh icon next to the model selector reloads the model list (see [1.1 Choosing a Provider and Model](#11-choosing-a-provider-and-model)). |
+| Sliders icon                             | Opens the personalization settings. A badge shows the number of enabled rules when there are any ([9. Personalization](#9-personalization)).                                                                                                                                |
+| Eye-off icon                             | Toggles Private Mode. When enabled, a "Private" badge is shown ([11. Private Mode](#11-private-mode)).                                                                                                                                                                      |
+| Globe icon ("English")                   | Switches the display language (English / 日本語). On first load it is auto-detected from your browser language ([10. Display Settings](#10-display-settings)).                                                                                                              |
+| Moon / sun icon                          | Switches between dark mode and light mode ([10. Display Settings](#10-display-settings)).                                                                                                                                                                                   |
+| Mode switcher (Text / Document)          | Switches between typing text directly and loading a file ([7. Translating Documents](#7-translating-documents)).                                                                                                                                                            |
+| Source pane (left)                       | Enter or paste the text to translate (up to 20,000 characters).                                                                                                                                                                                                             |
+| Translation pane (right)                 | The translation streams in here. Once complete, actions such as Copy, Save, and Back-translate become available.                                                                                                                                                            |
+| Tone bar                                 | Sets the tone (politeness, interpersonal distance, etc.) and optional additional instructions ([3. Tone and Additional Instructions](#3-tone-and-additional-instructions)).                                                                                                 |
+| Follow-up Q&A panel                      | Ask questions about the current source text and translation ([5. Follow-up Q&A](#5-follow-up-qa)).                                                                                                                                                                          |
+| "Disclaimer" in the footer               | Shows the disclaimer and usage notices ([13. Notices and Disclaimer](#13-notices-and-disclaimer)).                                                                                                                                                                          |
+
+Settings such as languages, tone, display language, theme, mode, and auto-translate are stored in your browser and carried over to your next visit.
+
+### 1.1 Choosing a Provider and Model
+
+Use the drop-downs on the right side of the header to select a provider and a model.
+
+- Provider and model names are display names configured by the administrator (in `providers.json`, etc.). Users cannot add or change them.
+- If a single model has multiple variants (for example, `Fast` / `Deep` presets controlling speed and reasoning effort), each variant appears as a separate model. Figure 1 shows `Standard (Fast)` selected.
+- If fetching the model list fails, a warning banner may appear. Check that the provider is running, then retry with the banner's "Retry" button (shown for discovery-enabled providers) or the refresh icon next to the model selector (see [12. Troubleshooting](#12-troubleshooting)).
+- On narrow screens such as smartphones, the provider and model selectors move below the header and stack vertically (see [10.3 Mobile View](#103-mobile-view)).
+
+---
+
+## 2. Basic Translation (Text Mode)
+
+![Completed translation](assets/manual-en/02-text-translation.png)
+
+_Figure 2: A business email translated from Japanese to English, with the Business tone and an additional instruction set._
+
+### 2.1 Steps
+
+1. **Choose the source and target languages**
+   - Pick languages in the bar at the top of the screen. The source side defaults to "Auto Detect", which guesses the language from the text you enter. Specify a language explicitly if the automatic detection might be wrong.
+   - The common choices "Auto Detect", "Japanese", and "English" appear as chips; the rest (Chinese (Simplified / Traditional), Korean, French, German, and Spanish) are in the "More" drop-down.
+   - The ⇄ button in the center swaps the languages. If a translation exists, it moves into the source pane; the translation and Q&A are cleared and the link to the saved history is reset (the history record itself remains in the sidebar).
+2. **Enter the source text**
+   - Type or paste into the left pane. When the source is empty, the "Paste" button inserts the contents of your clipboard (your browser permission is required).
+   - The × button at the top right clears the source text. It also resets the tone and additional instruction to their defaults ("Standard", no instruction).
+   - The character count is shown at the bottom left as "n / 20,000 chars".
+3. **Set the tone and additional instructions** (optional; see [3. Tone and Additional Instructions](#3-tone-and-additional-instructions)).
+4. **Click "Translate"**
+   - The translation streams into the right pane. While generating, the button turns into "Stop", which cancels at any time.
+   - Pressing `Ctrl` (or `⌘` on Mac) + `Enter` in the source pane also translates.
+   - Turning on the **Auto-translate** switch translates automatically about 0.7 seconds after you stop typing. Auto-translation does not start while an IME composition is in progress.
+5. **Review and use the result** (favorite, copy, back-translation, Q&A, save, etc.; see [4. Reviewing the Translation](#4-reviewing-the-translation)).
+
+Once translation completes, the source and translation are automatically saved to your browser history (except in Private Mode; see [8. Translation History](#8-translation-history)).
+
+### 2.2 Main Buttons in the Translation Pane
+
+| Button         | Action                                                                                                                                                                               |
+| :------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ☆ (favorite)   | Adds this translation to favorites or removes it.                                                                                                                                    |
+| Back-translate | Translates the output back into the source language so you can verify the nuance (see [4.1](#41-check-nuance-with-back-translation)).                                                |
+| Q&A            | Scrolls to the Q&A panel below and focuses its input ([5. Follow-up Q&A](#5-follow-up-qa)).                                                                                          |
+| Save           | Opens the dialog for saving as Markdown ([6. Saving the Translation (Markdown)](#6-saving-the-translation-markdown)).                                                                |
+| Copy           | Copies the translation to the clipboard.                                                                                                                                             |
+| Listen         | Reads the source text, translation, or back-translation aloud using your browser's text-to-speech. Click again to stop. Playback may fail if no voice for the language is available. |
+
+The small label at the bottom of the pane shows the provider and model that generated the translation.
+
+---
+
+## 3. Tone and Additional Instructions
+
+Use the tone bar below the translation panes (bottom of Figure 2) to adjust the feel of the output. Tone is specified by combining a preset with free-form additional instructions.
+
+| Tone     | Feel                                                                                   |
+| :------- | :------------------------------------------------------------------------------------- |
+| Standard | Preserves the original nuance, politeness level, and interpersonal distance naturally. |
+| Casual   | Friendly, relaxed phrasing suitable for chat messages and everyday conversation.       |
+| Polite   | Warm, considerate, and respectful while remaining natural.                             |
+| Business | Polished, courteous business phrasing appropriate for clients and formal emails.       |
+| Concise  | Trimmed, crisp wording that highlights key points without redundancy.                  |
+| Native   | Idiomatic phrasing that reads like a native speaker rather than a literal translation. |
+
+Selecting a tone shows its description below the bar.
+
+**Additional instructions** can be written freely in the field on the right (up to 1,000 characters). Specifying the audience and situation — such as "softer when writing to a senior client", "more formal honorifics for a superior", or "keep technical terms in English" — brings the output closer to what you intend. Pressing `Enter` in the additional-instruction field runs the translation with the current settings (in Document mode, it runs the document translation).
+
+> **When settings have changed but the translation has not**
+> If you change the model, languages, tone, additional instructions, etc. while a translation is displayed, a notice — "Unapplied setting changes (…)" — appears at the top of the translation pane, together with a "Retranslate" button. The displayed translation was generated with the previous settings, so re-translate if needed. The notice lists exactly which settings changed.
+
+---
+
+## 4. Reviewing the Translation
+
+### 4.1 Check Nuance with Back-Translation
+
+![Back-translation panel open](assets/manual-en/04-back-translation.png)
+
+_Figure 3: The English output back-translated into Japanese ("EN → Japanese"). Compare it with the original to spot meaning drift._
+
+- Clicking "Back-translate" in the translation pane opens a back-translation panel below the panes, which re-translates the output into the source language.
+- With Auto Detect enabled, the back-translation target is inferred from the source language, but you can change it with the language drop-down in the panel.
+- The panel offers regenerate (⟳), copy, listen, and close (×) buttons. Re-translating the main text resets the back-translation.
+
+### 4.2 Ask About a Selected Phrase
+
+![Translation text selected](assets/manual-en/03-selection-toolbar.png)
+
+_Figure 4: Drag-select part of the translation to reveal a floating toolbar above the selection._
+
+Highlighting part of the translation shows a floating toolbar with three actions:
+
+| Button         | Action                                                                                                                     |
+| :------------- | :------------------------------------------------------------------------------------------------------------------------- |
+| Alternatives   | Asks for alternative phrasings of the selected expression with different nuances or formality (answered in the Q&A panel). |
+| Explain nuance | Asks why that expression was chosen, what nuance it carries, and how it maps to the source text.                           |
+| Ask Q&A        | Prefills the Q&A input with `Regarding "…" in the translation: ` so you can finish the question yourself.                  |
+
+Press `Esc` to dismiss the toolbar and clear the selection.
+
+### 4.3 Reasoning Process Display
+
+![Reasoning process shown](assets/manual-en/15-thinking.png)
+
+_Figure 5: With a reasoning-capable model, its thinking is shown separately from the translation body in a collapsible "Reasoning process" panel._
+
+With a model that returns reasoning output, that reasoning is displayed separately from the translation itself. Click the "Reasoning process (n chars)" heading to show or hide it. Reasoning text never mixes into the translation body. Models that return no reasoning (such as Fast variants) do not show this panel.
+
+---
+
+## 5. Follow-up Q&A
+
+![Q&A panel with an answer](assets/manual-en/05-qa.png)
+
+_Figure 6: Asking for alternative phrasings. Answers are rendered as Markdown._
+
+Once a translation is complete, the Follow-up Q&A panel below lets you ask about the current source text and translation. Answers take the source, translation, tone, and additional instructions into account, so you can directly ask things like "When is this expression used?", "Is there a more polite way to say this?", or "Give me three alternatives".
+
+- **Asking a question**: Type in the input and click "Ask" (or press `Enter`). Use `Shift` + `Enter` for a newline (up to 1,000 characters).
+- **Quick questions**: Suggested question chips appear above the input. Clicking one sends it immediately.
+- **Stopping generation**: Click "Stop" while an answer is streaming.
+- **Per-answer actions**: "Save .md" under each answer downloads that answer as a Markdown file; "Copy" copies it.
+- **Extract preferences**: The button at the top right of the panel; see [9.3 Extracting Preferences from a Conversation](#93-extracting-preferences-from-a-conversation).
+- **Clear Q&A**: Clears the Q&A history for this translation.
+
+> **Scope of questions**
+> Q&A only accepts questions directly related to the current source text and translation. Unrelated general knowledge, programming, homework, and similar requests are declined. To ask about a different passage, translate that passage first, then ask.
+
+---
+
+## 6. Saving the Translation (Markdown)
+
+The "Save" button in the translation pane opens the save dialog, which offers two ways to save.
+
+![Save / Format as Markdown dialog](assets/manual-en/06-save-modal.png)
+
+_Figure 7: The "AI Format MD" tab with the Document template applied. Check the preview before saving._
+
+### 6.1 AI Format MD
+
+Have the AI structure the translation before saving. Pick a template and click "Format Markdown" (it becomes "Reformat" after the first generation) to produce Markdown with headings, bullet lists, and so on.
+
+| Template      | Content                                                             |
+| :------------ | :------------------------------------------------------------------ |
+| Document      | Clean headings, paragraphs, and emphasis.                           |
+| Key Bullets   | A brief overview with grouped key points.                           |
+| Bilingual     | A parallel source-and-translation reference (source text required). |
+| Study / Notes | A structured note suited to Obsidian or Notion.                     |
+
+- The optional instruction field (up to 1,000 characters) accepts formatting requests such as "add a 3-line summary at the top" or "organize as a table".
+- Review and edit the result with the "Preview" and "Raw MD (Edit)" tabs. The file name can be changed too.
+- "Copy MD" copies it to the clipboard; "Save .md" downloads it as a file.
+
+### 6.2 Save As-Is
+
+Build Markdown directly from the current source and translation, without AI formatting.
+
+| Variant              | Content                                               |
+| :------------------- | :---------------------------------------------------- |
+| Translation only     | Saves only the translation.                           |
+| Source + Translation | Includes both the source text and the translation.    |
+| With metadata        | Also includes language, tone, model, saved time, etc. |
+
+---
+
+## 7. Translating Documents
+
+For long passages and whole files, use Document mode. Choose "Document" in the mode switcher.
+
+![Document mode, initial state](assets/manual-en/10-document-empty.png)
+
+_Figure 8: The Document mode drop zone, showing supported formats and the maximum file size._
+
+### 7.1 Choosing a File
+
+- Supported formats are `.md` / `.markdown`, `.txt`, `.docx`, `.pdf`, and `.srt` (up to 10 MB).
+- Drag and drop a file onto the central area, or click "Choose file".
+- The file is parsed in your browser; file statistics (characters, chunks, pages, preserved blocks) and a source preview are shown. Markdown YAML front matter and code blocks, subtitle indices and timecodes in `.srt`, and similar markup are preserved as-is rather than translated.
+
+![Document loaded](assets/manual-en/11-document-loaded.png)
+
+_Figure 9: A sample Markdown file loaded. Review the source preview and statistics before translating._
+
+- "Change file" swaps in a different file; the × button clears the current one.
+- Languages and tone are shared with Text mode (set languages in the top bar, and tone and additional instructions in the tone bar below it).
+
+### 7.2 Translating and Downloading
+
+1. Click "Translate Document". Translation proceeds chunk by chunk with a progress bar ("Translating chunk n of m..."). You can "Stop" at any time.
+2. On completion, "Translation complete" appears and the source and translated previews are shown side by side. Use the download button at the top right.
+
+![Document translation complete](assets/manual-en/12-document-done.png)
+
+_Figure 10: A Markdown document translated with its heading structure preserved._
+
+| Input format        | Download format | Notes                                                                   |
+| :------------------ | :-------------- | :---------------------------------------------------------------------- |
+| `.md` / `.markdown` | `.md`           | Preserves headings, code blocks, front matter, and other structure.     |
+| `.txt`              | `.txt`          | Output as plain text.                                                   |
+| `.docx`             | `.docx`         | Word file preserving styles, headings, tables, and embedded media.      |
+| `.pdf`              | `.md`           | Headings and paragraphs are inferred and output as structured Markdown. |
+| `.srt`              | `.srt`          | Subtitle indices and timecodes are preserved.                           |
+
+- **Retranslate**: Regenerate the same file, for example after changing settings.
+- **Resume**: If a long translation stops midway and unfinished progress has been saved, a banner ("Interrupted translation found …") offers "Resume" to continue from the remaining chunks, or "Discard" to discard the saved progress. Checkpoints are not saved in Private Mode.
+- **Copy text**: Copies the translated preview text.
+- **Open in Text & Q&A**: Moves the result into the text workspace so you can continue with follow-up Q&A. This button is hidden when the source or translation is too long for the text workspace.
+- If settings changed after a result was produced, an "Unapplied setting changes" notice appears, just as in Text mode.
+
+---
+
+## 8. Translation History
+
+Click the clock icon at the left of the header to open the history sidebar.
+
+<img src="assets/manual-en/09-history-sidebar.png" alt="Translation history sidebar" width="300">
+
+_Figure 11: The history sidebar, with search, a favorites filter, and export._
+
+- When a translation completes, its source, translation, tone, model, and Q&A history are automatically saved **in your browser (IndexedDB)**. The count is shown as "Saved in browser (n)". History is never stored on the server.
+- Each entry shows the language direction, tone, Q&A exchange count, model name, and relative time. Clicking an entry restores that translation, including its Q&A.
+- **Search**: Search by source text, translation, or model name.
+- **Filter**: Switch between "All" and "Favorites". The ☆ icon toggles favorite status.
+- **Delete**: The trash icon deletes one record. "Clear history" at the bottom of the sidebar deletes all non-favorite records after a confirmation dialog.
+- **New**: Starts a fresh translation. This resets the source, translation, and Q&A, and also resets the tone and additional instruction.
+- **Export**: Downloads the currently displayed records (after search/filtering) as JSON, CSV, or Markdown, including Q&A transcripts.
+
+> In environments where IndexedDB is unavailable, history is kept only for the current tab, and the sidebar shows a notice to that effect. Closing the tab discards it.
+>
+> On shared devices, delete your history after use or use Private Mode (see [11. Private Mode](#11-private-mode)).
+
+---
+
+## 9. Personalization
+
+Personalization stores your preferred phrasing, terminology policies, and Q&A habits, and applies them to future translations and answers. Open it from the sliders icon in the header.
+
+![Personalization Rules dialog](assets/manual-en/07-personalization.png)
+
+_Figure 12: Personalization settings. No rules are registered by default._
+
+- **On/off**: The "Apply personalization rules" switch at the top of the dialog controls whether saved rules are applied to translations and Q&A. The count is shown as "n of m enabled", and the header icon carries a badge with the enabled count.
+- **Categories**: Filter rules with "All", "Style", "Tone", "Terminology", and "Q&A style".
+- Rules are stored in your browser (IndexedDB) and are not sent to the server as a settings file — only the rules applicable to a given request are included in the translation/Q&A prompt.
+
+### 9.1 Adding a Rule Manually
+
+Click "+ Add rule" to create a new preference rule.
+
+- **Rule text**: State a lasting preference in one sentence (maximum 200 characters), for example "Avoid excessive loanwords when translating into Japanese and prefer natural phrasing".
+- **Category**: Style, Tone, Terminology, or Q&A style.
+- **Applies to**: Choose whether the rule is used for "Translation", "Q&A", or both.
+- **Scope**: Optionally restrict the rule by source language, target language, and tone. Unspecified scope means the rule applies everywhere.
+
+Each rule in the list can be edited, deleted, or toggled on/off. "Clear all" deletes every saved rule at once.
+
+### 9.2 Exporting and Importing JSON
+
+- "Export JSON" saves the current rules and profiles to a file.
+- "Import JSON" loads a file (up to 2 MB). Choose "Merge" to add to the existing rules, or "Replace" to substitute them entirely; replacing asks for confirmation first.
+- This is useful as a backup when migrating devices or browsers.
+
+### 9.3 Extracting Preferences from a Conversation
+
+The "Extract preferences" button in the Q&A panel asks the AI to find lasting, reusable preferences in the Q&A thread about the current translation.
+
+- Review the candidates, edit their wording if needed, select the ones to keep, and click "Save selected (n)". Saved rules are labeled "From Q&A" and managed in the same list.
+- One-off edits for a single passage, and purely informational vocabulary or grammar explanations, are intentionally not extracted — so a thread may yield zero candidates. Add a rule manually in that case.
+
+In Private Mode, applying rules is paused and adding, editing, or importing rules is disabled (viewing remains possible).
+
+---
+
+## 10. Display Settings
+
+### 10.1 Display Language
+
+Use the globe icon in the header to switch the display language between "English" and "日本語". On first load it is detected from your browser language (Japanese environments open with the Japanese UI). The display language is independent of the translation and Q&A answer languages.
+
+### 10.2 Dark Mode
+
+Click the moon icon in the header to switch to dark mode (the sun icon returns to light mode). The setting is remembered.
+
+![Dark mode](assets/manual-en/13-dark-mode.png)
+
+_Figure 13: Dark mode._
+
+### 10.3 Mobile View
+
+<img src="assets/manual-en/14-mobile.png" alt="Mobile view" width="340">
+
+_Figure 14: A phone-width screen. The provider and model selectors move below the header, and the source and translation panes stack vertically._
+
+---
+
+## 11. Private Mode
+
+Enabling Private Mode with the eye-off icon in the header keeps subsequent translations, Q&A exchanges, and additional instructions only in memory — they are not saved to your browser. A "Private" badge appears next to the button, and the history sidebar shows that Private Mode is active.
+
+While Private Mode is on:
+
+- New translations and Q&A are not saved to history (and are not retroactively saved when you turn it off).
+- Additional instructions are not saved to the browser.
+- Document translation checkpoints are not saved, so an interrupted run cannot be resumed.
+- Personalization rules are paused, and adding, editing, or importing them is disabled.
+
+Use Private Mode on shared devices or whenever you do not want a local history. It does not affect history that was already saved — delete those records individually if needed.
+
+---
+
+## 12. Troubleshooting
+
+| Symptom / message                                                     | What to check                                                                                                                                                                                   |
+| :-------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "Backend Connection Error" is displayed                               | The backend API server may not be running. Ask your administrator to check the server status.                                                                                                   |
+| "No LLM providers configured" is displayed                            | The provider configuration (`providers.json` or the `LLM_PROVIDERS_JSON` environment variable) is missing. Contact your administrator.                                                          |
+| "Failed to fetch available models." / "No models loaded"              | Click the refresh icon next to the model selector (shown for discovery-enabled providers), or the "Retry" button in the warning banner. If the provider itself is down, ask your administrator. |
+| The "Translate" button cannot be clicked                              | The button is disabled while the source text is empty. Enter some text (up to 20,000 characters).                                                                                               |
+| The translation looks like it used old settings                       | Look for the "Unapplied setting changes" notice at the top of the translation pane, then click "Retranslate".                                                                                   |
+| Questions go unanswered in Q&A                                        | Q&A only accepts questions about the current source text and translation. Translate first, then ask a question related to that translation.                                                     |
+| History is not being saved                                            | Check that Private Mode is off (look for the "Private" badge). Also note that without IndexedDB, closing the tab discards history.                                                              |
+| "Listen" or "Paste" does not work                                     | Your browser must support the Web Speech API / Clipboard API and grant the required permissions. Try a supported browser.                                                                       |
+| A document fails to load                                              | Check the supported formats (`.md` / `.markdown` / `.txt` / `.docx` / `.pdf` / `.srt`) and the maximum size (10 MB).                                                                            |
+| The model name under the result did not change after switching models | The label shows the model that generated the displayed result; a change made mid-generation does not apply. Translate again to use the new model.                                               |
+
+---
+
+## 13. Notices and Disclaimer
+
+The full text is available from "Disclaimer" in the footer. The key points are:
+
+![Disclaimer dialog](assets/manual-en/08-disclaimer.png)
+
+_Figure 15: Disclaimer and Usage Notice._
+
+- Translations, Q&A responses, document outputs, formatted Markdown, and all other results are generated by AI and come with no warranty of accuracy, completeness, or fitness for any purpose. Mistranslations and factually incorrect statements (hallucinations) may be included. For legal, contractual, medical, financial, safety-critical, or other consequential decisions, review and verify the content yourself.
+- Text, files, and questions you submit are sent to the LLM provider configured on the server for processing. Before submitting personal, confidential, proprietary, or otherwise restricted information, check your organization's policies and the configured provider's data-handling practices, and exercise your own judgment.
+- By default, translation and Q&A history is stored in your browser. On shared devices, consider clearing your history after use or enabling Private Mode.
+- Features, specifications, and available models may change without prior notice.
+
+---
+
+## Appendix: Limits and Supported Formats
+
+| Item                            | Limit / specification                                                                                                 |
+| :------------------------------ | :-------------------------------------------------------------------------------------------------------------------- |
+| Text translation source         | Up to 20,000 characters per request                                                                                   |
+| Source languages                | Auto Detect, Japanese, English, Chinese (Simplified / Traditional), Korean, French, German, Spanish                   |
+| Target languages                | The above languages except Auto Detect                                                                                |
+| Tones                           | Standard, Casual, Polite, Business, Concise, Native, plus a free-form additional instruction (up to 1,000 characters) |
+| Auto-translate                  | Runs about 0.7 seconds after typing pauses (not while an IME composition is in progress)                              |
+| Q&A questions                   | Up to 1,000 characters; recent conversation context is referenced                                                     |
+| Markdown formatting instruction | Up to 1,000 characters                                                                                                |
+| Documents                       | `.md` / `.markdown` / `.txt` / `.docx` / `.pdf` / `.srt`, up to 10 MB                                                 |
+| Personalization rules           | Rule text up to 200 characters; JSON import up to 2 MB                                                                |
+| Storage                         | History, settings, and rules live in your browser (IndexedDB / localStorage); nothing is saved in Private Mode        |
+
+That concludes the basic operations. For server deployment and detailed provider configuration, see the [deployment guide](deployment.md) and the [provider configuration reference](providers.md).

@@ -249,6 +249,8 @@ npm run build
 
 ## Documentation
 
+- [docs/manual.en.md](./docs/manual.en.md) — User manual (English)
+- [docs/manual.ja.md](./docs/manual.ja.md) — ユーザーマニュアル（日本語）
 - [docs/deployment.md](./docs/deployment.md) — production deployment (Node.js, `systemd`, Docker / Podman, reverse proxies)
 - [docs/providers.md](./docs/providers.md) — complete `providers.json` field reference, validation rules, and examples
 - [docs/roadmap.md](./docs/roadmap.md) — candidate enhancements and future capabilities
