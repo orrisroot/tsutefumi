@@ -52,6 +52,21 @@ export default defineConfig(({ command, mode }) => {
     build: {
       outDir: "dist/client",
       emptyOutDir: true,
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                // The React runtime changes far less often than app code; a separate
+                // chunk stays cached across app releases. Exact package names keep
+                // react-markdown and other react-* packages out of this chunk.
+                name: "react-vendor",
+                test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
+              },
+            ],
+          },
+        },
+      },
     },
     server: {
       port: 5173,

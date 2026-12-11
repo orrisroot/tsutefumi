@@ -41,7 +41,7 @@ const MARKDOWN_COMPONENTS: Components = {
   ),
 };
 
-interface MarkdownPreviewProps {
+export interface MarkdownPreviewProps {
   content: string;
   className?: string;
 }

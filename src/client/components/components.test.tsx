@@ -10,6 +10,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { Footer } from "./Footer";
 import { Header } from "./Header";
 import { HistorySidebar } from "./HistorySidebar";
+import { LazyMarkdownPreview } from "./LazyMarkdownPreview";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { PersonalizationModal, type PersonalizationModalProps } from "./PersonalizationModal";
 import { QAPanel } from "./QAPanel";
@@ -170,6 +171,30 @@ describe("React component rendering & security invariants", () => {
     expect(fallbackHtml).toContain("Saved history is safe.");
     expect(fallbackHtml).toContain("Retry Now");
     expect(fallbackHtml).toContain("Reload Page");
+  });
+
+  it("renders a custom ErrorBoundary fallback instead of the full-page panel", () => {
+    const boundary = new ErrorBoundary({
+      children: <div>Child</div>,
+      fallback: <p>Inline fallback</p>,
+    });
+    boundary.state = { hasError: true };
+    const html = renderToStaticMarkup(boundary.render());
+    expect(html).toBe("<p>Inline fallback</p>");
+
+    const silent = new ErrorBoundary({ children: <div>Child</div>, fallback: null });
+    silent.state = { hasError: true };
+    expect(silent.render()).toBeNull();
+  });
+
+  it("shows escaped plain text in LazyMarkdownPreview while the Markdown chunk loads", () => {
+    const html = renderToStaticMarkup(
+      <LazyMarkdownPreview content={'**bold** <img src="https://evil.example/x.png">'} />,
+    );
+    expect(html).toContain("**bold**");
+    expect(html).toContain("&lt;img");
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("<strong>");
   });
 
   it("renders Private Mode state indicator in Header", () => {

@@ -356,7 +356,9 @@
     "title": "表示中にエラーが発生しました",
     "description": "予期しない画面エラーが発生しました。保存済みの翻訳履歴には影響ありません。",
     "retryButton": "再試行",
-    "reloadButton": "ページを再読み込み"
+    "reloadButton": "ページを再読み込み",
+    "chunkLoadDescription": "画面を読み込めませんでした。ネットワーク接続を確認してもう一度開くか、ページを再読み込みしてください。",
+    "closeButton": "閉じる"
   },
   "personalization": {
     "modalTitle": "パーソナライズ・用語集設定",

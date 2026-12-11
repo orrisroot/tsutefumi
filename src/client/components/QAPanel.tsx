@@ -28,7 +28,7 @@ import {
   suggestMarkdownFilename,
   unwrapOuterMarkdownFence,
 } from "../utils/markdownSave";
-import { MarkdownPreview } from "./MarkdownPreview";
+import { LazyMarkdownPreview } from "./LazyMarkdownPreview";
 import {
   AutoSuggestBanner,
   ExtractSavedBanner,
@@ -342,7 +342,7 @@ export const QAPanel = memo(function QAPanel({
                           {msg.reasoning_text && (
                             <ThinkingDisclosure reasoning={msg.reasoning_text} compact />
                           )}
-                          <MarkdownPreview content={msg.content} className="text-sm" />
+                          <LazyMarkdownPreview content={msg.content} className="text-sm" />
                           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[11px] text-slate-400 dark:border-slate-800">
                             <span className="truncate">{msg.model_name}</span>
                             <div className="flex items-center gap-1.5">
@@ -402,7 +402,7 @@ export const QAPanel = memo(function QAPanel({
                         />
                         {streamingAnswer ? (
                           <div>
-                            <MarkdownPreview content={streamingAnswer} className="text-sm" />
+                            <LazyMarkdownPreview content={streamingAnswer} className="text-sm" />
                             <span className="mt-1 inline-block h-4 w-1.5 animate-pulse rounded-xs bg-emerald-500 align-middle" />
                           </div>
                         ) : !streamingReasoning ? (

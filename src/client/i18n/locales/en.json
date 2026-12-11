@@ -356,7 +356,9 @@
     "title": "Something went wrong",
     "description": "An unexpected display error occurred. Your saved browser history is unaffected.",
     "retryButton": "Try again",
-    "reloadButton": "Reload page"
+    "reloadButton": "Reload page",
+    "chunkLoadDescription": "This screen could not be loaded. Check your network connection and open it again, or reload the page.",
+    "closeButton": "Close"
   },
   "personalization": {
     "modalTitle": "Personalization & Glossaries",

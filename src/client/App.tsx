@@ -1,13 +1,13 @@
 import { AlertCircle, Server } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DisclaimerModal } from "./components/DisclaimerModal";
+import { ModalErrorBoundary } from "./components/ErrorBoundary";
 import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { HistorySidebar } from "./components/HistorySidebar";
-import { PersonalizationModal } from "./components/PersonalizationModal";
+import { preloadMarkdownPreview } from "./components/LazyMarkdownPreview";
 import { ProviderModelSelector } from "./components/ProviderModelSelector";
 import { QAPanel, type QAPanelHandle, type QAPersonalizationProps } from "./components/QAPanel";
-import { SaveMarkdownModal } from "./components/SaveMarkdownModal";
 import { TranslatorWorkspace, type WorkspaceMode } from "./components/TranslatorWorkspace";
 import { useBackTranslation } from "./hooks/useBackTranslation";
 import { useDocumentTranslation } from "./hooks/useDocumentTranslation";
@@ -28,6 +28,7 @@ import type {
   PromptPreferenceRule,
   TranslationHistoryRecord,
 } from "./types";
+import { lazyWithPreload, runWhenIdle } from "./utils/lazyWithPreload";
 import {
   buildPersonalizationSignature,
   containsGlossaryTerm,
@@ -57,6 +58,16 @@ import {
   normalizeTonePreset,
   type TranslationSettingsSnapshot,
 } from "./utils/translationSettings";
+
+// Modals opened on demand are split out of the initial bundle and fetched once idle.
+const personalizationModalChunk = lazyWithPreload(() =>
+  import("./components/PersonalizationModal").then((m) => m.PersonalizationModal),
+);
+const saveMarkdownModalChunk = lazyWithPreload(() =>
+  import("./components/SaveMarkdownModal").then((m) => m.SaveMarkdownModal),
+);
+const PersonalizationModal = personalizationModalChunk.Component;
+const SaveMarkdownModal = saveMarkdownModalChunk.Component;
 
 const EMPTY_PROMPT_PREFERENCES: PromptPreferenceRule[] = [];
 const EMPTY_PROMPT_GLOSSARY: PromptGlossaryEntry[] = [];
@@ -134,6 +145,18 @@ export function App() {
     useState<TranslationSettingsSnapshot | null>(null);
 
   const qaPanelRef = useRef<QAPanelHandle | null>(null);
+
+  // Fetch on-demand chunks after the first paint: later opens are instant, and an open
+  // tab is unlikely to request chunks that a newer deployment has already removed.
+  useEffect(
+    () =>
+      runWhenIdle(() => {
+        void preloadMarkdownPreview();
+        void personalizationModalChunk.preload();
+        void saveMarkdownModalChunk.preload();
+      }),
+    [],
+  );
   const currentHistoryIdRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -204,6 +227,8 @@ export function App() {
   const handleOpenDisclaimer = useCallback(() => {
     setDisclaimerModalOpen(true);
   }, []);
+
+  const handleCloseSaveModal = useCallback(() => setSaveModalOpen(false), []);
 
   const handleCloseDisclaimer = useCallback(() => {
     setDisclaimerModalOpen(false);
@@ -1038,55 +1063,71 @@ export function App() {
         </div>
       </div>
 
+      {/* Modals below are fetched on demand; each boundary keeps a failed chunk fetch
+          from taking down the whole app. */}
       {saveModalOpen && translatedText && (
-        <SaveMarkdownModal
-          sourceText={sourceText}
-          translatedText={translatedText}
-          sourceLang={sourceLang}
-          targetLang={targetLang}
-          sourceLangLabel={activeSourceLangLabel}
-          targetLangLabel={activeTargetLangLabel}
-          toneLabel={activeToneLabel}
-          activeProviderId={activeProvider?.id ?? null}
-          activeModel={selectedModel || activeProvider?.default_model || ""}
-          activeModelLabel={activeModelLabel}
-          hasProvider={Boolean(activeProvider)}
-          onClose={() => setSaveModalOpen(false)}
-        />
+        <ModalErrorBoundary
+          onClose={handleCloseSaveModal}
+          onError={saveMarkdownModalChunk.resetAfterError}
+        >
+          <Suspense fallback={null}>
+            <SaveMarkdownModal
+              sourceText={sourceText}
+              translatedText={translatedText}
+              sourceLang={sourceLang}
+              targetLang={targetLang}
+              sourceLangLabel={activeSourceLangLabel}
+              targetLangLabel={activeTargetLangLabel}
+              toneLabel={activeToneLabel}
+              activeProviderId={activeProvider?.id ?? null}
+              activeModel={selectedModel || activeProvider?.default_model || ""}
+              activeModelLabel={activeModelLabel}
+              hasProvider={Boolean(activeProvider)}
+              onClose={handleCloseSaveModal}
+            />
+          </Suspense>
+        </ModalErrorBoundary>
       )}
 
       {personalizationModal.isOpen && (
-        <PersonalizationModal
-          data={{
-            profiles,
-            activeProfileIds,
-            rules: preferenceRules,
-            glossaryEntries,
-          }}
-          status={{
-            personalizationEnabled,
-            autoSuggestEnabled,
-            privateMode,
-            usingMemoryFallback: personalizationMemoryFallback,
-            hasProvider: Boolean(activeProvider),
-          }}
-          display={{
-            languages: localizedTargetLanguages,
-            tones: localizedTones,
-            defaultTargetLang: targetLang,
-          }}
-          initialView={personalizationModal.initialView ?? undefined}
-          actions={{
-            toggleEnabled: togglePersonalizationEnabled,
-            toggleAutoSuggest: setAutoSuggestEnabled,
-            profiles: profileActions,
-            rules: ruleActions,
-            glossary: glossaryActions,
-            backup: backupActions,
-          }}
-          consolidation={consolidation}
+        <ModalErrorBoundary
           onClose={personalizationModal.close}
-        />
+          onError={personalizationModalChunk.resetAfterError}
+        >
+          <Suspense fallback={null}>
+            <PersonalizationModal
+              data={{
+                profiles,
+                activeProfileIds,
+                rules: preferenceRules,
+                glossaryEntries,
+              }}
+              status={{
+                personalizationEnabled,
+                autoSuggestEnabled,
+                privateMode,
+                usingMemoryFallback: personalizationMemoryFallback,
+                hasProvider: Boolean(activeProvider),
+              }}
+              display={{
+                languages: localizedTargetLanguages,
+                tones: localizedTones,
+                defaultTargetLang: targetLang,
+              }}
+              initialView={personalizationModal.initialView ?? undefined}
+              actions={{
+                toggleEnabled: togglePersonalizationEnabled,
+                toggleAutoSuggest: setAutoSuggestEnabled,
+                profiles: profileActions,
+                rules: ruleActions,
+                glossary: glossaryActions,
+                backup: backupActions,
+              }}
+              consolidation={consolidation}
+              onClose={personalizationModal.close}
+            />
+          </Suspense>
+        </ModalErrorBoundary>
       )}
 
       {disclaimerModalOpen && <DisclaimerModal onClose={handleCloseDisclaimer} />}
