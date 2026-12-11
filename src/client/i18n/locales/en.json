@@ -14,17 +14,15 @@
     "historyNotFound": "The selected history record was not found.",
     "historyLoadFailed": "Failed to load history.",
     "qaErrorFallback": "An error occurred while generating the Q&A response.",
-    "retry": "Retry",
-    "mobileSelectProviderAria": "Select provider (mobile)",
-    "mobileSelectModelAria": "Select model (mobile)",
-    "noAvailableModels": "No models available"
+    "retry": "Retry"
   },
   "header": {
     "tagline": "Translation with Context & Nuance",
     "closeHistory": "Close history sidebar",
     "openHistory": "Open translation history",
-    "selectProviderAria": "Select provider",
     "selectModelAria": "Select model",
+    "providerSectionLabel": "Provider",
+    "modelSectionLabel": "Model",
     "selectModelPlaceholder": "Select model...",
     "loadingModels": "Loading models...",
     "noModels": "No models loaded",

@@ -14,17 +14,15 @@
     "historyNotFound": "選択した履歴が見つかりませんでした。",
     "historyLoadFailed": "履歴の読み込みに失敗しました。",
     "qaErrorFallback": "質疑の生成中にエラーが発生しました。",
-    "retry": "再試行",
-    "mobileSelectProviderAria": "プロバイダー選択（モバイル）",
-    "mobileSelectModelAria": "モデル選択（モバイル）",
-    "noAvailableModels": "利用可能なモデルなし"
+    "retry": "再試行"
   },
   "header": {
     "tagline": "伝文 · 文脈とニュアンスを届ける翻訳",
     "closeHistory": "履歴サイドバーを閉じる",
     "openHistory": "翻訳履歴を開く",
-    "selectProviderAria": "プロバイダー選択",
     "selectModelAria": "モデル選択",
+    "providerSectionLabel": "プロバイダー",
+    "modelSectionLabel": "モデル",
     "selectModelPlaceholder": "モデルを選択...",
     "loadingModels": "モデル取得中...",
     "noModels": "モデル未取得",

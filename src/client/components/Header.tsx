@@ -3,7 +3,7 @@ import { memo } from "react";
 import { interpolate, type Locale, SUPPORTED_LOCALES, useI18n } from "../i18n";
 import type { LLMProvider, ModelInfo } from "../types";
 import { Dropdown } from "./Dropdown";
-import { ProviderModelSelector } from "./ProviderModelSelector";
+import { ModelPicker } from "./ModelPicker";
 import { buttonClass, iconButtonClass } from "./ui/styles";
 
 export interface HeaderProps {
@@ -76,17 +76,16 @@ export const Header = memo(function Header({
               <h1 className="truncate text-sm font-bold tracking-tight text-slate-900 dark:text-slate-50">
                 TsuteFumi
               </h1>
-              <p className="hidden truncate text-[10px] font-medium text-slate-500 sm:block dark:text-slate-400">
+              <p className="hidden truncate text-[10px] font-medium text-slate-500 md:block dark:text-slate-400">
                 {h.tagline}
               </p>
             </div>
           </div>
         </div>
 
-        {/* Right: Provider & model selector + private mode + language + theme */}
+        {/* Right: model picker + personalization + private mode + language + theme */}
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-          <ProviderModelSelector
-            variant="desktop"
+          <ModelPicker
             providers={providers}
             activeProvider={activeProvider}
             selectedModel={selectedModel}
@@ -155,7 +154,8 @@ export const Header = memo(function Header({
             ariaLabel={h.languageSwitcherAria}
             leadingIcon={Globe}
             align="end"
-            labelClassName="hidden min-[425px]:inline"
+            labelClassName="hidden sm:inline"
+            chevronClassName="max-sm:hidden"
           />
 
           <button

@@ -12,6 +12,7 @@ import { Header } from "./Header";
 import { HistorySidebar } from "./HistorySidebar";
 import { LazyMarkdownPreview } from "./LazyMarkdownPreview";
 import { MarkdownPreview } from "./MarkdownPreview";
+import { ModelPicker } from "./ModelPicker";
 import { PersonalizationModal, type PersonalizationModalProps } from "./PersonalizationModal";
 import { QAPanel } from "./QAPanel";
 
@@ -240,6 +241,44 @@ describe("React component rendering & security invariants", () => {
     expect(html).toContain('aria-label="Input mode: Document"');
     expect(html).toContain("Document");
     expect(html).not.toContain('role="menu"');
+  });
+
+  it("renders the ModelPicker as one menu button naming the provider and model", () => {
+    const provider = {
+      id: "local-lm",
+      name: "Local LM",
+      description: "",
+      default_model: "qwen3",
+      models: [],
+      discover_models: true,
+      is_default: true,
+    };
+    const props = {
+      providers: [provider],
+      activeProvider: provider,
+      selectedModel: "qwen3",
+      availableModels: [{ id: "qwen3", name: "Qwen 3", owned_by: "" }],
+      loadingModels: false,
+      onSelectProvider: () => {},
+      onSelectModel: () => {},
+      onRefreshModels: () => {},
+    };
+
+    const html = renderWithI18n(<ModelPicker {...props} />);
+    expect(html).toContain('aria-haspopup="menu"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain("Local LM / Qwen 3");
+    expect(html).toContain(">Qwen 3</span>");
+    expect(html).not.toContain('role="menu"');
+
+    // A model id that the provider no longer lists is still shown as selected
+    const staleHtml = renderWithI18n(<ModelPicker {...props} selectedModel="old-model" />);
+    expect(staleHtml).toContain("Local LM / old-model");
+
+    // Nothing to choose from: the picker is not rendered at all
+    expect(renderWithI18n(<ModelPicker {...props} providers={[]} activeProvider={null} />)).toBe(
+      "",
+    );
   });
 
   it("renders lightweight HistorySummaryRecord items, Private Mode banner, and memory-fallback notice in HistorySidebar", () => {

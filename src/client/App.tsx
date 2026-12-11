@@ -6,7 +6,6 @@ import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { HistorySidebar } from "./components/HistorySidebar";
 import { preloadMarkdownPreview } from "./components/LazyMarkdownPreview";
-import { ProviderModelSelector } from "./components/ProviderModelSelector";
 import { QAPanel, type QAPanelHandle, type QAPersonalizationProps } from "./components/QAPanel";
 import { TranslatorWorkspace, type WorkspaceMode } from "./components/TranslatorWorkspace";
 import { useBackTranslation } from "./hooks/useBackTranslation";
@@ -939,19 +938,6 @@ export function App() {
                   )}
                 </div>
               )}
-
-              {/* Mobile provider & model selector */}
-              <ProviderModelSelector
-                variant="mobile"
-                providers={providers}
-                activeProvider={activeProvider}
-                selectedModel={selectedModel}
-                availableModels={availableModels}
-                loadingModels={loadingModels}
-                onSelectProvider={selectProvider}
-                onSelectModel={selectModel}
-                onRefreshModels={refreshModels}
-              />
 
               {/* Main Translation Card (Translate + Document + Tone Adjustment) */}
               <TranslatorWorkspace
