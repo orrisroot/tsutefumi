@@ -110,6 +110,13 @@ export function useTextTranslation({
   // Private mode can be switched on while a response streams: read the live value on completion.
   const privateModeRef = useRef(privateMode);
   privateModeRef.current = privateMode;
+  // The translation and history change on every streamed frame: read them through refs so
+  // executeTranslation keeps one identity while a response streams (otherwise the auto-translate
+  // debounce restarts on every frame and every handler built on it is recreated).
+  const translatedTextRef = useRef(translatedText);
+  translatedTextRef.current = translatedText;
+  const currentHistoryRef = useRef(currentHistory);
+  currentHistoryRef.current = currentHistory;
 
   useEffect(() => {
     return () => {
@@ -165,7 +172,8 @@ export function useTextTranslation({
         resolvedPreferences,
         resolvedGlossary,
       );
-      const prevTranslation = options?.usePreviousTranslation ? translatedText : "";
+      const prevTranslation = options?.usePreviousTranslation ? translatedTextRef.current : "";
+      const historyAtStart = currentHistoryRef.current;
       const requestedProviderId = activeProvider.id;
       const requestedModelId = selectedModel || activeProvider.default_model || "";
       const requestedSourceLang = sourceLang;
@@ -191,11 +199,11 @@ export function useTextTranslation({
 
       const shouldReuseHistory =
         !options?.saveAsNew &&
-        currentHistory !== null &&
-        currentHistory.source_text === sourceText &&
-        currentHistory.source_lang === sourceLang &&
-        currentHistory.target_lang === targetLang;
-      const reuseHistoryId = shouldReuseHistory ? currentHistory.id : null;
+        historyAtStart !== null &&
+        historyAtStart.source_text === sourceText &&
+        historyAtStart.source_lang === sourceLang &&
+        historyAtStart.target_lang === targetLang;
+      const reuseHistoryId = shouldReuseHistory ? historyAtStart.id : null;
 
       if (!shouldReuseHistory) {
         onSetCurrentHistory(null);
@@ -273,9 +281,9 @@ export function useTextTranslation({
           if (privateMode || privateModeRef.current) {
             const nowIso = new Date().toISOString();
             const ephemeralRecord: TranslationHistoryRecord =
-              shouldReuseHistory && currentHistory && isPrivateHistoryId(currentHistory.id)
+              shouldReuseHistory && historyAtStart && isPrivateHistoryId(historyAtStart.id)
                 ? {
-                    ...currentHistory,
+                    ...historyAtStart,
                     provider_id: result.provider_id,
                     provider_name: result.provider_name,
                     model_name: result.model_name,
@@ -354,8 +362,6 @@ export function useTextTranslation({
       resolvePreferences,
       resolveGlossary,
       privateMode,
-      translatedText,
-      currentHistory,
       sourceLang,
       targetLang,
       selectedModel,
@@ -369,6 +375,11 @@ export function useTextTranslation({
       onRefreshHistories,
     ],
   );
+
+  // The debounce timer calls the latest executeTranslation without restarting when it changes:
+  // only input changes (text, languages, composition, provider) restart the 700ms wait.
+  const executeTranslationRef = useRef(executeTranslation);
+  executeTranslationRef.current = executeTranslation;
 
   const toggleAutoTranslate = useCallback(() => {
     setAutoTranslate((prev) => {
@@ -411,7 +422,7 @@ export function useTextTranslation({
     setIsAutoTranslatePending(true);
     const timer = window.setTimeout(() => {
       setIsAutoTranslatePending(false);
-      void executeTranslation({ usePreviousTranslation: false });
+      void executeTranslationRef.current({ usePreviousTranslation: false });
     }, AUTO_TRANSLATE_DEBOUNCE_MS);
 
     return () => {
@@ -425,7 +436,6 @@ export function useTextTranslation({
     sourceLang,
     targetLang,
     sourceText,
-    executeTranslation,
   ]);
 
   return {
