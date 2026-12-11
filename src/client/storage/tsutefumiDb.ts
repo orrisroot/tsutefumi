@@ -72,6 +72,8 @@ export function createTabSyncChannel(channelName: string): TabSyncChannel {
           }
           listener();
         };
+        // Node (tests) only: a store's long-lived channel must not keep the process running
+        (channel as { unref?: () => void }).unref?.();
         return () => {
           channel.close();
         };

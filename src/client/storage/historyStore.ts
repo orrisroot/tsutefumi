@@ -225,6 +225,97 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
 
   const openDb = () => dbOpener.openDb();
 
+  // Summaries of every stored record, kept in step with this tab's writes, so the history list
+  // does not read every full record (texts, reasoning, Q&A) again after each save. Searching
+  // still reads the records, and a change from another tab drops the cache.
+  let summaryCache: Map<string, HistorySummaryRecord> | null = null;
+  // Bumped by every change, so a scan that overlapped one does not become the cache
+  let summaryGeneration = 0;
+  let watchingOtherTabs = false;
+
+  const dropSummaryCache = () => {
+    summaryCache = null;
+    summaryGeneration += 1;
+  };
+
+  /** The cache is only safe while changes made in other tabs reach this store. */
+  const watchOtherTabs = (): boolean => {
+    if (!watchingOtherTabs && typeof BroadcastChannel !== "undefined") {
+      // Kept for the store's lifetime, which for the app's store is the page's
+      tabSync.subscribe(dropSummaryCache);
+      watchingOtherTabs = true;
+    }
+    return watchingOtherTabs;
+  };
+
+  /** After a committed write in this tab: update the cached summaries and tell other tabs. */
+  const afterWrite = (
+    saved: readonly TranslationHistoryRecord[],
+    removedIds: readonly string[] = [],
+  ) => {
+    summaryGeneration += 1;
+    if (summaryCache) {
+      for (const id of removedIds) summaryCache.delete(id);
+      for (const record of saved) summaryCache.set(record.id, toHistorySummary(record));
+    }
+    notifyOtherTabs();
+  };
+
+  /** Reads every record and returns the summaries of those `keep` accepts, unsorted. */
+  const scanSummaries = async (
+    db: IDBDatabase,
+    keep: (record: TranslationHistoryRecord) => boolean,
+  ): Promise<HistorySummaryRecord[]> => {
+    const tx = db.transaction(STORE_NAME, "readonly");
+    const done = transactionDone(tx);
+    const store = tx.objectStore(STORE_NAME);
+    const summaries: HistorySummaryRecord[] = [];
+    const project = (raw: TranslationHistoryRecord) => {
+      const normalized = normalizeRecord(raw);
+      if (keep(normalized)) summaries.push(toHistorySummary(normalized));
+    };
+
+    // Stream via the updated_at index cursor when supported so full translation
+    // payloads, reasoning logs, and Q&A threads are projected immediately and GC-eligible.
+    const hasUpdatedAtIndex =
+      typeof store.index === "function" &&
+      (!store.indexNames || store.indexNames.contains("updated_at"));
+
+    if (hasUpdatedAtIndex) {
+      const cursorReq = store.index("updated_at").openCursor(null, "prev");
+      await new Promise<void>((resolve, reject) => {
+        cursorReq.onsuccess = () => {
+          const cursor = cursorReq.result;
+          if (!cursor) {
+            resolve();
+            return;
+          }
+          project(cursor.value as TranslationHistoryRecord);
+          cursor.continue();
+        };
+        cursorReq.onerror = () =>
+          reject(cursorReq.error ?? new Error("IndexedDB cursor iteration failed"));
+      });
+    } else {
+      const rawItems = await requestToPromise<TranslationHistoryRecord[]>(store.getAll());
+      for (const raw of rawItems) project(raw);
+    }
+    await done;
+    return summaries;
+  };
+
+  const getAllSummaries = async (db: IDBDatabase): Promise<HistorySummaryRecord[]> => {
+    if (summaryCache) return Array.from(summaryCache.values(), (item) => ({ ...item }));
+    // Listen before reading, so a change made meanwhile in another tab drops this scan
+    const cacheable = watchOtherTabs();
+    const generation = summaryGeneration;
+    const scanned = await scanSummaries(db, () => true);
+    if (cacheable && generation === summaryGeneration) {
+      summaryCache = new Map(scanned.map((item) => [item.id, { ...item }]));
+    }
+    return scanned;
+  };
+
   return {
     isUsingMemoryFallback(): boolean {
       return dbOpener.isUsingMemoryFallback();
@@ -266,55 +357,16 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
         };
       }
 
-      const tx = db.transaction(STORE_NAME, "readonly");
-      const done = transactionDone(tx);
-      const store = tx.objectStore(STORE_NAME);
-
-      // Stream via the updated_at index cursor when supported so full translation
-      // payloads, reasoning logs, and Q&A threads are projected immediately and GC-eligible.
-      const hasUpdatedAtIndex =
-        typeof store.index === "function" &&
-        (!store.indexNames || store.indexNames.contains("updated_at"));
-
-      if (hasUpdatedAtIndex) {
-        const summaries: HistorySummaryRecord[] = [];
-        const cursorReq = store.index("updated_at").openCursor(null, "prev");
-        await new Promise<void>((resolve, reject) => {
-          cursorReq.onsuccess = () => {
-            const cursor = cursorReq.result;
-            if (!cursor) {
-              resolve();
-              return;
-            }
-            const normalized = normalizeRecord(cursor.value as TranslationHistoryRecord);
-            if (matchesHistoryFilter(normalized, query, onlyFavorites)) {
-              summaries.push(toHistorySummary(normalized));
-            }
-            cursor.continue();
-          };
-          cursorReq.onerror = () =>
-            reject(cursorReq.error ?? new Error("IndexedDB cursor iteration failed"));
-        });
-        await done;
-
-        summaries.sort(compareRecordsDesc);
-        const total = summaries.length;
-        const results = maxLimit !== undefined ? summaries.slice(0, maxLimit) : summaries;
-        return {
-          results,
-          total,
-          usingMemoryFallback: dbOpener.isUsingMemoryFallback(),
-        };
-      }
-
-      const rawItems = await requestToPromise<TranslationHistoryRecord[]>(store.getAll());
-      await done;
-
-      const normalized = rawItems.map(normalizeRecord);
-      const filtered = filterAndSortRecords(normalized, params);
+      // Searching needs the full texts; the list itself only needs the summaries
+      const summaries = query
+        ? await scanSummaries(db, (record) => matchesHistoryFilter(record, query, onlyFavorites))
+        : (await getAllSummaries(db)).filter((item) => !onlyFavorites || item.is_favorite);
+      summaries.sort(compareRecordsDesc);
+      const total = summaries.length;
+      const results = maxLimit !== undefined ? summaries.slice(0, maxLimit) : summaries;
       return {
-        results: filtered.results.map(toHistorySummary),
-        total: filtered.total,
+        results,
+        total,
         usingMemoryFallback: dbOpener.isUsingMemoryFallback(),
       };
     },
@@ -412,6 +464,7 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
           : undefined;
       const record = buildNextRecord(existing);
       store.put(record);
+      const prunedIds: string[] = [];
       if (maxNonFavoriteRecords > 0) {
         const totalCount = await requestToPromise<number>(store.count());
         if (totalCount > maxNonFavoriteRecords) {
@@ -422,12 +475,13 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
             .sort(compareRecordsDesc);
           for (const stale of nonFavorites.slice(maxNonFavoriteRecords)) {
             store.delete(stale.id);
+            prunedIds.push(stale.id);
           }
         }
       }
       await done;
 
-      notifyOtherTabs();
+      afterWrite([record], prunedIds);
       return cloneRecord(record);
     },
 
@@ -464,7 +518,7 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
       store.put(updated);
       await done;
 
-      notifyOtherTabs();
+      afterWrite([updated]);
       return cloneRecord(updated);
     },
 
@@ -514,7 +568,7 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
       store.put(updated);
       await done;
 
-      notifyOtherTabs();
+      afterWrite([updated]);
       return cloneRecord(updated);
     },
 
@@ -548,7 +602,7 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
       store.put(updated);
       await done;
 
-      notifyOtherTabs();
+      afterWrite([updated]);
       return cloneRecord(updated);
     },
 
@@ -566,7 +620,7 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
       store.delete(id);
       await done;
 
-      notifyOtherTabs();
+      afterWrite([], [id]);
     },
 
     async clear(keepFavorites = true): Promise<{ deleted: number; deletedIds: string[] }> {
@@ -598,12 +652,16 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
       }
       await done;
 
-      notifyOtherTabs();
+      afterWrite([], deletedIds);
       return { deleted: deletedIds.length, deletedIds };
     },
 
     subscribe(listener: () => void): () => void {
-      return tabSync.subscribe(listener);
+      // Drop the cache first: this listener may run before the store's own one
+      return tabSync.subscribe(() => {
+        dropSummaryCache();
+        listener();
+      });
     },
   };
 }

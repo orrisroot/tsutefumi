@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { createHistoryStore } from "./historyStore";
+import { createHistoryStore, type UpsertTranslationParams } from "./historyStore";
 
 /**
  * Lightweight in-memory IDBFactory mock that exercises open/onupgradeneeded,
  * transaction lifecycle (oncomplete), and objectStore CRUD requests.
  */
-function createMockIDBFactory(): IDBFactory {
+function createMockIDBFactory(stats?: { fullReads: number }): IDBFactory {
   const databases = new Map<string, Map<string, Map<string, unknown>>>();
 
   return {
@@ -106,7 +106,10 @@ function createMockIDBFactory(): IDBFactory {
               return {
                 count: () => makeRequest(() => data.size),
                 getAll: () =>
-                  makeRequest(() => Array.from(data.values(), (v) => structuredClone(v))),
+                  makeRequest(() => {
+                    if (stats) stats.fullReads += 1;
+                    return Array.from(data.values(), (v) => structuredClone(v));
+                  }),
                 get: (key: string) =>
                   makeRequest(() => {
                     const val = data.get(key);
@@ -127,6 +130,7 @@ function createMockIDBFactory(): IDBFactory {
                 },
                 index: (indexName: string) => ({
                   openCursor: (_query?: unknown, direction?: IDBCursorDirection) => {
+                    if (stats) stats.fullReads += 1;
                     const cursorReq: Record<string, unknown> = {
                       result: null,
                       error: null,
@@ -498,5 +502,112 @@ describe.each([
     expect(item?.qa_count).toBe(2);
     expect("qa_messages" in (item as object)).toBe(false);
     expect("reasoning_text" in (item as object)).toBe(false);
+  });
+});
+
+describe("historyStore summary cache (IndexedDB)", () => {
+  const translation = (source: string): UpsertTranslationParams => ({
+    provider_id: "local-lm",
+    provider_name: "Local LM",
+    model_name: "qwen3",
+    source_lang: "en",
+    target_lang: "ja",
+    source_text: source,
+    translated_text: `訳: ${source}`,
+    reasoning_text: "",
+    tone: "standard",
+    custom_instruction: "",
+  });
+
+  it("follows this tab's writes without reading every record again", async () => {
+    const stats = { fullReads: 0 };
+    const idbFactory = createMockIDBFactory(stats);
+    const clock = makeClock();
+    const options = { dbName: "test_db_cache", idbFactory, now: clock };
+    const store = createHistoryStore({
+      ...options,
+      generateId: makeIdGenerator(),
+      maxNonFavoriteRecords: 2,
+    });
+    const ids = async (params?: { favorite?: boolean }) =>
+      (await store.listSummaries(params)).results.map((item) => item.id);
+    // Served from the cache, and the same as a store reading the database from scratch
+    const expectInStep = async () => {
+      const before = stats.fullReads;
+      const cached = await store.listSummaries();
+      expect(stats.fullReads).toBe(before);
+      expect(cached).toEqual(await createHistoryStore(options).listSummaries());
+      return cached.results;
+    };
+
+    const a = await store.upsertTranslation(translation("Alpha"));
+    await store.toggleFavorite(a.id, true);
+    const b = await store.upsertTranslation(translation("Beta"));
+    const readsBefore = stats.fullReads;
+    expect(await ids()).toEqual([b.id, a.id]);
+    expect(stats.fullReads).toBe(readsBefore + 1);
+
+    const c = await store.upsertTranslation(translation("Gamma"));
+    expect((await expectInStep()).map((item) => item.id)).toEqual([c.id, b.id, a.id]);
+    expect(await ids({ favorite: true })).toEqual([a.id]);
+
+    const qaMessage = (id: string, role: "user" | "assistant") => ({
+      id,
+      role,
+      content: role,
+      reasoning_text: "",
+      model_name: "qwen3",
+      created_at: "2026-12-04T09:30:00.000Z",
+    });
+    await store.appendQAExchange(b.id, qaMessage("q1", "user"), qaMessage("a1", "assistant"));
+    expect((await expectInStep())[0]).toMatchObject({ id: b.id, qa_count: 2 });
+    await store.clearQA(b.id);
+    expect((await expectInStep())[0]).toMatchObject({ id: b.id, qa_count: 0 });
+
+    // Over the limit: the save prunes the oldest non-favorite, which leaves the list too
+    const d = await store.upsertTranslation(translation("Delta"));
+    expect((await expectInStep()).map((item) => item.id)).toEqual([d.id, b.id, a.id]);
+
+    await store.toggleFavorite(a.id, false);
+    await expectInStep();
+    await store.delete(b.id);
+    expect((await expectInStep()).map((item) => item.id)).toEqual([d.id, a.id]);
+    await store.clear(true);
+    expect(await expectInStep()).toEqual([]);
+
+    // Searching still reads the full texts
+    await store.upsertTranslation(translation(`${"x".repeat(300)} needle`));
+    const searchReads = stats.fullReads;
+    expect((await store.listSummaries({ q: "needle" })).total).toBe(1);
+    expect(stats.fullReads).toBe(searchReads + 1);
+  });
+
+  it("drops the cached summaries when another tab changes the history", async () => {
+    const idbFactory = createMockIDBFactory();
+    const mine = createHistoryStore({ dbName: "test_db_tabs", idbFactory, now: makeClock() });
+    const other = createHistoryStore({
+      dbName: "test_db_tabs",
+      idbFactory,
+      now: makeClock("2026-12-04T10:00:00.000Z"),
+    });
+
+    // Subscribed before anything is cached, so this listener may run before the store's own
+    let unsubscribe = () => {};
+    const listedOnChange = new Promise<string[]>((resolve) => {
+      unsubscribe = mine.subscribe(() => {
+        void mine
+          .listSummaries()
+          .then((list) => resolve(list.results.map((item) => item.source_preview)));
+      });
+    });
+    try {
+      await mine.upsertTranslation(translation("Mine"));
+      expect((await mine.listSummaries()).total).toBe(1);
+
+      await other.upsertTranslation(translation("Theirs"));
+      expect(await listedOnChange).toEqual(["Theirs", "Mine"]);
+    } finally {
+      unsubscribe();
+    }
   });
 });
