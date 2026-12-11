@@ -26,13 +26,13 @@ import {
 } from "../services/modelDiscoveryCache.ts";
 import type { ChatMessage } from "../services/prompts.ts";
 import {
-  getProviderAsync,
   isOpaqueModelId,
   type ModelRequestSettings,
   type ProviderConfig,
   type ProviderRegistryOptions,
   ProviderResolutionError,
   type ResolvedProviderModel,
+  requireProviderAsync,
   resolveModelForProvider,
 } from "../services/providerRegistry.ts";
 import { estimateTokenCount, type TelemetryCollector } from "../services/telemetry.ts";
@@ -218,16 +218,7 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
     providerId: string,
     requestedModel: string,
   ): Promise<ResolvedProviderModel> => {
-    const pid = providerId.trim() || null;
-    const candidate = await getProviderAsync(deps.registryOpts, pid);
-    if (!candidate) {
-      if (pid) {
-        throw new ProviderResolutionError("The specified LLM provider was not found.");
-      }
-      throw new ProviderResolutionError(
-        "No LLM providers are configured on the backend. Please ask an administrator to check providers.json.",
-      );
-    }
+    const candidate = await requireProviderAsync(deps.registryOpts, providerId);
 
     let discoveredMap: ReadonlyMap<string, string> | null = null;
     if (candidate.discoverModels) {

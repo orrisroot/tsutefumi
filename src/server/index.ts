@@ -6,7 +6,7 @@ import { createApp } from "./app.ts";
 import { loadDotEnv, loadServerConfig } from "./config.ts";
 import { isTrustedProxyRequest } from "./security.ts";
 import { createLogger } from "./services/logger.ts";
-import { loadProviders } from "./services/providerRegistry.ts";
+import { loadProvidersAsync } from "./services/providerRegistry.ts";
 import { TelemetryCollector } from "./services/telemetry.ts";
 import { createProxyHeaderAuthProvider } from "./stores/interfaces.ts";
 
@@ -86,8 +86,8 @@ const server = serve(
     hostname: config.host,
     port: config.port,
   },
-  (info) => {
-    const providerCount = loadProviders(registry).length;
+  async (info) => {
+    const providerCount = (await loadProvidersAsync(registry)).length;
     const hasStatic = existsSync(path.join(config.staticDir, "index.html"));
     const displayHost = info.address === "0.0.0.0" ? "localhost" : info.address;
     logger.info("server.started", {

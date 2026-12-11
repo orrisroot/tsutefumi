@@ -37,77 +37,31 @@ import {
   normalizeRuleScope,
 } from "../shared/personalization.ts";
 import type {
+  ConsolidatePreferencesStreamRequest,
   ConsolidateRuleInput,
+  ExtractPreferencesStreamRequest,
+  FormatStreamRequest,
   MarkdownFormatTemplate,
   PreferenceRuleCategory,
   PromptGlossaryEntry,
   PromptPreferenceRule,
   QAPastMessage,
+  QAStreamRequest,
+  TranslateStreamRequest,
 } from "../shared/types.ts";
 
-export interface ValidatedTranslateRequest {
-  provider_id: string;
-  model: string;
-  source_text: string;
-  source_lang: string;
-  target_lang: string;
-  tone: string;
-  custom_instruction: string;
-  previous_translation: string;
-  user_preferences: PromptPreferenceRule[];
-  glossary_terms: PromptGlossaryEntry[];
-}
+/**
+ * A request after validation: every field present, with defaults filled in. Deriving it from the
+ * shared request type keeps client and server in step: a field added to the shared type is a
+ * compile error here until the validator returns it, instead of being dropped silently.
+ */
+export type Validated<T> = { [K in keyof T]-?: NonNullable<T[K]> };
 
-export interface ValidatedQaRequest {
-  source_text: string;
-  translated_text: string;
-  source_lang: string;
-  target_lang: string;
-  tone: string;
-  custom_instruction: string;
-  past_messages: QAPastMessage[];
-  question: string;
-  provider_id: string;
-  model: string;
-  ui_lang: string;
-  user_preferences: PromptPreferenceRule[];
-  glossary_terms: PromptGlossaryEntry[];
-}
-
-export interface ValidatedFormatRequest {
-  source_text: string;
-  translated_text: string;
-  source_lang: string;
-  target_lang: string;
-  template: MarkdownFormatTemplate;
-  custom_instruction: string;
-  provider_id: string;
-  model: string;
-  ui_lang: string;
-}
-
-export interface ValidatedExtractPreferencesRequest {
-  source_text: string;
-  translated_text: string;
-  source_lang: string;
-  target_lang: string;
-  tone: string;
-  custom_instruction: string;
-  qa_messages: QAPastMessage[];
-  existing_preferences: PromptPreferenceRule[];
-  existing_glossary: PromptGlossaryEntry[];
-  include_glossary: boolean;
-  provider_id: string;
-  model: string;
-  ui_lang: string;
-}
-
-export interface ValidatedConsolidatePreferencesRequest {
-  rules: ConsolidateRuleInput[];
-  provider_id: string;
-  model: string;
-  ui_lang: string;
-}
+export type ValidatedTranslateRequest = Validated<TranslateStreamRequest>;
+export type ValidatedQaRequest = Validated<QAStreamRequest>;
+export type ValidatedFormatRequest = Validated<FormatStreamRequest>;
+export type ValidatedExtractPreferencesRequest = Validated<ExtractPreferencesStreamRequest>;
+export type ValidatedConsolidatePreferencesRequest = Validated<ConsolidatePreferencesStreamRequest>;
 
 export type ValidationResult<T> =
   | { ok: true; data: T }

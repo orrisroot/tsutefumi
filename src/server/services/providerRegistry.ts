@@ -8,7 +8,6 @@
  */
 
 import { createHmac, randomBytes } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { MAX_MODEL_NAME_CHARS } from "../../shared/constants.ts";
 import type { LLMProvider } from "../../shared/types.ts";
@@ -866,73 +865,9 @@ function loadFromJsonString(
  * 2. options.providersJson (cached JSON string from LLM_PROVIDERS_JSON)
  * 3. options.providersFile (JSON file path, hot-reloaded on mtime/size/inode change)
  */
-export function loadProviders(options: ProviderRegistryOptions): ProviderConfig[] {
-  const secret = resolveModelIdSecret(options.modelIdSecret);
-  if (options.providers !== undefined) {
-    return parseProviderEntries(options.providers, {
-      modelIdSecret: secret,
-      logger: options.logger,
-    });
-  }
-
-  const envJson = (options.providersJson ?? "").trim();
-  if (envJson) {
-    return loadFromJsonString(envJson, secret, options.logger);
-  }
-
-  const filePath = (options.providersFile ?? "").trim();
-  if (!filePath) {
-    return [];
-  }
-
-  let mtimeMs: number;
-  let size: number;
-  let ino: number;
-  try {
-    const info = statSync(filePath);
-    mtimeMs = info.mtimeMs;
-    size = info.size;
-    ino = info.ino;
-  } catch {
-    fileCaches.delete(filePath);
-    return [];
-  }
-
-  const cached = fileCaches.get(filePath);
-  if (
-    cached &&
-    cached.mtimeMs === mtimeMs &&
-    cached.size === size &&
-    cached.ino === ino &&
-    cached.secret === secret
-  ) {
-    return [...cached.providers];
-  }
-
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(filePath, "utf-8"));
-  } catch {
-    emitConfigError(options.logger, `Failed to read or parse LLM providers file (${filePath}).`);
-    // Keep last-known-good providers across transient non-atomic editor saves.
-    if (cached && cached.secret === secret) {
-      return [...cached.providers];
-    }
-    return [];
-  }
-
-  const parsed = parseProviderEntries(raw, { modelIdSecret: secret, logger: options.logger });
-  setBoundedCache(
-    fileCaches,
-    filePath,
-    { mtimeMs, size, ino, secret, providers: parsed },
-    MAX_FILE_CACHE_ENTRIES,
-  );
-  return [...parsed];
-}
-
 /**
- * Non-blocking async variant of `loadProviders` for HTTP request handlers.
+ * The configured providers: `providers` (tests), else LLM_PROVIDERS_JSON, else the providers
+ * file, which is re-read only when its mtime, size or inode changes. Never blocks the event loop.
  */
 export async function loadProvidersAsync(
   options: ProviderRegistryOptions,
@@ -1019,18 +954,30 @@ function selectProviderFromList(
   return providers.find((p) => p.id === pid) ?? null;
 }
 
-export function getProvider(
-  options: ProviderRegistryOptions,
-  providerId?: string | null,
-): ProviderConfig | null {
-  return selectProviderFromList(loadProviders(options), providerId);
-}
-
 export async function getProviderAsync(
   options: ProviderRegistryOptions,
   providerId?: string | null,
 ): Promise<ProviderConfig | null> {
   return selectProviderFromList(await loadProvidersAsync(options), providerId);
+}
+
+/**
+ * The provider a request asked for (the default one for an empty ID), or a
+ * ProviderResolutionError saying why there is none.
+ */
+export async function requireProviderAsync(
+  options: ProviderRegistryOptions,
+  providerId?: string | null,
+): Promise<ProviderConfig> {
+  const pid = (providerId ?? "").trim() || null;
+  const provider = await getProviderAsync(options, pid);
+  if (provider) return provider;
+  if (pid) {
+    throw new ProviderResolutionError("The specified LLM provider was not found.");
+  }
+  throw new ProviderResolutionError(
+    "No LLM providers are configured on the backend. Please ask an administrator to check providers.json.",
+  );
 }
 
 export function resolveModelForProvider(
@@ -1087,42 +1034,12 @@ export function resolveModelForProvider(
   };
 }
 
-export function resolveProviderAndModel(
-  options: ProviderRegistryOptions,
-  providerId?: string | null,
-  requestedModel = "",
-  discoveredModels?: ReadonlyMap<string, string> | null,
-): ResolvedProviderModel {
-  const pid = (providerId ?? "").trim() || null;
-  const provider = getProvider(options, pid);
-  if (!provider) {
-    if (pid) {
-      throw new ProviderResolutionError("The specified LLM provider was not found.");
-    }
-    throw new ProviderResolutionError(
-      "No LLM providers are configured on the backend. Please ask an administrator to check providers.json.",
-    );
-  }
-
-  return resolveModelForProvider(provider, requestedModel, discoveredModels);
-}
-
 export async function resolveProviderAndModelAsync(
   options: ProviderRegistryOptions,
   providerId?: string | null,
   requestedModel = "",
   discoveredModels?: ReadonlyMap<string, string> | null,
 ): Promise<ResolvedProviderModel> {
-  const pid = (providerId ?? "").trim() || null;
-  const provider = await getProviderAsync(options, pid);
-  if (!provider) {
-    if (pid) {
-      throw new ProviderResolutionError("The specified LLM provider was not found.");
-    }
-    throw new ProviderResolutionError(
-      "No LLM providers are configured on the backend. Please ask an administrator to check providers.json.",
-    );
-  }
-
+  const provider = await requireProviderAsync(options, providerId);
   return resolveModelForProvider(provider, requestedModel, discoveredModels);
 }

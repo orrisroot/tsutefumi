@@ -5,10 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLogger } from "../services/logger.ts";
 import {
   clearProviderCache,
-  loadProviders,
   loadProvidersAsync,
   parseProviderEntries,
-  resolveProviderAndModel,
+  resolveProviderAndModelAsync,
   toPublicMetricsModelName,
   toPublicModelId,
   toPublicProvider,
@@ -135,7 +134,7 @@ describe("providerRegistry", () => {
     expect(JSON.stringify(publicProvider)).not.toContain("model-c");
   });
 
-  it("always hides real model IDs behind opaque IDs and exposes configured display names", () => {
+  it("always hides real model IDs behind opaque IDs and exposes configured display names", async () => {
     const raw = [
       {
         id: "always-hidden",
@@ -176,28 +175,28 @@ describe("providerRegistry", () => {
     expect(JSON.stringify(publicProvider)).not.toContain("real-same-name");
 
     expect(
-      resolveProviderAndModel({ providers: raw }, "always-hidden", defaultId, null),
+      await resolveProviderAndModelAsync({ providers: raw }, "always-hidden", defaultId, null),
     ).toMatchObject({
       model: "real-default",
       publicModel: defaultId,
       displayName: "Standard",
     });
     expect(
-      resolveProviderAndModel({ providers: raw }, "always-hidden", otherId, null),
+      await resolveProviderAndModelAsync({ providers: raw }, "always-hidden", otherId, null),
     ).toMatchObject({
       model: "real-other",
       publicModel: otherId,
       displayName: otherId,
     });
-    expect(() =>
-      resolveProviderAndModel({ providers: raw }, "always-hidden", "real-default", null),
-    ).toThrow(/not allowed/);
-    expect(() =>
-      resolveProviderAndModel({ providers: raw }, "always-hidden", "real-other", null),
-    ).toThrow(/not allowed/);
+    await expect(
+      resolveProviderAndModelAsync({ providers: raw }, "always-hidden", "real-default", null),
+    ).rejects.toThrow(/not allowed/);
+    await expect(
+      resolveProviderAndModelAsync({ providers: raw }, "always-hidden", "real-other", null),
+    ).rejects.toThrow(/not allowed/);
   });
 
-  it("supports nested variants with combined display names, inherited settings, and default flag", () => {
+  it("supports nested variants with combined display names, inherited settings, and default flag", async () => {
     const raw = [
       {
         id: "variant-provider",
@@ -276,18 +275,18 @@ describe("providerRegistry", () => {
     expect(JSON.stringify(publicProvider)).not.toContain("qwen4-35b-a3b");
 
     // Resolving omitted model selects the default variant
-    expect(resolveProviderAndModel({ providers: raw }, "variant-provider", "", null)).toMatchObject(
-      {
-        model: "qwen4-35b-a3b",
-        publicModel: deep?.publicModelId,
-        displayName: "Standard (Deep)",
-        settings: { reasoningEffort: "high" },
-      },
-    );
+    expect(
+      await resolveProviderAndModelAsync({ providers: raw }, "variant-provider", "", null),
+    ).toMatchObject({
+      model: "qwen4-35b-a3b",
+      publicModel: deep?.publicModelId,
+      displayName: "Standard (Deep)",
+      settings: { reasoningEffort: "high" },
+    });
 
     // Resolving each variant by its opaque ID
     expect(
-      resolveProviderAndModel(
+      await resolveProviderAndModelAsync(
         { providers: raw },
         "variant-provider",
         fast?.publicModelId ?? "",
@@ -301,9 +300,9 @@ describe("providerRegistry", () => {
     });
 
     // Real model ID is always rejected
-    expect(() =>
-      resolveProviderAndModel({ providers: raw }, "variant-provider", "qwen4-35b-a3b", null),
-    ).toThrow(/not allowed/);
+    await expect(
+      resolveProviderAndModelAsync({ providers: raw }, "variant-provider", "qwen4-35b-a3b", null),
+    ).rejects.toThrow(/not allowed/);
 
     // Metrics mapping maps opaque IDs back to variant display names
     expect(toPublicMetricsModelName(provider, fast?.publicModelId ?? "")).toBe("Standard (Fast)");
@@ -358,7 +357,7 @@ describe("providerRegistry", () => {
     expect(reorderedByName.get("Reasoner (Deep)")).toBe(firstByName.get("Reasoner (Deep)"));
   });
 
-  it("hides real model IDs for unnamed models with variants", () => {
+  it("hides real model IDs for unnamed models with variants", async () => {
     const raw = [
       {
         id: "unnamed-variants",
@@ -385,9 +384,9 @@ describe("providerRegistry", () => {
       expect.stringMatching(/^m_[0-9a-f]{16} \(high\)$/),
     ]);
     expect(publicProvider.default_model).toBe(publicProvider.models[1]?.id);
-    expect(() =>
-      resolveProviderAndModel({ providers: raw }, "unnamed-variants", "secret-model", null),
-    ).toThrow(/not allowed/);
+    await expect(
+      resolveProviderAndModelAsync({ providers: raw }, "unnamed-variants", "secret-model", null),
+    ).rejects.toThrow(/not allowed/);
   });
 
   it("supports model-level default flag and skips duplicate top-level IDs", () => {
@@ -552,7 +551,7 @@ describe("providerRegistry", () => {
       format: "json",
       writeError: (line) => errorLines.push(line),
     });
-    const bad = loadProviders({
+    const bad = await loadProvidersAsync({
       providersJson: '[{"id":"x","api_key":"sk-super-secret-json-value", invalid}]',
       logger,
     });
@@ -567,7 +566,7 @@ describe("providerRegistry", () => {
     expect(first[0]?.defaultPublicModelId).toBe(second[0]?.defaultPublicModelId);
   });
 
-  it("hot-reloads providers.json when modified on disk", () => {
+  it("hot-reloads providers.json when modified on disk", async () => {
     const tmpDir = mkdtempSync(path.join(os.tmpdir(), "tsutefumi-reg-"));
     try {
       const filePath = path.join(tmpDir, "providers.json");
@@ -576,7 +575,7 @@ describe("providerRegistry", () => {
         JSON.stringify([{ id: "first", name: "First", base_url: "http://127.0.0.1:1234/v1" }]),
       );
 
-      const initial = loadProviders({ providersFile: filePath });
+      const initial = await loadProvidersAsync({ providersFile: filePath });
       expect(initial.map((p) => p.id)).toEqual(["first"]);
 
       // Update file content and advance mtime
@@ -590,7 +589,7 @@ describe("providerRegistry", () => {
       const future = new Date(Date.now() + 5000);
       utimesSync(filePath, future, future);
 
-      const reloaded = loadProviders({ providersFile: filePath });
+      const reloaded = await loadProvidersAsync({ providersFile: filePath });
       expect(reloaded.map((p) => p.id)).toEqual(["first", "second"]);
 
       // Keep last-known-good providers across transient JSON syntax errors during non-atomic saves
@@ -600,7 +599,7 @@ describe("providerRegistry", () => {
         const later = new Date(Date.now() + 10000);
         utimesSync(filePath, later, later);
 
-        const fallback = loadProviders({ providersFile: filePath });
+        const fallback = await loadProvidersAsync({ providersFile: filePath });
         expect(fallback.map((p) => p.id)).toEqual(["first", "second"]);
       } finally {
         errorSpy.mockRestore();
