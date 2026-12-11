@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { MAX_SOURCE_TEXT_CHARS } from "../../shared/constants.ts";
+import { useLanguageBarLayout } from "../hooks/useLanguageBarLayout";
 import { useSpeechSynthesis } from "../hooks/useSpeechSynthesis";
 import { interpolate, useI18n } from "../i18n";
 import type { LanguageOption, TonePreset } from "../types";
@@ -145,6 +146,9 @@ export function TranslatorWorkspace({
   const [copied, setCopied] = useState(false);
   const translatedAreaRef = useRef<HTMLDivElement | null>(null);
   const translatedTextRef = useRef<HTMLDivElement | null>(null);
+  const modeSwitcherRef = useRef<HTMLDivElement | null>(null);
+  const sourcePickerRef = useRef<HTMLDivElement | null>(null);
+  const targetCellRef = useRef<HTMLDivElement | null>(null);
   const { locale, messages, formatNumber, localizeLanguageShort } = useI18n();
   const {
     isSupported: ttsSupported,
@@ -153,6 +157,13 @@ export function TranslatorWorkspace({
     stop: stopSpeaking,
   } = useSpeechSynthesis();
   const w = messages.workspace;
+  const modeLabel = workspaceMode === "document" ? w.modeDocument : w.modeText;
+  const barLayout = useLanguageBarLayout(
+    modeSwitcherRef,
+    sourcePickerRef,
+    targetCellRef,
+    modeLabel,
+  );
 
   const quickSourceLangs = languages.sourceOptions.filter((l) =>
     QUICK_SOURCE_CODES.includes(l.code),
@@ -246,43 +257,62 @@ export function TranslatorWorkspace({
       )
     : "";
 
+  const barStacked = barLayout === "stacked";
+
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-200/75 bg-white/80 shadow-sm backdrop-blur-xs dark:border-slate-800/80 dark:bg-slate-900/80">
       {/* Unified Mode & Language Bar */}
       <div className="@container border-b border-slate-200/70 bg-slate-50/35 dark:border-slate-800/80 dark:bg-slate-900/35">
-        {/* Narrow: mode selector on its own row, then "source ⇄ target" on one row so the
-            pair reads as a direction instead of stacking above the input pane.
-            Wide (@660px): a single "mode + source | ⇄ | target" row. */}
+        {/* "mode + source | ⇄ | target": the source and target cells are equally wide, so ⇄
+            stays at the centre (over the pane divider once the panes sit side by side); the
+            source starts the row and the target ends it at every width. When narrow, the mode
+            switcher is labelled if that fits and an icon otherwise; when even the icon does not
+            fit, it moves to a row of its own, labelled (see useLanguageBarLayout). */}
         <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-2 gap-y-2 px-3 py-2 @[660px]:gap-y-0">
-          {/* Left: Mode selector + Source language (its children join the grid when narrow) */}
-          <div className="contents @[660px]:flex @[660px]:min-w-0 @[660px]:flex-wrap @[660px]:items-center @[660px]:gap-x-2 @[660px]:gap-y-1.5">
-            <Dropdown
-              options={[
-                { value: "text", label: w.modeText, icon: Languages },
-                { value: "document", label: w.modeDocument, icon: FileText },
-              ]}
-              value={workspaceMode}
-              onChange={(next) => onWorkspaceModeChange(next as WorkspaceMode)}
-              ariaLabel={w.modeSwitcherAria}
-              disabled={busy}
-              className="col-span-3 shrink-0 justify-self-start"
-            />
+          {/* Left: Mode selector + Source language (when stacked, its children are placed in the
+              grid directly) */}
+          <div
+            className={`${barStacked ? "contents" : "col-start-1 row-start-1 flex min-w-0 items-center gap-x-2"} @[660px]:flex @[660px]:min-w-0 @[660px]:flex-wrap @[660px]:items-center @[660px]:gap-x-2 @[660px]:gap-y-1.5`}
+          >
+            <div
+              ref={modeSwitcherRef}
+              className={`flex shrink-0 ${barStacked ? "col-span-full row-start-1 justify-self-start" : ""}`}
+            >
+              <Dropdown
+                options={[
+                  { value: "text", label: w.modeText, icon: Languages },
+                  { value: "document", label: w.modeDocument, icon: FileText },
+                ]}
+                value={workspaceMode}
+                onChange={(next) => onWorkspaceModeChange(next as WorkspaceMode)}
+                ariaLabel={w.modeSwitcherAria}
+                title={modeLabel}
+                disabled={busy}
+                labelClassName={barLayout === "compactRow" ? "sr-only @[660px]:not-sr-only" : ""}
+                chevronClassName={barLayout === "compactRow" ? "hidden @[660px]:inline" : ""}
+              />
+            </div>
 
             <span
               aria-hidden="true"
-              className="hidden h-4 w-px shrink-0 bg-slate-200/90 @[660px]:inline-block dark:bg-slate-700"
+              className={`${barStacked ? "hidden" : "inline-block"} h-4 w-px shrink-0 bg-slate-200/90 @[660px]:inline-block dark:bg-slate-700`}
             />
 
-            <Dropdown
-              options={languages.sourceOptions.map((lang) => ({
-                value: lang.code,
-                label: lang.label,
-              }))}
-              value={languages.sourceLang}
-              onChange={languages.onSourceChange}
-              ariaLabel={w.sourceLanguageAria}
-              className="max-w-[min(160px,100%)] shrink-0 justify-self-center @[1056px]:hidden"
-            />
+            <div
+              ref={sourcePickerRef}
+              className={`flex max-w-[min(160px,100%)] min-w-0 shrink-0 ${barStacked ? "col-start-1 row-start-2 justify-self-start" : ""} @[1056px]:hidden`}
+            >
+              <Dropdown
+                options={languages.sourceOptions.map((lang) => ({
+                  value: lang.code,
+                  label: lang.label,
+                }))}
+                value={languages.sourceLang}
+                onChange={languages.onSourceChange}
+                ariaLabel={w.sourceLanguageAria}
+                className="max-w-full"
+              />
+            </div>
 
             <div className="hidden min-w-0 flex-wrap items-center gap-1 @[1056px]:flex">
               {quickSourceLangs.map((lang) => (
@@ -320,7 +350,9 @@ export function TranslatorWorkspace({
           </div>
 
           {/* Center: Swap button */}
-          <div className="flex justify-center">
+          <div
+            className={`flex justify-center ${barStacked ? "row-start-2" : ""} @[660px]:row-start-1`}
+          >
             <button
               type="button"
               onClick={languages.onSwap}
@@ -333,7 +365,10 @@ export function TranslatorWorkspace({
           </div>
 
           {/* Right: Target language (+ active model badge in document mode on wide screens) */}
-          <div className="flex min-w-0 flex-wrap items-center justify-center gap-1 @[660px]:justify-end">
+          <div
+            ref={targetCellRef}
+            className={`flex min-w-0 flex-wrap items-center justify-end gap-1 ${barStacked ? "row-start-2" : ""} @[660px]:row-start-1`}
+          >
             <Dropdown
               options={languages.targetOptions.map((lang) => ({
                 value: lang.code,
@@ -343,7 +378,7 @@ export function TranslatorWorkspace({
               onChange={languages.onTargetChange}
               ariaLabel={w.targetLanguageAria}
               align="auto"
-              className="max-w-[min(160px,100%)] shrink-0 @[1056px]:hidden"
+              className="max-w-[min(160px,100%)] @[660px]:shrink-0 @[1056px]:hidden"
             />
 
             <div className="hidden min-w-0 flex-wrap items-center gap-1 @[1056px]:flex">
