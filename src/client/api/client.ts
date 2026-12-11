@@ -15,6 +15,7 @@ import type {
   TranslateStreamEvent,
   TranslateStreamRequest,
 } from "../types";
+import { guardConsolidateResult, guardExtractResult } from "./resultGuards";
 import { SseBufferParser } from "./sse";
 
 export function resolveApiBase(
@@ -343,7 +344,10 @@ export const api = {
     return streamPost<ExtractPreferencesStreamEvent>(
       "/preferences/extract/stream",
       payload,
-      onEvent,
+      (event) =>
+        onEvent(
+          event.type === "done" ? { ...event, result: guardExtractResult(event.result) } : event,
+        ),
       signal,
       idleTimeoutMs,
     );
@@ -358,7 +362,12 @@ export const api = {
     return streamPost<ConsolidatePreferencesStreamEvent>(
       "/preferences/consolidate/stream",
       payload,
-      onEvent,
+      (event) =>
+        onEvent(
+          event.type === "done"
+            ? { ...event, result: guardConsolidateResult(event.result) }
+            : event,
+        ),
       signal,
       idleTimeoutMs,
     );
