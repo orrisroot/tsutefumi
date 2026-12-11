@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
+import { releaseAbortController, replaceAbortController, runLlmStream } from "../api/llmStream";
 import type { WorkspaceMode } from "../components/TranslatorWorkspace";
 import { useI18n } from "../i18n";
 import {
@@ -24,8 +25,6 @@ import {
   shouldScheduleAutoTranslate,
 } from "../utils/autoTranslate";
 import { buildPersonalizationSignature } from "../utils/personalizationPrompt";
-import { createRafBatcher } from "../utils/rafBatch";
-import { createStreamAccumulator } from "../utils/streamAccumulator";
 import {
   normalizeTonePreset,
   type TranslationSettingsSnapshot,
@@ -186,10 +185,8 @@ export function useTextTranslation({
       });
       setIsAutoTranslatePending(false);
 
-      translateAbortRef.current?.abort();
       onResetBackTranslation();
-      const controller = new AbortController();
-      translateAbortRef.current = controller;
+      const controller = replaceAbortController(translateAbortRef);
 
       setIsTranslating(true);
       setTranslateError(null);
@@ -210,60 +207,37 @@ export function useTextTranslation({
         onResetQaState([]);
       }
 
-      const accumulator = createStreamAccumulator();
-      const streamBatcher = createRafBatcher<{ content: string; reasoning: string }>((next) => {
-        if (controller.signal.aborted) return;
-        onSetReasoningText(next.reasoning);
-        onSetTranslatedText(next.content);
+      const outcome = await runLlmStream<TranslateStreamResult>({
+        request: (onEvent, signal) =>
+          api.streamTranslate(
+            {
+              provider_id: activeProvider.id,
+              model: selectedModel || activeProvider.default_model,
+              source_text: sourceText,
+              source_lang: sourceLang,
+              target_lang: targetLang,
+              tone: toneToUse,
+              custom_instruction: instructionToUse,
+              previous_translation: prevTranslation,
+              ...(resolvedPreferences.length > 0 ? { user_preferences: resolvedPreferences } : {}),
+              ...(resolvedGlossary.length > 0 ? { glossary_terms: resolvedGlossary } : {}),
+            },
+            onEvent,
+            signal,
+          ),
+        signal: controller.signal,
+        onProgress: ({ content, reasoning }) => {
+          onSetReasoningText(reasoning);
+          onSetTranslatedText(content);
+        },
+        fallbackMessage: messagesRef.current.app.translateErrorFallback,
       });
-      let completedResult: TranslateStreamResult | null = null;
 
       try {
-        await api.streamTranslate(
-          {
-            provider_id: activeProvider.id,
-            model: selectedModel || activeProvider.default_model,
-            source_text: sourceText,
-            source_lang: sourceLang,
-            target_lang: targetLang,
-            tone: toneToUse,
-            custom_instruction: instructionToUse,
-            previous_translation: prevTranslation,
-            ...(resolvedPreferences.length > 0 ? { user_preferences: resolvedPreferences } : {}),
-            ...(resolvedGlossary.length > 0 ? { glossary_terms: resolvedGlossary } : {}),
-          },
-          (event) => {
-            if (controller.signal.aborted) return;
-            switch (event.type) {
-              case "reasoning":
-              case "promote_to_reasoning":
-              case "content": {
-                const next = accumulator.applyDelta(event);
-                streamBatcher.schedule(next);
-                break;
-              }
-              case "done": {
-                completedResult = event.result;
-                streamBatcher.cancel();
-                const next = accumulator.setFinal(
-                  event.result.translated_text,
-                  event.result.reasoning_text,
-                );
-                onSetTranslatedText(next.content);
-                onSetReasoningText(next.reasoning);
-                break;
-              }
-              case "error":
-                streamBatcher.flush();
-                setTranslateError(event.message);
-                break;
-            }
-          },
-          controller.signal,
-        );
-
-        if (completedResult && !controller.signal.aborted) {
-          const result: TranslateStreamResult = completedResult;
+        if (outcome.status === "error") {
+          setTranslateError(outcome.error.message);
+        } else if (outcome.status === "done") {
+          const result = outcome.result;
           onSetTranslatedText(result.translated_text);
           onSetReasoningText(result.reasoning_text);
           onSetAppliedSettings({
@@ -337,19 +311,8 @@ export function useTextTranslation({
             }
           }
         }
-      } catch (err) {
-        if (
-          !controller.signal.aborted &&
-          !(err instanceof DOMException && err.name === "AbortError")
-        ) {
-          setTranslateError(
-            err instanceof Error ? err.message : messagesRef.current.app.translateErrorFallback,
-          );
-        }
       } finally {
-        streamBatcher.cancel();
-        if (translateAbortRef.current === controller) {
-          translateAbortRef.current = null;
+        if (releaseAbortController(translateAbortRef, controller)) {
           setIsTranslating(false);
         }
       }

@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MAX_CUSTOM_INSTRUCTION_CHARS } from "../../shared/constants.ts";
-import { api, streamErrorToException } from "../api/client";
+import { api } from "../api/client";
+import {
+  isAbortError,
+  releaseAbortController,
+  replaceAbortController,
+  runLlmStream,
+} from "../api/llmStream";
 import { useI18n } from "../i18n";
 import {
   buildDocumentFingerprint,
@@ -11,7 +17,7 @@ import type {
   LLMProvider,
   PromptGlossaryEntry,
   PromptPreferenceRule,
-  StreamErrorEvent,
+  TranslateStreamResult,
 } from "../types";
 import {
   type DocumentTranslationOutput,
@@ -321,9 +327,7 @@ export function useDocumentTranslation({
         setResumableCheckpoint(null);
       }
 
-      docAbortRef.current?.abort();
-      const controller = new AbortController();
-      docAbortRef.current = controller;
+      const controller = replaceAbortController(docAbortRef);
 
       setIsTranslatingDoc(true);
       setDocError(null);
@@ -376,55 +380,41 @@ export function useDocumentTranslation({
                 })
               : [];
 
-            let localContent = "";
-            let finalContent: string | null = null;
-            let streamErr: StreamErrorEvent | null = null;
-
-            await api.streamTranslate(
-              {
-                provider_id: activeProvider.id,
-                model: selectedModel || activeProvider.default_model,
-                source_text: text,
-                source_lang: sourceLang,
-                target_lang: targetLang,
-                tone: toneToUse,
-                custom_instruction: combinedInstruction,
-                previous_translation: "",
-                ...(resolvedPreferences.length > 0
-                  ? { user_preferences: resolvedPreferences }
-                  : {}),
-                ...(chunkGlossary.length > 0 ? { glossary_terms: chunkGlossary } : {}),
-              },
-              (event) => {
-                if (signal?.aborted) return;
-                switch (event.type) {
-                  case "promote_to_reasoning":
-                    localContent = "";
-                    onDelta?.("");
-                    break;
-                  case "content":
-                    localContent += event.delta;
-                    onDelta?.(localContent);
-                    break;
-                  case "done":
-                    finalContent = event.result.translated_text;
-                    if (event.result.model_name) {
-                      resolvedModelName = event.result.model_name;
-                    }
-                    break;
-                  case "error":
-                    streamErr = event;
-                    break;
-                }
-              },
+            const outcome = await runLlmStream<TranslateStreamResult>({
+              request: (onEvent, streamSignal) =>
+                api.streamTranslate(
+                  {
+                    provider_id: activeProvider.id,
+                    model: selectedModel || activeProvider.default_model,
+                    source_text: text,
+                    source_lang: sourceLang,
+                    target_lang: targetLang,
+                    tone: toneToUse,
+                    custom_instruction: combinedInstruction,
+                    previous_translation: "",
+                    ...(resolvedPreferences.length > 0
+                      ? { user_preferences: resolvedPreferences }
+                      : {}),
+                    ...(chunkGlossary.length > 0 ? { glossary_terms: chunkGlossary } : {}),
+                  },
+                  onEvent,
+                  streamSignal,
+                ),
               signal,
-            );
+              // Only the translation is previewed; reasoning stays hidden in document mode
+              onProgress: ({ content }) => onDelta?.(content),
+              fallbackMessage: messagesRef.current.document.translateErrorFallback,
+            });
 
-            if (streamErr) {
-              // Keeps a rate-limit status so the chunk is retried after the advertised wait.
-              throw streamErrorToException(streamErr);
+            if (outcome.status === "aborted") {
+              throw new DOMException("Document translation aborted.", "AbortError");
             }
-            return (finalContent ?? localContent).trim();
+            // An error keeps its rate-limit status, so the chunk is retried after the wait
+            if (outcome.status === "error") throw outcome.error;
+            if (outcome.result.model_name) {
+              resolvedModelName = outcome.result.model_name;
+            }
+            return outcome.result.translated_text.trim();
           },
         });
 
@@ -439,10 +429,7 @@ export function useDocumentTranslation({
           });
         }
       } catch (err) {
-        if (
-          !controller.signal.aborted &&
-          !(err instanceof DOMException && err.name === "AbortError")
-        ) {
+        if (!isAbortError(err, controller.signal)) {
           setDocError(
             err instanceof Error
               ? err.message
@@ -456,8 +443,7 @@ export function useDocumentTranslation({
         } else {
           setResumableCheckpoint(null);
         }
-        if (docAbortRef.current === controller) {
-          docAbortRef.current = null;
+        if (releaseAbortController(docAbortRef, controller)) {
           setIsTranslatingDoc(false);
         }
       }

@@ -7,6 +7,7 @@ import {
   MAX_TRANSLATED_TEXT_CHARS,
 } from "../../shared/constants.ts";
 import { api } from "../api/client";
+import { releaseAbortController, replaceAbortController, runLlmStream } from "../api/llmStream";
 import { useI18n } from "../i18n";
 import { generateHistoryId, historyStore, isPrivateHistoryId } from "../storage/historyStore";
 import type {
@@ -18,8 +19,6 @@ import type {
   QAStreamResult,
   TranslationHistoryRecord,
 } from "../types";
-import { createRafBatcher } from "../utils/rafBatch";
-import { createStreamAccumulator } from "../utils/streamAccumulator";
 
 function clampPastMessageContent(content: string): string {
   if (content.length <= MAX_QA_PAST_MESSAGE_CHARS) {
@@ -142,23 +141,15 @@ export function useQaChat({
       const targetHistory = currentHistory;
       const pastMessages = buildValidPastMessages(qaMessages);
 
-      qaAbortRef.current?.abort();
-      const controller = new AbortController();
-      qaAbortRef.current = controller;
+      const controller = replaceAbortController(qaAbortRef);
 
       setIsQaStreaming(true);
       setQaStreamingAnswer("");
       setQaStreamingReasoning("");
       setQaError(null);
 
-      const accumulator = createStreamAccumulator();
-      const streamBatcher = createRafBatcher<{ content: string; reasoning: string }>((next) => {
-        if (controller.signal.aborted) return;
-        setQaStreamingReasoning(next.reasoning);
-        setQaStreamingAnswer(next.content);
-      });
-      let pendingUserMessage: QAMessage | null = null;
-      let completedResult: QAStreamResult | null = null;
+      // Set when the server accepts the question; control-flow analysis does not see that
+      let pendingUserMessage = null as QAMessage | null;
 
       const rollbackPendingUserMessage = () => {
         if (!pendingUserMessage) return;
@@ -167,63 +158,52 @@ export function useQaChat({
         setQaMessages((prev) => prev.filter((m) => m.id !== removeId));
       };
 
-      try {
-        await api.streamQA(
-          {
-            source_text: targetHistory.source_text.slice(0, MAX_SOURCE_TEXT_CHARS),
-            translated_text: targetHistory.translated_text.slice(0, MAX_TRANSLATED_TEXT_CHARS),
-            source_lang: targetHistory.source_lang,
-            target_lang: targetHistory.target_lang,
-            tone: targetHistory.tone,
-            custom_instruction: targetHistory.custom_instruction,
-            past_messages: pastMessages,
-            question,
-            provider_id: activeProvider?.id || targetHistory.provider_id || null,
-            model: selectedModel || activeProvider?.default_model || "",
-            ui_lang: locale,
-            ...(activePreferences.length > 0 ? { user_preferences: activePreferences } : {}),
-            ...(activeGlossary.length > 0 ? { glossary_terms: activeGlossary } : {}),
-          },
-          (event) => {
-            if (controller.signal.aborted) return;
-            switch (event.type) {
-              case "start": {
-                const userMessage: QAMessage = {
-                  id: generateHistoryId(),
-                  role: "user",
-                  content: question,
-                  reasoning_text: "",
-                  model_name: event.model,
-                  created_at: new Date().toISOString(),
-                };
-                pendingUserMessage = userMessage;
-                setQaMessages((prev) => [...prev, userMessage]);
-                break;
-              }
-              case "reasoning":
-              case "promote_to_reasoning":
-              case "content": {
-                const next = accumulator.applyDelta(event);
-                streamBatcher.schedule(next);
-                break;
-              }
-              case "done":
-                streamBatcher.cancel();
-                completedResult = event.result;
-                break;
-              case "error":
-                streamBatcher.cancel();
-                rollbackPendingUserMessage();
-                setQaError(event.message);
-                break;
-            }
-          },
-          controller.signal,
-        );
+      const outcome = await runLlmStream<QAStreamResult>({
+        request: (onEvent, signal) =>
+          api.streamQA(
+            {
+              source_text: targetHistory.source_text.slice(0, MAX_SOURCE_TEXT_CHARS),
+              translated_text: targetHistory.translated_text.slice(0, MAX_TRANSLATED_TEXT_CHARS),
+              source_lang: targetHistory.source_lang,
+              target_lang: targetHistory.target_lang,
+              tone: targetHistory.tone,
+              custom_instruction: targetHistory.custom_instruction,
+              past_messages: pastMessages,
+              question,
+              provider_id: activeProvider?.id || targetHistory.provider_id || null,
+              model: selectedModel || activeProvider?.default_model || "",
+              ui_lang: locale,
+              ...(activePreferences.length > 0 ? { user_preferences: activePreferences } : {}),
+              ...(activeGlossary.length > 0 ? { glossary_terms: activeGlossary } : {}),
+            },
+            onEvent,
+            signal,
+          ),
+        signal: controller.signal,
+        // The question joins the thread once the server has accepted it
+        onStart: (event) => {
+          const userMessage: QAMessage = {
+            id: generateHistoryId(),
+            role: "user",
+            content: question,
+            reasoning_text: "",
+            model_name: event.model,
+            created_at: new Date().toISOString(),
+          };
+          pendingUserMessage = userMessage;
+          setQaMessages((prev) => [...prev, userMessage]);
+        },
+        onProgress: ({ content, reasoning }) => {
+          setQaStreamingReasoning(reasoning);
+          setQaStreamingAnswer(content);
+        },
+        fallbackMessage: messagesRef.current.app.qaErrorFallback,
+      });
 
-        if (completedResult && pendingUserMessage && !controller.signal.aborted) {
-          const result: QAStreamResult = completedResult;
-          const userMessage: QAMessage = pendingUserMessage;
+      try {
+        if (outcome.status === "done" && pendingUserMessage) {
+          const result = outcome.result;
+          const userMessage = pendingUserMessage;
           const assistantMessage: QAMessage = {
             id: generateHistoryId(),
             role: "assistant",
@@ -270,19 +250,10 @@ export function useQaChat({
           }
         } else {
           rollbackPendingUserMessage();
-        }
-      } catch (err) {
-        rollbackPendingUserMessage();
-        if (
-          !controller.signal.aborted &&
-          !(err instanceof DOMException && err.name === "AbortError")
-        ) {
-          setQaError(err instanceof Error ? err.message : messagesRef.current.app.qaErrorFallback);
+          if (outcome.status === "error") setQaError(outcome.error.message);
         }
       } finally {
-        streamBatcher.cancel();
-        if (qaAbortRef.current === controller) {
-          qaAbortRef.current = null;
+        if (releaseAbortController(qaAbortRef, controller)) {
           setIsQaStreaming(false);
           setQaStreamingAnswer("");
           setQaStreamingReasoning("");

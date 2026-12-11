@@ -1,4 +1,4 @@
-/** Shared SSE content/reasoning accumulator for streaming translation, Q&A, and formatting. */
+/** Accumulates streamed content and reasoning deltas (used by runLlmStream in api/llmStream.ts). */
 
 export type StreamDeltaEvent =
   | { type: "reasoning"; delta: string }
@@ -12,8 +12,6 @@ export interface StreamAccumulatorState {
 
 export interface StreamAccumulator {
   applyDelta: (event: StreamDeltaEvent) => StreamAccumulatorState;
-  setFinal: (content: string, reasoning: string) => StreamAccumulatorState;
-  snapshot: () => StreamAccumulatorState;
 }
 
 export function createStreamAccumulator(): StreamAccumulator {
@@ -34,14 +32,6 @@ export function createStreamAccumulator(): StreamAccumulator {
           content += event.delta;
           break;
       }
-      return { content, reasoning };
-    },
-    setFinal(nextContent, nextReasoning) {
-      content = nextContent;
-      reasoning = nextReasoning;
-      return { content, reasoning };
-    },
-    snapshot() {
       return { content, reasoning };
     },
   };

@@ -29,8 +29,9 @@ import {
   MAX_TRANSLATED_TEXT_CHARS,
 } from "../../shared/constants.ts";
 import { api } from "../api/client";
+import { releaseAbortController, replaceAbortController, runLlmStream } from "../api/llmStream";
 import { interpolate, useI18n } from "../i18n";
-import type { MarkdownFormatTemplate } from "../types";
+import type { FormatStreamResult, MarkdownFormatTemplate } from "../types";
 import { neutralizeRemoteImages } from "../utils/markdownImages";
 import {
   buildDirectMarkdown,
@@ -40,8 +41,6 @@ import {
   suggestMarkdownFilename,
   unwrapOuterMarkdownFence,
 } from "../utils/markdownSave";
-import { createRafBatcher } from "../utils/rafBatch";
-import { createStreamAccumulator } from "../utils/streamAccumulator";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { ThinkingDisclosure } from "./ThinkingDisclosure";
 import { MODAL_BODY_CLASS, ModalFooter, ModalFrame, ModalHeader } from "./ui/Modal";
@@ -200,9 +199,7 @@ export function SaveMarkdownModal({
         return;
       }
 
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
+      const controller = replaceAbortController(abortRef);
 
       setIsFormatting(true);
       setFormatError(null);
@@ -210,72 +207,47 @@ export function SaveMarkdownModal({
       setAiReasoning("");
       setViewMode("preview");
 
-      const accumulator = createStreamAccumulator();
-      const streamBatcher = createRafBatcher<{ content: string; reasoning: string }>((next) => {
-        if (controller.signal.aborted) return;
-        setAiReasoning(next.reasoning);
-        setAiMarkdown(next.content);
+      const outcome = await runLlmStream<FormatStreamResult>({
+        request: (onEvent, signal) =>
+          api.streamFormat(
+            {
+              source_text: sourceText.slice(0, MAX_SOURCE_TEXT_CHARS),
+              translated_text: translatedText.slice(0, MAX_TRANSLATED_TEXT_CHARS),
+              source_lang: sourceLang,
+              target_lang: targetLang,
+              template: selectedTemplate,
+              custom_instruction: customInstruction.trim().slice(0, MAX_FORMAT_INSTRUCTION_CHARS),
+              provider_id: activeProviderId,
+              model: activeModel,
+              ui_lang: locale,
+            },
+            onEvent,
+            signal,
+          ),
+        signal: controller.signal,
+        onProgress: ({ content, reasoning }) => {
+          setAiReasoning(reasoning);
+          setAiMarkdown(content);
+        },
+        fallbackMessage: s.formatErrorFallback,
       });
 
-      try {
-        await api.streamFormat(
-          {
-            source_text: sourceText.slice(0, MAX_SOURCE_TEXT_CHARS),
-            translated_text: translatedText.slice(0, MAX_TRANSLATED_TEXT_CHARS),
-            source_lang: sourceLang,
-            target_lang: targetLang,
-            template: selectedTemplate,
-            custom_instruction: customInstruction.trim().slice(0, MAX_FORMAT_INSTRUCTION_CHARS),
-            provider_id: activeProviderId,
-            model: activeModel,
-            ui_lang: locale,
-          },
-          (event) => {
-            if (controller.signal.aborted) return;
-            switch (event.type) {
-              case "reasoning":
-              case "promote_to_reasoning":
-              case "content": {
-                const next = accumulator.applyDelta(event);
-                streamBatcher.schedule(next);
-                break;
-              }
-              case "done": {
-                streamBatcher.cancel();
-                const cleaned = unwrapOuterMarkdownFence(event.result.formatted_text);
-                const next = accumulator.setFinal(cleaned, event.result.reasoning_text);
-                setAiMarkdown(next.content);
-                setAiReasoning(next.reasoning);
-                if (!filenameEditedRef.current) {
-                  setFilename(suggestMarkdownFilename(cleaned, "tsutefumi"));
-                }
-                break;
-              }
-              case "error":
-                streamBatcher.flush();
-                setFormatError(event.message);
-                break;
-            }
-          },
-          controller.signal,
-        );
-      } catch (err) {
-        if (
-          !controller.signal.aborted &&
-          !(err instanceof DOMException && err.name === "AbortError")
-        ) {
-          setFormatError(err instanceof Error ? err.message : s.formatErrorFallback);
+      if (outcome.status === "done") {
+        const cleaned = unwrapOuterMarkdownFence(outcome.result.formatted_text);
+        setAiMarkdown(cleaned);
+        setAiReasoning(outcome.result.reasoning_text);
+        if (!filenameEditedRef.current) {
+          setFilename(suggestMarkdownFilename(cleaned, "tsutefumi"));
         }
-      } finally {
-        streamBatcher.cancel();
-        if (abortRef.current === controller) {
-          abortRef.current = null;
-          // Before the result can be copied or saved, remote images the model added (not found in
-          // the source or the instruction) become links. Later hand edits are left alone.
-          const userText = `${sourceText}\n${customInstruction}`;
-          setAiMarkdown((current) => neutralizeRemoteImages(current, userText));
-          setIsFormatting(false);
-        }
+      } else if (outcome.status === "error") {
+        setFormatError(outcome.error.message);
+      }
+      if (releaseAbortController(abortRef, controller)) {
+        // Before the result can be copied or saved, remote images the model added (not found in
+        // the source or the instruction) become links. Later hand edits are left alone.
+        const userText = `${sourceText}\n${customInstruction}`;
+        setAiMarkdown((current) => neutralizeRemoteImages(current, userText));
+        setIsFormatting(false);
       }
     },
     [

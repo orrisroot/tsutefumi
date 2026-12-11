@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MAX_SOURCE_TEXT_CHARS } from "../../shared/constants.ts";
 import { api } from "../api/client";
+import { releaseAbortController, replaceAbortController, runLlmStream } from "../api/llmStream";
 import { useI18n } from "../i18n";
-import type { LLMProvider } from "../types";
+import type { LLMProvider, TranslateStreamResult } from "../types";
 import { resolveBackTranslationTargetLang } from "../utils/languageDetect";
-import { createRafBatcher } from "../utils/rafBatch";
-import { createStreamAccumulator } from "../utils/streamAccumulator";
 
 export interface UseBackTranslationParams {
   activeProvider: LLMProvider | null;
@@ -79,81 +78,48 @@ export function useBackTranslation({
         return;
       }
 
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
+      const controller = replaceAbortController(abortRef);
 
       setIsBackTranslating(true);
       setBackTranslateError(null);
       setBackTranslatedText("");
       setBackTranslateReasoning("");
 
-      const accumulator = createStreamAccumulator();
-      const streamBatcher = createRafBatcher<{ content: string; reasoning: string }>((next) => {
-        if (controller.signal.aborted) return;
-        setBackTranslateReasoning(next.reasoning);
-        setBackTranslatedText(next.content);
-      });
       // Clamp to MAX_SOURCE_TEXT_CHARS because translatedText can be up to 30,000 chars.
       const boundedInput = translatedText.slice(0, MAX_SOURCE_TEXT_CHARS);
 
-      try {
-        await api.streamTranslate(
-          {
-            provider_id: activeProvider.id,
-            model: selectedModel || activeProvider.default_model,
-            source_text: boundedInput,
-            source_lang: targetLang,
-            target_lang: langToUse,
-            tone: "standard",
-            custom_instruction: "",
-            previous_translation: "",
-          },
-          (event) => {
-            if (controller.signal.aborted) return;
-            switch (event.type) {
-              case "reasoning":
-              case "promote_to_reasoning":
-              case "content": {
-                const next = accumulator.applyDelta(event);
-                streamBatcher.schedule(next);
-                break;
-              }
-              case "done": {
-                streamBatcher.cancel();
-                const next = accumulator.setFinal(
-                  event.result.translated_text,
-                  event.result.reasoning_text,
-                );
-                setBackTranslatedText(next.content);
-                setBackTranslateReasoning(next.reasoning);
-                break;
-              }
-              case "error":
-                streamBatcher.flush();
-                setBackTranslateError(event.message);
-                break;
-            }
-          },
-          controller.signal,
-        );
-      } catch (err) {
-        if (
-          !controller.signal.aborted &&
-          !(err instanceof DOMException && err.name === "AbortError")
-        ) {
-          setBackTranslateError(
-            err instanceof Error
-              ? err.message
-              : messagesRef.current.workspace.backTranslateErrorFallback,
-          );
-        }
-      } finally {
-        streamBatcher.cancel();
-        if (abortRef.current === controller) {
-          abortRef.current = null;
-          setIsBackTranslating(false);
-        }
+      const outcome = await runLlmStream<TranslateStreamResult>({
+        request: (onEvent, signal) =>
+          api.streamTranslate(
+            {
+              provider_id: activeProvider.id,
+              model: selectedModel || activeProvider.default_model,
+              source_text: boundedInput,
+              source_lang: targetLang,
+              target_lang: langToUse,
+              tone: "standard",
+              custom_instruction: "",
+              previous_translation: "",
+            },
+            onEvent,
+            signal,
+          ),
+        signal: controller.signal,
+        onProgress: ({ content, reasoning }) => {
+          setBackTranslateReasoning(reasoning);
+          setBackTranslatedText(content);
+        },
+        fallbackMessage: messagesRef.current.workspace.backTranslateErrorFallback,
+      });
+
+      if (outcome.status === "done") {
+        setBackTranslatedText(outcome.result.translated_text);
+        setBackTranslateReasoning(outcome.result.reasoning_text);
+      } else if (outcome.status === "error") {
+        setBackTranslateError(outcome.error.message);
+      }
+      if (releaseAbortController(abortRef, controller)) {
+        setIsBackTranslating(false);
       }
     },
     [translatedText, sourceLang, targetLang, sourceText, locale, activeProvider, selectedModel],

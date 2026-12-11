@@ -29,7 +29,7 @@ describe("sanitizeMarkdownUrl", () => {
 });
 
 describe("createStreamAccumulator", () => {
-  it("accumulates reasoning, content, promote_to_reasoning, and final overrides consistently", () => {
+  it("accumulates reasoning, content, and content promoted to reasoning", () => {
     const acc = createStreamAccumulator();
 
     expect(acc.applyDelta({ type: "content", delta: "draft thought" })).toEqual({
@@ -47,14 +47,6 @@ describe("createStreamAccumulator", () => {
     expect(acc.applyDelta({ type: "content", delta: "Final answer" })).toEqual({
       content: "Final answer",
       reasoning: "draft thought end!",
-    });
-    expect(acc.setFinal("Cleaned answer", "Cleaned reasoning")).toEqual({
-      content: "Cleaned answer",
-      reasoning: "Cleaned reasoning",
-    });
-    expect(acc.snapshot()).toEqual({
-      content: "Cleaned answer",
-      reasoning: "Cleaned reasoning",
     });
   });
 });

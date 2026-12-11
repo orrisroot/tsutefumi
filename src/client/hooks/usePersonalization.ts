@@ -8,6 +8,7 @@ import {
   MAX_TRANSLATED_TEXT_CHARS,
 } from "../../shared/constants.ts";
 import { api } from "../api/client";
+import { releaseAbortController, replaceAbortController, runLlmStream } from "../api/llmStream";
 import { useI18n } from "../i18n";
 import { isPrivateHistoryId } from "../storage/historyStore";
 import {
@@ -52,7 +53,6 @@ import {
   DISMISSED_SUGGESTIONS_META_KEY,
   normalizeDismissedSuggestions,
 } from "../utils/qaAutoSuggest";
-import { createRafBatcher } from "../utils/rafBatch";
 import { buildValidPastMessages } from "./useQaChat";
 
 export interface UsePersonalizationParams {
@@ -669,9 +669,7 @@ export function usePersonalization({
       const pairs = buildValidPastMessages(qaMessages);
       if (pairs.length < 2) return;
 
-      extractAbortRef.current?.abort();
-      const controller = new AbortController();
-      extractAbortRef.current = controller;
+      const controller = replaceAbortController(extractAbortRef);
 
       setIsExtracting(true);
       setExtractReasoning("");
@@ -681,15 +679,6 @@ export function usePersonalization({
       setExtractHistoryId(targetHistory.id);
       setExtractOrigin(options?.origin ?? "qa_extract");
 
-      let reasoningBuffer = "";
-      const reasoningBatcher = createRafBatcher<string>((next) => {
-        if (!controller.signal.aborted) {
-          setExtractReasoning(next);
-        }
-      });
-
-      let completedResult: ExtractPreferencesStreamResult | null = null;
-      let receivedErrorEvent = false;
       const existingPreferences = selectExistingPreferencesForExtraction(
         preferenceRules,
         activeProfileIds,
@@ -700,75 +689,41 @@ export function usePersonalization({
         targetHistory.source_text,
       );
 
-      try {
-        await api.streamExtractPreferences(
-          {
-            source_text: targetHistory.source_text.slice(0, MAX_SOURCE_TEXT_CHARS),
-            translated_text: targetHistory.translated_text.slice(0, MAX_TRANSLATED_TEXT_CHARS),
-            source_lang: targetHistory.source_lang,
-            target_lang: targetHistory.target_lang,
-            tone: targetHistory.tone,
-            custom_instruction: targetHistory.custom_instruction,
-            qa_messages: pairs,
-            existing_preferences: existingPreferences,
-            existing_glossary: existingGlossary,
-            include_glossary: true,
-            provider_id: activeProvider?.id || targetHistory.provider_id || null,
-            model: selectedModel || activeProvider?.default_model || "",
-            ui_lang: locale,
-          },
-          (event) => {
-            if (controller.signal.aborted) return;
-            switch (event.type) {
-              case "reasoning":
-                reasoningBuffer += event.delta;
-                reasoningBatcher.schedule(reasoningBuffer);
-                break;
-              case "promote_to_reasoning":
-                reasoningBuffer = event.delta
-                  ? `${reasoningBuffer}${event.delta}`
-                  : reasoningBuffer;
-                reasoningBatcher.schedule(reasoningBuffer);
-                break;
-              case "done":
-                reasoningBatcher.cancel();
-                completedResult = event.result;
-                break;
-              case "error":
-                reasoningBatcher.cancel();
-                receivedErrorEvent = true;
-                setExtractError(event.message);
-                break;
-            }
-          },
-          controller.signal,
-        );
+      const outcome = await runLlmStream<ExtractPreferencesStreamResult>({
+        request: (onEvent, signal) =>
+          api.streamExtractPreferences(
+            {
+              source_text: targetHistory.source_text.slice(0, MAX_SOURCE_TEXT_CHARS),
+              translated_text: targetHistory.translated_text.slice(0, MAX_TRANSLATED_TEXT_CHARS),
+              source_lang: targetHistory.source_lang,
+              target_lang: targetHistory.target_lang,
+              tone: targetHistory.tone,
+              custom_instruction: targetHistory.custom_instruction,
+              qa_messages: pairs,
+              existing_preferences: existingPreferences,
+              existing_glossary: existingGlossary,
+              include_glossary: true,
+              provider_id: activeProvider?.id || targetHistory.provider_id || null,
+              model: selectedModel || activeProvider?.default_model || "",
+              ui_lang: locale,
+            },
+            onEvent,
+            signal,
+          ),
+        signal: controller.signal,
+        onProgress: ({ reasoning }) => setExtractReasoning(reasoning),
+        fallbackMessage: messagesRef.current.personalization.extractErrorFallback,
+      });
 
-        if (completedResult && !controller.signal.aborted) {
-          const result: ExtractPreferencesStreamResult = completedResult;
-          setExtractReasoning(result.reasoning_text);
-          setExtractCandidates(result.candidates);
-          setExtractCompleted(true);
-        } else if (!receivedErrorEvent && !controller.signal.aborted) {
-          setExtractError(messagesRef.current.personalization.extractErrorFallback);
-        }
-      } catch (err) {
-        if (
-          !controller.signal.aborted &&
-          !(err instanceof DOMException && err.name === "AbortError")
-        ) {
-          setExtractError(
-            err instanceof Error
-              ? err.message
-              : messagesRef.current.personalization.extractErrorFallback,
-          );
-        }
-      } finally {
-        reasoningBatcher.cancel();
-        if (extractAbortRef.current === controller) {
-          extractAbortRef.current = null;
-          setIsExtracting(false);
-        }
+      if (outcome.status === "done") {
+        setExtractReasoning(outcome.result.reasoning_text);
+        setExtractCandidates(outcome.result.candidates);
+        setExtractCompleted(true);
+      } else if (outcome.status === "error") {
+        setExtractError(outcome.error.message);
+      }
+      if (releaseAbortController(extractAbortRef, controller)) {
+        setIsExtracting(false);
       }
     },
     [
@@ -813,9 +768,7 @@ export function usePersonalization({
       if (packedRules.length < 2) return;
       consolidateSnapshotRef.current = snapshot;
 
-      consolidateAbortRef.current?.abort();
-      const controller = new AbortController();
-      consolidateAbortRef.current = controller;
+      const controller = replaceAbortController(consolidateAbortRef);
 
       setIsConsolidating(true);
       setConsolidateReasoning("");
@@ -823,76 +776,32 @@ export function usePersonalization({
       setConsolidateError(null);
       setConsolidateCompleted(false);
 
-      let reasoningBuffer = "";
-      const reasoningBatcher = createRafBatcher<string>((next) => {
-        if (!controller.signal.aborted) {
-          setConsolidateReasoning(next);
-        }
+      const outcome = await runLlmStream<ConsolidatePreferencesStreamResult>({
+        request: (onEvent, signal) =>
+          api.streamConsolidatePreferences(
+            {
+              rules: packedRules,
+              provider_id: activeProvider.id,
+              model: selectedModel || activeProvider.default_model || "",
+              ui_lang: locale,
+            },
+            onEvent,
+            signal,
+          ),
+        signal: controller.signal,
+        onProgress: ({ reasoning }) => setConsolidateReasoning(reasoning),
+        fallbackMessage: messagesRef.current.personalization.consolidateErrorFallback,
       });
 
-      let completedResult: ConsolidatePreferencesStreamResult | null = null;
-      let receivedErrorEvent = false;
-
-      try {
-        await api.streamConsolidatePreferences(
-          {
-            rules: packedRules,
-            provider_id: activeProvider.id,
-            model: selectedModel || activeProvider.default_model || "",
-            ui_lang: locale,
-          },
-          (event) => {
-            if (controller.signal.aborted) return;
-            switch (event.type) {
-              case "reasoning":
-                reasoningBuffer += event.delta;
-                reasoningBatcher.schedule(reasoningBuffer);
-                break;
-              case "promote_to_reasoning":
-                reasoningBuffer = event.delta
-                  ? `${reasoningBuffer}${event.delta}`
-                  : reasoningBuffer;
-                reasoningBatcher.schedule(reasoningBuffer);
-                break;
-              case "done":
-                reasoningBatcher.cancel();
-                completedResult = event.result;
-                break;
-              case "error":
-                reasoningBatcher.cancel();
-                receivedErrorEvent = true;
-                setConsolidateError(event.message);
-                break;
-            }
-          },
-          controller.signal,
-        );
-
-        if (completedResult && !controller.signal.aborted) {
-          const result: ConsolidatePreferencesStreamResult = completedResult;
-          setConsolidateReasoning(result.reasoning_text);
-          setConsolidateGroups(result.groups);
-          setConsolidateCompleted(true);
-        } else if (!receivedErrorEvent && !controller.signal.aborted) {
-          setConsolidateError(messagesRef.current.personalization.consolidateErrorFallback);
-        }
-      } catch (err) {
-        if (
-          !controller.signal.aborted &&
-          !(err instanceof DOMException && err.name === "AbortError")
-        ) {
-          setConsolidateError(
-            err instanceof Error
-              ? err.message
-              : messagesRef.current.personalization.consolidateErrorFallback,
-          );
-        }
-      } finally {
-        reasoningBatcher.cancel();
-        if (consolidateAbortRef.current === controller) {
-          consolidateAbortRef.current = null;
-          setIsConsolidating(false);
-        }
+      if (outcome.status === "done") {
+        setConsolidateReasoning(outcome.result.reasoning_text);
+        setConsolidateGroups(outcome.result.groups);
+        setConsolidateCompleted(true);
+      } else if (outcome.status === "error") {
+        setConsolidateError(outcome.error.message);
+      }
+      if (releaseAbortController(consolidateAbortRef, controller)) {
+        setIsConsolidating(false);
       }
     },
     [
