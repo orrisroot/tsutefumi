@@ -8,7 +8,8 @@ import type { CooldownBlock, CooldownStore } from "../stores/interfaces.ts";
 import type { FetchModelsParams } from "./llmClient.ts";
 import { LLMClientError } from "./llmErrors.ts";
 import type { StructuredLogger } from "./logger.ts";
-import { type ProviderConfig, toPublicModelId, toPublicModelLabel } from "./providerRegistry.ts";
+import type { ProviderConfig } from "./providerConfig.ts";
+import { toPublicModelId, toPublicModelLabel } from "./providerRegistry.ts";
 import type { TelemetryCollector } from "./telemetry.ts";
 
 export const MODELS_DISCOVERY_RATE_LIMIT_SCOPE = "__models__";

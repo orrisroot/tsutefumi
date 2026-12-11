@@ -13,8 +13,9 @@ import {
   streamChatCompletion,
 } from "../services/llmClient.ts";
 import { LLMClientError } from "../services/llmErrors.ts";
+import { parseProviderEntries } from "../services/providerConfig.ts";
 import { ProviderRateLimitGuard } from "../services/providerRateLimitGuard.ts";
-import { parseProviderEntries, toPublicModelId } from "../services/providerRegistry.ts";
+import { toPublicModelId } from "../services/providerRegistry.ts";
 
 const TEST_PROVIDERS = [
   {

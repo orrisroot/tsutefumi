@@ -21,10 +21,10 @@ import {
   redactProviderModelIds,
   redactRealModelId,
 } from "../services/modelDiscoveryCache.ts";
+import { isOpaqueModelId } from "../services/opaqueModelIds.ts";
 import type { ChatMessage } from "../services/prompts.ts";
+import type { ProviderConfig } from "../services/providerConfig.ts";
 import {
-  isOpaqueModelId,
-  type ProviderConfig,
   type ProviderRegistryOptions,
   ProviderResolutionError,
   type ResolvedProviderModel,

@@ -10,7 +10,7 @@
 
 import { createHash } from "node:crypto";
 import type { Context } from "hono";
-import type { ProviderConfig } from "../services/providerRegistry.ts";
+import type { ProviderConfig } from "../services/providerConfig.ts";
 
 export type MaybePromise<T> = T | Promise<T>;
 

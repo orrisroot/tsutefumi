@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseRetryAfterSeconds } from "../services/llmErrors.ts";
+import type { ProviderConfig } from "../services/providerConfig.ts";
 import { ProviderRateLimitGuard } from "../services/providerRateLimitGuard.ts";
-import type { ProviderConfig } from "../services/providerRegistry.ts";
 
 function provider(overrides: Partial<ProviderConfig> = {}): ProviderConfig {
   return {

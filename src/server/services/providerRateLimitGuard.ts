@@ -9,7 +9,7 @@
  */
 
 import type { CooldownBlock, CooldownStore } from "../stores/interfaces.ts";
-import type { ProviderConfig } from "./providerRegistry.ts";
+import type { ProviderConfig } from "./providerConfig.ts";
 
 export interface ProviderRateLimitGuardOptions {
   /** Injectable clock (milliseconds since epoch) for tests. */

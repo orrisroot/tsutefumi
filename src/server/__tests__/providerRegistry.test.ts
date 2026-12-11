@@ -3,11 +3,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLogger } from "../services/logger.ts";
+import { parseProviderEntries } from "../services/providerConfig.ts";
 import {
   clearProviderCache,
   loadProvidersAsync,
   ProviderResolutionError,
-  parseProviderEntries,
   resolveProviderAndModelAsync,
   toPublicMetricsModelName,
   toPublicModelId,
