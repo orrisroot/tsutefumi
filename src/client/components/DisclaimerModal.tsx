@@ -1,5 +1,5 @@
 import { AlertTriangle, ShieldAlert } from "lucide-react";
-import { useEffect, useId, useRef } from "react";
+import { useId } from "react";
 import { useI18n } from "../i18n";
 import { MODAL_BODY_CLASS, ModalFooter, ModalFrame, ModalHeader } from "./ui/Modal";
 import { buttonClass } from "./ui/styles";
@@ -13,31 +13,8 @@ const SECTION_KEYS = ["noWarranty", "liability", "dataPrivacy", "usageRights"] a
 export function DisclaimerModal({ onClose }: DisclaimerModalProps) {
   const titleId = useId();
   const summaryId = useId();
-  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const { messages } = useI18n();
   const d = messages.disclaimerModal;
-
-  useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    const prevFocused =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-
-    document.body.style.overflow = "hidden";
-    closeButtonRef.current?.focus();
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", handleKeyDown);
-      prevFocused?.focus();
-    };
-  }, [onClose]);
 
   return (
     <ModalFrame
@@ -56,7 +33,6 @@ export function DisclaimerModal({ onClose }: DisclaimerModalProps) {
         subtitle={d.subtitle}
         closeLabel={d.closeAria}
         onClose={onClose}
-        closeButtonRef={closeButtonRef}
       />
 
       {/* Scrollable Modal Body */}

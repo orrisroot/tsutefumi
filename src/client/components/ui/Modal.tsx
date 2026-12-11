@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
-import type { ReactNode, Ref } from "react";
+import { type ReactNode, useRef } from "react";
 import { iconButtonClass } from "./styles";
+import { useModalDialog } from "./useModalDialog";
 
 interface ModalFrameProps {
   titleId: string;
@@ -13,7 +14,10 @@ interface ModalFrameProps {
   children: ReactNode;
 }
 
-/** Backdrop and dialog box: full screen on phones, a centered card from 640px up. */
+/**
+ * Backdrop and dialog box: full screen on phones, a centered card from 640px up. Also provides
+ * the modal behaviour (scroll lock, Escape, focus trap and focus return; see useModalDialog).
+ */
 export function ModalFrame({
   titleId,
   describedById,
@@ -22,20 +26,26 @@ export function ModalFrame({
   width = "lg",
   children,
 }: ModalFrameProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalDialog(dialogRef, onClose);
+
   return (
     <div className="fixed inset-0 z-50 flex items-stretch justify-center sm:items-center sm:p-4">
       <button
         type="button"
         aria-label={closeLabel}
         onClick={onClose}
+        tabIndex={-1}
         className="fixed inset-0 bg-slate-950/55 backdrop-blur-xs"
       />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={describedById}
-        className={`relative z-10 flex h-dvh max-h-dvh w-full flex-col overflow-hidden bg-white sm:h-auto sm:max-h-[88dvh] sm:rounded-2xl sm:border sm:border-slate-200/90 sm:shadow-2xl dark:bg-slate-900 sm:dark:border-slate-700/80 ${
+        tabIndex={-1}
+        className={`relative z-10 flex outline-none h-dvh max-h-dvh w-full flex-col overflow-hidden bg-white sm:h-auto sm:max-h-[88dvh] sm:rounded-2xl sm:border sm:border-slate-200/90 sm:shadow-2xl dark:bg-slate-900 sm:dark:border-slate-700/80 ${
           width === "md" ? "sm:max-w-2xl" : "sm:max-w-3xl"
         }`}
       >
@@ -52,7 +62,6 @@ interface ModalHeaderProps {
   subtitle?: ReactNode;
   closeLabel: string;
   onClose: () => void;
-  closeButtonRef?: Ref<HTMLButtonElement>;
   /** Shown under the title row, e.g. tabs. */
   children?: ReactNode;
 }
@@ -64,7 +73,6 @@ export function ModalHeader({
   subtitle,
   closeLabel,
   onClose,
-  closeButtonRef,
   children,
 }: ModalHeaderProps) {
   return (
@@ -83,7 +91,6 @@ export function ModalHeader({
           )}
         </div>
         <button
-          ref={closeButtonRef}
           type="button"
           onClick={onClose}
           aria-label={closeLabel}

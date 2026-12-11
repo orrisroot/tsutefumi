@@ -167,27 +167,13 @@ export function SaveMarkdownModal({
     onClose();
   }, [onClose]);
 
-  // Lock background scroll & close on Escape while modal is open
+  // Stop AI formatting when the dialog goes away (ModalFrame handles Escape, focus and scroll)
   useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      // Escape during IME composition only cancels the conversion: keep the dialog and any
-      // running AI formatting.
-      if (e.key === "Escape" && !e.isComposing) {
-        handleClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-
     return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", handleKeyDown);
       abortRef.current?.abort();
       abortRef.current = null;
     };
-  }, [handleClose]);
+  }, []);
 
   const activeContent = tab === "ai" ? aiMarkdown : directMarkdown;
   const activeTrimmed = activeContent.trim();

@@ -126,7 +126,6 @@ export function PersonalizationModal({
   const initialGlossaryPrefill = initialView?.glossaryPrefill ?? null;
 
   const titleId = useId();
-  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { messages } = useI18n();
   const p = messages.personalization;
@@ -151,29 +150,6 @@ export function PersonalizationModal({
     text: string;
   } | null>(null);
   const [statusNotice, setStatusNotice] = useState<StatusNotice | null>(null);
-
-  useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    const prevFocused =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-
-    document.body.style.overflow = "hidden";
-    if (!initialOpenAddForm && !initialRulePrefill && !initialGlossaryPrefill) {
-      closeButtonRef.current?.focus();
-    }
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.isComposing) {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", handleKeyDown);
-      prevFocused?.focus();
-    };
-  }, [onClose, initialOpenAddForm, initialRulePrefill, initialGlossaryPrefill]);
 
   // Reset profile filter safely if a previously selected custom profile was deleted
   useEffect(() => {
@@ -309,7 +285,6 @@ export function PersonalizationModal({
         subtitle={p.modalSubtitle}
         closeLabel={p.closeAria}
         onClose={onClose}
-        closeButtonRef={closeButtonRef}
       />
 
       {/* Body */}
