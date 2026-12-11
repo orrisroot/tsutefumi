@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   MAX_QA_CONTEXT_MESSAGES,
   MAX_QA_PAST_MESSAGE_CHARS,
@@ -10,7 +10,7 @@ import { api } from "../api/client";
 import { releaseAbortController, replaceAbortController, runLlmStream } from "../api/llmStream";
 import { useI18n } from "../i18n";
 import { generateHistoryId } from "../storage/historyStore";
-import { historyWriterFor } from "../storage/historyWriter";
+import { historyWriterFor, withQaExchange } from "../storage/historyWriter";
 import type {
   LLMProvider,
   PromptGlossaryEntry,
@@ -21,6 +21,8 @@ import type {
   TranslationHistoryRecord,
 } from "../types";
 import { usePrivateModeTracker } from "./usePrivateModeTracker";
+
+const NO_QA_MESSAGES: QAMessage[] = [];
 
 function clampPastMessageContent(content: string): string {
   if (content.length <= MAX_QA_PAST_MESSAGE_CHARS) {
@@ -76,7 +78,26 @@ export function buildValidPastMessages(messages: readonly QAMessage[]): QAPastMe
   return withinBudget;
 }
 
+/** A question sent about a record, shown until its answer is kept in the record. */
+export interface PendingQuestion {
+  historyId: string;
+  message: QAMessage;
+}
+
+/**
+ * The conversation shown for `history`: its kept Q&A, then the question being answered about it.
+ * Keeps the record's own array when nothing is pending, so the panel does not re-render.
+ */
+export function shownQaMessages(
+  history: TranslationHistoryRecord | null,
+  pending: PendingQuestion | null,
+): QAMessage[] {
+  const kept = history?.qa_messages ?? NO_QA_MESSAGES;
+  return pending && history && pending.historyId === history.id ? [...kept, pending.message] : kept;
+}
+
 export interface UseQaChatParams {
+  /** The record the questions are about; its Q&A is the conversation shown. */
   currentHistory: TranslationHistoryRecord | null;
   currentHistoryIdRef: React.RefObject<string | null>;
   activeProvider: LLMProvider | null;
@@ -103,7 +124,9 @@ export function useQaChat({
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
 
-  const [qaMessages, setQaMessages] = useState<QAMessage[]>([]);
+  // The question being answered, shown after the record's messages until the exchange is kept in
+  // the record: the record is the only place the conversation is held
+  const [pendingQuestion, setPendingQuestion] = useState<PendingQuestion | null>(null);
   const [isQaStreaming, setIsQaStreaming] = useState(false);
   const [qaStreamingAnswer, setQaStreamingAnswer] = useState("");
   const [qaStreamingReasoning, setQaStreamingReasoning] = useState("");
@@ -112,6 +135,11 @@ export function useQaChat({
 
   const qaAbortRef = useRef<AbortController | null>(null);
   const { isPrivateNow, startPrivateWork } = usePrivateModeTracker(privateMode);
+
+  const qaMessages = useMemo(
+    () => shownQaMessages(currentHistory, pendingQuestion),
+    [currentHistory, pendingQuestion],
+  );
 
   useEffect(() => {
     return () => {
@@ -124,13 +152,14 @@ export function useQaChat({
     qaAbortRef.current?.abort();
   }, []);
 
-  const resetQaState = useCallback((nextMessages: QAMessage[] = []) => {
+  /** Drops the Q&A in progress, for when the workspace shows another record (or none). */
+  const resetQaState = useCallback(() => {
     qaAbortRef.current?.abort();
     qaAbortRef.current = null;
     setIsQaStreaming(false);
     setQaStreamingAnswer("");
     setQaStreamingReasoning("");
-    setQaMessages(nextMessages);
+    setPendingQuestion(null);
     setQaError(null);
   }, []);
 
@@ -140,7 +169,7 @@ export function useQaChat({
 
       const targetHistory = currentHistory;
       const keepPrivate = startPrivateWork();
-      const pastMessages = buildValidPastMessages(qaMessages);
+      const pastMessages = buildValidPastMessages(targetHistory.qa_messages);
 
       const controller = replaceAbortController(qaAbortRef);
 
@@ -152,11 +181,13 @@ export function useQaChat({
       // Set when the server accepts the question; control-flow analysis does not see that
       let pendingUserMessage = null as QAMessage | null;
 
+      const clearPendingQuestion = (messageId: string) => {
+        setPendingQuestion((prev) => (prev?.message.id === messageId ? null : prev));
+      };
       const rollbackPendingUserMessage = () => {
         if (!pendingUserMessage) return;
-        const removeId = pendingUserMessage.id;
+        clearPendingQuestion(pendingUserMessage.id);
         pendingUserMessage = null;
-        setQaMessages((prev) => prev.filter((m) => m.id !== removeId));
       };
 
       const outcome = await runLlmStream<QAStreamResult>({
@@ -192,7 +223,7 @@ export function useQaChat({
             created_at: new Date().toISOString(),
           };
           pendingUserMessage = userMessage;
-          setQaMessages((prev) => [...prev, userMessage]);
+          setPendingQuestion({ historyId: targetHistory.id, message: userMessage });
         },
         onProgress: ({ content, reasoning }) => {
           setQaStreamingReasoning(reasoning);
@@ -218,29 +249,24 @@ export function useQaChat({
           // Private mode keeps the exchange in memory if it was on when the question was sent or
           // was switched on while the answer streamed; so does a record made in private mode.
           const historyWriter = historyWriterFor(keepPrivate(), targetHistory);
-          const stillShown = () =>
-            !controller.signal.aborted && currentHistoryIdRef.current === targetHistory.id;
+          let updatedHistory: TranslationHistoryRecord | null = null;
           try {
-            const updatedHistory = await historyWriter.appendQaExchange(
+            updatedHistory = await historyWriter.appendQaExchange(
               targetHistory,
               userMessage,
               assistantMessage,
             );
-            if (stillShown()) {
-              if (updatedHistory) {
-                onUpdateCurrentHistory(updatedHistory);
-                setQaMessages(updatedHistory.qa_messages);
-              } else {
-                setQaMessages((prev) => [...prev, assistantMessage]);
-              }
-            }
             if (historyWriter.persistent) onRefreshHistories();
           } catch {
-            // Keep the Q&A reply visible in UI even if browser storage persistence fails
-            if (stillShown()) {
-              setQaMessages((prev) => [...prev, assistantMessage]);
-            }
+            // Keep the reply visible even if browser storage persistence fails
           }
+          if (!controller.signal.aborted && currentHistoryIdRef.current === targetHistory.id) {
+            // A record storage could not update still shows the exchange, kept in memory
+            onUpdateCurrentHistory(
+              updatedHistory ?? withQaExchange(targetHistory, userMessage, assistantMessage),
+            );
+          }
+          clearPendingQuestion(userMessage.id);
         } else {
           rollbackPendingUserMessage();
           if (outcome.status === "error") setQaError(outcome.error.message);
@@ -256,7 +282,6 @@ export function useQaChat({
     [
       currentHistory,
       isQaStreaming,
-      qaMessages,
       activeProvider,
       selectedModel,
       activePreferences,
@@ -274,10 +299,7 @@ export function useQaChat({
     const historyWriter = historyWriterFor(isPrivateNow(), currentHistory);
     try {
       const updated = await historyWriter.clearQa(currentHistory);
-      if (updated) {
-        onUpdateCurrentHistory(updated);
-      }
-      setQaMessages([]);
+      onUpdateCurrentHistory(updated ?? { ...currentHistory, qa_messages: [] });
       setQaError(null);
       if (historyWriter.persistent) onRefreshHistories();
     } catch {
@@ -291,7 +313,6 @@ export function useQaChat({
 
   return {
     qaMessages,
-    setQaMessages,
     isQaStreaming,
     qaStreamingAnswer,
     qaStreamingReasoning,

@@ -7,12 +7,7 @@ import { documentCheckpointStore } from "../storage/documentCheckpointStore";
 import { historyStore, isPrivateHistoryId } from "../storage/historyStore";
 import { historyWriterFor } from "../storage/historyWriter";
 import { personalizationStore } from "../storage/personalizationStore";
-import type {
-  HistorySummaryRecord,
-  LLMProvider,
-  QAMessage,
-  TranslationHistoryRecord,
-} from "../types";
+import type { HistorySummaryRecord, LLMProvider, TranslationHistoryRecord } from "../types";
 import type { DocumentTranslationOutput, ParsedDocument } from "../utils/documents";
 import {
   normalizeTonePreset,
@@ -71,9 +66,8 @@ export interface UseWorkspaceActionsParams {
   docAppliedSettings: TranslationSettingsSnapshot | null;
   isTranslatingDoc: boolean;
   translateDocument: () => Promise<void>;
-  setQaMessages: (messages: QAMessage[]) => void;
   setQaError: (err: string | null) => void;
-  resetQaState: (nextMessages?: QAMessage[]) => void;
+  resetQaState: () => void;
   sendQuestion: (question: string) => Promise<void>;
   qaPanelRef: React.RefObject<QAPanelHandle | null>;
   setHistories: React.Dispatch<React.SetStateAction<HistorySummaryRecord[]>>;
@@ -115,7 +109,6 @@ export function useWorkspaceActions({
   docAppliedSettings,
   isTranslatingDoc,
   translateDocument,
-  setQaMessages,
   setQaError,
   resetQaState,
   sendQuestion,
@@ -199,7 +192,6 @@ export function useWorkspaceActions({
         custom_instruction: transferredSettings.customInstruction,
       });
       setCurrentHistory(saved);
-      setQaMessages(saved.qa_messages);
       if (historyWriter.persistent) void loadHistories();
     } catch {
       // Fall back gracefully without blocking mode switch
@@ -226,7 +218,6 @@ export function useWorkspaceActions({
     setQaError,
     privateMode,
     setCurrentHistory,
-    setQaMessages,
     loadHistories,
     setWorkspaceMode,
     qaPanelRef,
@@ -250,7 +241,7 @@ export function useWorkspaceActions({
       setReasoningText("");
       setCurrentHistory(null);
       setTextAppliedSettings(null);
-      resetQaState([]);
+      resetQaState();
     }
   }, [
     isTranslating,
@@ -282,7 +273,7 @@ export function useWorkspaceActions({
     setTranslateError(null);
     setCurrentHistory(null);
     setTextAppliedSettings(null);
-    resetQaState([]);
+    resetQaState();
   }, [
     abortTranslation,
     resetBackTranslation,
@@ -347,7 +338,7 @@ export function useWorkspaceActions({
             ? { personalizationSignature: loadedPersonalizationSignature }
             : {}),
         });
-        resetQaState(detail.qa_messages || []);
+        resetQaState();
         if (window.innerWidth < 1024) {
           setSidebarOpen(false);
         }

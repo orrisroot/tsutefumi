@@ -8,7 +8,6 @@ import type {
   LLMProvider,
   PromptGlossaryEntry,
   PromptPreferenceRule,
-  QAMessage,
   TranslateStreamResult,
   TranslationHistoryRecord,
 } from "../types";
@@ -54,9 +53,8 @@ export interface UseTextTranslationParams {
   onSetReasoningText: (text: string) => void;
   onSetCurrentHistory: (record: TranslationHistoryRecord | null) => void;
   onSetAppliedSettings: (snapshot: TranslationSettingsSnapshot | null) => void;
-  onSetQaMessages: (messages: QAMessage[]) => void;
   onResetBackTranslation: () => void;
-  onResetQaState: (nextMessages?: QAMessage[]) => void;
+  onResetQaState: () => void;
   onRefreshHistories: () => void;
 }
 
@@ -85,7 +83,6 @@ export function useTextTranslation({
   onSetReasoningText,
   onSetCurrentHistory,
   onSetAppliedSettings,
-  onSetQaMessages,
   onResetBackTranslation,
   onResetQaState,
   onRefreshHistories,
@@ -198,7 +195,7 @@ export function useTextTranslation({
 
       if (!shouldReuseHistory) {
         onSetCurrentHistory(null);
-        onResetQaState([]);
+        onResetQaState();
       }
 
       const outcome = await runLlmStream<TranslateStreamResult>({
@@ -265,7 +262,6 @@ export function useTextTranslation({
             });
             if (controller.signal.aborted) return;
             onSetCurrentHistory(saved);
-            onSetQaMessages(saved.qa_messages);
             if (historyWriter.persistent) onRefreshHistories();
           } catch {
             // Do not overwrite a completed translation with an IndexedDB storage error
@@ -292,7 +288,6 @@ export function useTextTranslation({
       onSetReasoningText,
       onSetCurrentHistory,
       onSetAppliedSettings,
-      onSetQaMessages,
       onResetBackTranslation,
       onResetQaState,
       onRefreshHistories,

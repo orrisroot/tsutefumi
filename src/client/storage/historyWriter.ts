@@ -33,6 +33,20 @@ export interface HistoryWriter {
   clearQa(record: TranslationHistoryRecord): Promise<TranslationHistoryRecord | null>;
 }
 
+/** `record` with a Q&A exchange added, as kept in memory. */
+export function withQaExchange(
+  record: TranslationHistoryRecord,
+  question: QAMessage,
+  answer: QAMessage,
+  timestamp: string = new Date().toISOString(),
+): TranslationHistoryRecord {
+  return {
+    ...record,
+    qa_messages: [...record.qa_messages, question, answer],
+    updated_at: timestamp,
+  };
+}
+
 export function createStoredHistoryWriter(
   store: Pick<HistoryStore, "upsertTranslation" | "appendQAExchange" | "clearQA">,
 ): HistoryWriter {
@@ -67,11 +81,8 @@ export function createPrivateHistoryWriter(options?: {
         now(),
         nextId,
       ),
-    appendQaExchange: async (record, question, answer) => ({
-      ...record,
-      qa_messages: [...record.qa_messages, question, answer],
-      updated_at: now(),
-    }),
+    appendQaExchange: async (record, question, answer) =>
+      withQaExchange(record, question, answer, now()),
     clearQa: async (record) => ({ ...record, qa_messages: [] }),
   };
 }

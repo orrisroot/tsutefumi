@@ -421,7 +421,6 @@ export function App() {
 
   const {
     qaMessages,
-    setQaMessages,
     isQaStreaming,
     qaStreamingAnswer,
     qaStreamingReasoning,
@@ -476,7 +475,6 @@ export function App() {
     onSetReasoningText: setReasoningText,
     onSetCurrentHistory: setCurrentHistory,
     onSetAppliedSettings: setTextAppliedSettings,
-    onSetQaMessages: setQaMessages,
     onResetBackTranslation: resetBackTranslation,
     onResetQaState: resetQaState,
     onRefreshHistories: refreshHistoriesSync,
@@ -602,7 +600,6 @@ export function App() {
     docAppliedSettings,
     isTranslatingDoc,
     translateDocument,
-    setQaMessages,
     setQaError,
     resetQaState,
     sendQuestion,
