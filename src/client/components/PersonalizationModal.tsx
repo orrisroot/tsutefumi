@@ -14,11 +14,11 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { DEFAULT_PROFILE_ID, MAX_PERSONALIZATION_IMPORT_BYTES } from "../../shared/constants.ts";
 import type {
   BackupActions,
-  ConsolidationController,
   GlossaryActions,
   PreferenceRuleActions,
   ProfileActions,
 } from "../hooks/usePersonalization";
+import type { ConsolidationController } from "../hooks/useRuleConsolidation";
 import { interpolate, useI18n } from "../i18n";
 import type {
   GlossaryEntryRecord,

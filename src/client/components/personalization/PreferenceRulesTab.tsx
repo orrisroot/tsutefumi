@@ -16,10 +16,8 @@ import {
   MAX_USER_PREFERENCE_RULE_CHARS,
   PREFERENCE_RULE_CATEGORIES,
 } from "../../../shared/constants.ts";
-import type {
-  ConsolidationController,
-  PreferenceRuleActions,
-} from "../../hooks/usePersonalization";
+import type { PreferenceRuleActions } from "../../hooks/usePersonalization";
+import type { ConsolidationController } from "../../hooks/useRuleConsolidation";
 import { interpolate, useI18n } from "../../i18n";
 import type {
   ConsolidatedRuleGroup,

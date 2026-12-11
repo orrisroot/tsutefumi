@@ -1,19 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  DEFAULT_PROFILE_ID,
-  MAX_CONSOLIDATE_INPUT_RULES,
-  MAX_CONSOLIDATE_TOTAL_CHARS,
-  MAX_PERSONALIZATION_IMPORT_BYTES,
-  MAX_SOURCE_TEXT_CHARS,
-  MAX_TRANSLATED_TEXT_CHARS,
-} from "../../shared/constants.ts";
-import { api } from "../api/client";
-import { releaseAbortController, replaceAbortController, runLlmStream } from "../api/llmStream";
+import { DEFAULT_PROFILE_ID, MAX_PERSONALIZATION_IMPORT_BYTES } from "../../shared/constants.ts";
 import { useI18n } from "../i18n";
-import { isPrivateContext } from "../storage/historyStore";
 import {
-  type ApplyConsolidationGroupInput,
-  type ConsolidatePreferenceRulesResult,
   type CreateGlossaryEntryInput,
   type CreatePreferenceRuleInput,
   type ImportBundleResult,
@@ -24,25 +12,14 @@ import {
 } from "../storage/personalizationStore";
 import type {
   AutoSuggestConfig,
-  ConsolidatedRuleGroup,
-  ConsolidatePreferencesStreamResult,
-  ConsolidateRuleInput,
-  ExtractedRuleCandidate,
-  ExtractPreferencesStreamResult,
   GlossaryEntryRecord,
   LLMProvider,
   PreferenceRuleRecord,
-  QAMessage,
   RuleProfileRecord,
-  TranslationHistoryRecord,
 } from "../types";
 import { triggerBlobDownload } from "../utils/download";
 import { formatGlossaryAsCsv, parseGlossaryCsv } from "../utils/glossaryCsv";
-import {
-  isPersonalizationActive,
-  selectExistingGlossaryForExtraction,
-  selectExistingPreferencesForExtraction,
-} from "../utils/personalizationPrompt";
+import { isPersonalizationActive } from "../utils/personalizationPrompt";
 import {
   loadPersonalizationEnabledPreference,
   STORAGE_KEYS,
@@ -54,19 +31,14 @@ import {
   DISMISSED_SUGGESTIONS_META_KEY,
   normalizeDismissedSuggestions,
 } from "../utils/qaAutoSuggest";
-import { buildValidPastMessages } from "./useQaChat";
+import { usePreferenceExtraction } from "./usePreferenceExtraction";
+import { useRuleConsolidation } from "./useRuleConsolidation";
 
 export interface UsePersonalizationParams {
   activeProvider: LLMProvider | null;
   selectedModel: string;
   privateMode: boolean;
   currentHistoryId: string | null;
-}
-
-export interface SaveExtractedCandidatesResult {
-  rulesSaved: number;
-  glossarySaved: number;
-  totalSaved: number;
 }
 
 export interface ImportGlossaryCsvOptions {
@@ -112,38 +84,12 @@ export interface BackupActions {
   importJson: (rawText: string, mode: "merge" | "replace") => Promise<ImportBundleResult>;
 }
 
-/** State and operations of the AI rule consolidation flow. */
-export interface ConsolidationController {
-  isRunning: boolean;
-  reasoning: string;
-  groups: readonly ConsolidatedRuleGroup[];
-  error: string | null;
-  completed: boolean;
-  run: (profileId?: string) => void;
-  stop: () => void;
-  clear: () => void;
-  apply: (
-    groups: readonly ApplyConsolidationGroupInput[],
-  ) => Promise<ConsolidatePreferenceRulesResult>;
-}
-
 export interface ImportGlossaryCsvResult {
   imported: number;
   skipped: number;
   /** Subset of `skipped`: rows with an unsupported language code. */
   invalidLanguage: number;
 }
-
-const NOTHING_SAVED: SaveExtractedCandidatesResult = {
-  rulesSaved: 0,
-  glossarySaved: 0,
-  totalSaved: 0,
-};
-const NOTHING_CONSOLIDATED: ConsolidatePreferenceRulesResult = {
-  created: [],
-  removedIds: [],
-  skippedGroups: 0,
-};
 
 // Private Mode makes personalization read-only: the hook hands out these in place of the actions
 // that write, so the actions themselves do not check the mode.
@@ -176,7 +122,7 @@ export function usePersonalization({
   privateMode,
   currentHistoryId,
 }: UsePersonalizationParams) {
-  const { locale, messages } = useI18n();
+  const { messages } = useI18n();
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
 
@@ -192,26 +138,6 @@ export function usePersonalization({
     loadPersonalizationEnabledPreference(),
   );
 
-  // Q&A extraction state (inline panel — handles both preferences & glossary candidates)
-  const [isExtracting, setIsExtracting] = useState(false);
-  const [extractReasoning, setExtractReasoning] = useState("");
-  const [extractCandidates, setExtractCandidates] = useState<ExtractedRuleCandidate[]>([]);
-  const [extractError, setExtractError] = useState<string | null>(null);
-  const [extractCompleted, setExtractCompleted] = useState(false);
-  const [extractHistoryId, setExtractHistoryId] = useState<string | null>(null);
-  const [extractOrigin, setExtractOrigin] = useState<"qa_extract" | "qa_auto">("qa_extract");
-
-  // AI rule consolidation state (in PersonalizationModal Rules tab)
-  const [isConsolidating, setIsConsolidating] = useState(false);
-  const [consolidateReasoning, setConsolidateReasoning] = useState("");
-  const [consolidateGroups, setConsolidateGroups] = useState<ConsolidatedRuleGroup[]>([]);
-  const [consolidateError, setConsolidateError] = useState<string | null>(null);
-  const [consolidateCompleted, setConsolidateCompleted] = useState(false);
-
-  const extractAbortRef = useRef<AbortController | null>(null);
-  const consolidateAbortRef = useRef<AbortController | null>(null);
-  // `updated_at` of each rule sent for analysis, so applying a stale proposal is refused.
-  const consolidateSnapshotRef = useRef<ReadonlyMap<string, string>>(new Map());
   const reloadSeqRef = useRef(0);
   const mountedRef = useRef(true);
 
@@ -275,60 +201,6 @@ export function usePersonalization({
     }
   }, [personalizationEnabled, privateMode]);
 
-  useEffect(() => {
-    return () => {
-      extractAbortRef.current?.abort();
-      extractAbortRef.current = null;
-      consolidateAbortRef.current?.abort();
-      consolidateAbortRef.current = null;
-    };
-  }, []);
-
-  const clearExtraction = useCallback(() => {
-    extractAbortRef.current?.abort();
-    extractAbortRef.current = null;
-    setIsExtracting(false);
-    setExtractReasoning("");
-    setExtractCandidates([]);
-    setExtractError(null);
-    setExtractCompleted(false);
-    setExtractHistoryId(null);
-    setExtractOrigin("qa_extract");
-  }, []);
-
-  const clearConsolidation = useCallback(() => {
-    consolidateAbortRef.current?.abort();
-    consolidateAbortRef.current = null;
-    setIsConsolidating(false);
-    setConsolidateReasoning("");
-    setConsolidateGroups([]);
-    setConsolidateError(null);
-    setConsolidateCompleted(false);
-    consolidateSnapshotRef.current = new Map();
-  }, []);
-
-  // Reset inline extraction card when switching translation history or enabling Private Mode
-  useEffect(() => {
-    if (extractHistoryId && currentHistoryId !== extractHistoryId) {
-      clearExtraction();
-    }
-  }, [currentHistoryId, extractHistoryId, clearExtraction]);
-
-  useEffect(() => {
-    if (privateMode) {
-      clearExtraction();
-      clearConsolidation();
-    }
-  }, [privateMode, clearExtraction, clearConsolidation]);
-
-  const stopExtraction = useCallback(() => {
-    clearExtraction();
-  }, [clearExtraction]);
-
-  const stopConsolidation = useCallback(() => {
-    clearConsolidation();
-  }, [clearConsolidation]);
-
   const resolveWritableProfileId = useCallback(
     (requested?: string): string => {
       const writableById = new Map(profiles.map((p) => [p.id, !p.read_only]));
@@ -344,6 +216,27 @@ export function usePersonalization({
     },
     [profiles, activeProfileIds],
   );
+
+  const extraction = usePreferenceExtraction({
+    privateMode,
+    currentHistoryId,
+    activeProvider,
+    selectedModel,
+    preferenceRules,
+    glossaryEntries,
+    activeProfileIds,
+    resolveWritableProfileId,
+    reloadRules,
+  });
+  const consolidation = useRuleConsolidation({
+    privateMode,
+    activeProvider,
+    selectedModel,
+    preferenceRules,
+    resolveWritableProfileId,
+    reloadRules,
+  });
+  const { clear: clearConsolidation } = consolidation;
 
   const togglePersonalizationEnabled = useCallback(() => {
     setPersonalizationEnabled((prev) => !prev);
@@ -558,90 +451,6 @@ export function usePersonalization({
     [dismissedSuggestions],
   );
 
-  // Save unified extracted candidates (both preferences and glossary entries)
-  const saveExtractedCandidates = useCallback(
-    async (
-      candidates: readonly ExtractedRuleCandidate[],
-      options?: {
-        historyId?: string | null;
-        profileId?: string;
-        origin?: "qa_extract" | "qa_auto";
-      },
-    ): Promise<SaveExtractedCandidatesResult> => {
-      const historyId = options?.historyId ?? null;
-      // Nothing is learned from a record kept out of storage
-      if (isPrivateContext(privateMode, historyId) || candidates.length === 0) {
-        return NOTHING_SAVED;
-      }
-
-      const profileId = resolveWritableProfileId(options?.profileId);
-      const resolvedOrigin = options?.origin ?? extractOrigin;
-
-      const prefInputs: CreatePreferenceRuleInput[] = [];
-      const glossaryInputs: CreateGlossaryEntryInput[] = [];
-
-      for (const cand of candidates) {
-        const provenance = {
-          ...(historyId ? { history_id: historyId } : {}),
-          ...(cand.reason ? { snippet: cand.reason } : {}),
-        };
-        if (cand.kind === "glossary") {
-          glossaryInputs.push({
-            profile_id: profileId,
-            source_term: cand.source_term,
-            target_term: cand.target_term,
-            do_not_translate: cand.do_not_translate,
-            case_sensitive: false,
-            note: cand.note,
-            scope: cand.scope,
-            enabled: true,
-            origin: resolvedOrigin,
-            provenance,
-          });
-        } else {
-          prefInputs.push({
-            profile_id: profileId,
-            category: cand.category,
-            rule: cand.rule,
-            applies_to: cand.applies_to,
-            scope: cand.scope,
-            enabled: true,
-            origin: resolvedOrigin,
-            provenance,
-          });
-        }
-      }
-
-      // Rules and glossary entries live in separate transactions; always reload so the UI
-      // reflects whichever half was persisted even if the other one fails.
-      let savedRules: PreferenceRuleRecord[];
-      let savedGlossary: GlossaryEntryRecord[];
-      try {
-        [savedRules, savedGlossary] = await Promise.all([
-          prefInputs.length > 0
-            ? personalizationStore.addPreferenceRules(prefInputs)
-            : Promise.resolve([]),
-          glossaryInputs.length > 0
-            ? personalizationStore.addGlossaryEntries(glossaryInputs)
-            : Promise.resolve([]),
-        ]);
-      } finally {
-        await reloadRules();
-      }
-
-      const totalSaved = savedRules.length + savedGlossary.length;
-      if (totalSaved > 0) {
-        clearExtraction();
-      }
-      return {
-        rulesSaved: savedRules.length,
-        glossarySaved: savedGlossary.length,
-        totalSaved,
-      };
-    },
-    [privateMode, resolveWritableProfileId, extractOrigin, reloadRules, clearExtraction],
-  );
-
   // Full JSON bundle export / import
   const exportBundle = useCallback(async (): Promise<void> => {
     const bundle = await personalizationStore.exportBundle();
@@ -670,189 +479,6 @@ export function usePersonalization({
       return result;
     },
     [clearConsolidation, reloadRules],
-  );
-
-  // Q&A extraction stream (now includes glossary candidates too)
-  const runExtraction = useCallback(
-    async (
-      targetHistory: TranslationHistoryRecord | null,
-      qaMessages: readonly QAMessage[],
-      options?: { origin?: "qa_extract" | "qa_auto" },
-    ) => {
-      if (!targetHistory || isPrivateContext(privateMode, targetHistory.id) || isExtracting) {
-        return;
-      }
-      const pairs = buildValidPastMessages(qaMessages);
-      if (pairs.length < 2) return;
-
-      const controller = replaceAbortController(extractAbortRef);
-
-      setIsExtracting(true);
-      setExtractReasoning("");
-      setExtractCandidates([]);
-      setExtractError(null);
-      setExtractCompleted(false);
-      setExtractHistoryId(targetHistory.id);
-      setExtractOrigin(options?.origin ?? "qa_extract");
-
-      const existingPreferences = selectExistingPreferencesForExtraction(
-        preferenceRules,
-        activeProfileIds,
-      );
-      const existingGlossary = selectExistingGlossaryForExtraction(
-        glossaryEntries,
-        activeProfileIds,
-        targetHistory.source_text,
-      );
-
-      const outcome = await runLlmStream<ExtractPreferencesStreamResult>({
-        request: (onEvent, signal) =>
-          api.streamExtractPreferences(
-            {
-              source_text: targetHistory.source_text.slice(0, MAX_SOURCE_TEXT_CHARS),
-              translated_text: targetHistory.translated_text.slice(0, MAX_TRANSLATED_TEXT_CHARS),
-              source_lang: targetHistory.source_lang,
-              target_lang: targetHistory.target_lang,
-              tone: targetHistory.tone,
-              custom_instruction: targetHistory.custom_instruction,
-              qa_messages: pairs,
-              existing_preferences: existingPreferences,
-              existing_glossary: existingGlossary,
-              include_glossary: true,
-              provider_id: activeProvider?.id || targetHistory.provider_id || null,
-              model: selectedModel || activeProvider?.default_model || "",
-              ui_lang: locale,
-            },
-            onEvent,
-            signal,
-          ),
-        signal: controller.signal,
-        onProgress: ({ reasoning }) => setExtractReasoning(reasoning),
-        fallbackMessage: messagesRef.current.personalization.extractErrorFallback,
-        errorMessages: messagesRef.current.apiErrors,
-      });
-
-      if (outcome.status === "done") {
-        setExtractReasoning(outcome.result.reasoning_text);
-        setExtractCandidates(outcome.result.candidates);
-        setExtractCompleted(true);
-      } else if (outcome.status === "error") {
-        setExtractError(outcome.error.message);
-      }
-      if (releaseAbortController(extractAbortRef, controller)) {
-        setIsExtracting(false);
-      }
-    },
-    [
-      privateMode,
-      isExtracting,
-      preferenceRules,
-      glossaryEntries,
-      activeProfileIds,
-      activeProvider,
-      selectedModel,
-      locale,
-    ],
-  );
-
-  // AI rule consolidation stream (within a single writable profile)
-  const runConsolidation = useCallback(
-    async (profileId?: string) => {
-      if (isConsolidating || !activeProvider) return;
-      const targetProfileId = resolveWritableProfileId(profileId);
-      // Disabled rules are intentionally inactive; merging them would revive their guidance.
-      const profileRules = preferenceRules.filter(
-        (r) => r.profile_id === targetProfileId && r.enabled,
-      );
-      if (profileRules.length < 2) return;
-
-      const packedRules: ConsolidateRuleInput[] = [];
-      const snapshot = new Map<string, string>();
-      let totalChars = 0;
-      for (const item of profileRules) {
-        if (packedRules.length >= MAX_CONSOLIDATE_INPUT_RULES) break;
-        if (totalChars + item.rule.length > MAX_CONSOLIDATE_TOTAL_CHARS) continue;
-        packedRules.push({
-          id: item.id,
-          category: item.category,
-          rule: item.rule,
-          applies_to: item.applies_to,
-          scope: item.scope,
-        });
-        snapshot.set(item.id, item.updated_at);
-        totalChars += item.rule.length;
-      }
-      if (packedRules.length < 2) return;
-      consolidateSnapshotRef.current = snapshot;
-
-      const controller = replaceAbortController(consolidateAbortRef);
-
-      setIsConsolidating(true);
-      setConsolidateReasoning("");
-      setConsolidateGroups([]);
-      setConsolidateError(null);
-      setConsolidateCompleted(false);
-
-      const outcome = await runLlmStream<ConsolidatePreferencesStreamResult>({
-        request: (onEvent, signal) =>
-          api.streamConsolidatePreferences(
-            {
-              rules: packedRules,
-              provider_id: activeProvider.id,
-              model: selectedModel || activeProvider.default_model || "",
-              ui_lang: locale,
-            },
-            onEvent,
-            signal,
-          ),
-        signal: controller.signal,
-        onProgress: ({ reasoning }) => setConsolidateReasoning(reasoning),
-        fallbackMessage: messagesRef.current.personalization.consolidateErrorFallback,
-        errorMessages: messagesRef.current.apiErrors,
-      });
-
-      if (outcome.status === "done") {
-        setConsolidateReasoning(outcome.result.reasoning_text);
-        setConsolidateGroups(outcome.result.groups);
-        setConsolidateCompleted(true);
-      } else if (outcome.status === "error") {
-        setConsolidateError(outcome.error.message);
-      }
-      if (releaseAbortController(consolidateAbortRef, controller)) {
-        setIsConsolidating(false);
-      }
-    },
-    [
-      isConsolidating,
-      activeProvider,
-      resolveWritableProfileId,
-      preferenceRules,
-      selectedModel,
-      locale,
-    ],
-  );
-
-  const applyConsolidationGroups = useCallback(
-    async (
-      groups: readonly ApplyConsolidationGroupInput[],
-    ): Promise<ConsolidatePreferenceRulesResult> => {
-      if (groups.length === 0) return NOTHING_CONSOLIDATED;
-      const snapshot = consolidateSnapshotRef.current;
-      const res = await personalizationStore.consolidatePreferenceRules(
-        groups.map((group) => ({
-          ...group,
-          expected_updated_at: Object.fromEntries(
-            group.source_rule_ids.map((id) => [id, snapshot.get(id) ?? ""]),
-          ),
-        })),
-      );
-      await reloadRules();
-      if (res.created.length > 0) {
-        clearConsolidation();
-      }
-      return res;
-    },
-    [reloadRules, clearConsolidation],
   );
 
   // Imports report why nothing was imported, in the user's language
@@ -925,32 +551,6 @@ export function usePersonalization({
     [privateMode, exportBundle, importBundleFromText, refuseImport],
   );
 
-  const consolidation = useMemo<ConsolidationController>(
-    () => ({
-      isRunning: isConsolidating,
-      reasoning: consolidateReasoning,
-      groups: consolidateGroups,
-      error: consolidateError,
-      completed: consolidateCompleted,
-      run: privateMode ? () => {} : runConsolidation,
-      stop: stopConsolidation,
-      clear: clearConsolidation,
-      apply: privateMode ? async () => NOTHING_CONSOLIDATED : applyConsolidationGroups,
-    }),
-    [
-      privateMode,
-      isConsolidating,
-      consolidateReasoning,
-      consolidateGroups,
-      consolidateError,
-      consolidateCompleted,
-      runConsolidation,
-      stopConsolidation,
-      clearConsolidation,
-      applyConsolidationGroups,
-    ],
-  );
-
   return {
     profiles,
     activeProfileIds,
@@ -964,7 +564,6 @@ export function usePersonalization({
     /** Whether personalization shapes requests: switched on, and Private Mode off. */
     personalizationActive: isPersonalizationActive(personalizationEnabled, privateMode),
     togglePersonalizationEnabled,
-    reloadRules,
     profileActions,
     ruleActions,
     glossaryActions,
@@ -972,16 +571,6 @@ export function usePersonalization({
     consolidation,
     setAutoSuggestEnabled: privateMode ? writeNothing : setAutoSuggestEnabled,
     dismissAutoSuggestKey: privateMode ? writeNothing : dismissAutoSuggestKey,
-    saveExtractedCandidates,
-    isExtracting,
-    extractReasoning,
-    extractCandidates,
-    extractError,
-    extractCompleted,
-    extractHistoryId,
-    extractOrigin,
-    runExtraction,
-    stopExtraction,
-    clearExtraction,
+    ...extraction,
   };
 }
