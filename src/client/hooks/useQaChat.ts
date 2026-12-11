@@ -110,6 +110,9 @@ export function useQaChat({
   const [qaDraftQuestion, setQaDraftQuestion] = useState<{ id: number; text: string } | null>(null);
 
   const qaAbortRef = useRef<AbortController | null>(null);
+  // Private mode can be switched on while an answer streams: read the live value on completion.
+  const privateModeRef = useRef(privateMode);
+  privateModeRef.current = privateMode;
 
   useEffect(() => {
     return () => {
@@ -230,7 +233,8 @@ export function useQaChat({
             created_at: new Date().toISOString(),
           };
 
-          if (privateMode || isPrivateHistoryId(targetHistory.id)) {
+          // Private mode on at the start, or switched on while the answer streamed: keep it in memory.
+          if (privateMode || privateModeRef.current || isPrivateHistoryId(targetHistory.id)) {
             if (!controller.signal.aborted && currentHistoryIdRef.current === targetHistory.id) {
               const nextMessages = [...targetHistory.qa_messages, userMessage, assistantMessage];
               const updatedRecord: TranslationHistoryRecord = {

@@ -107,6 +107,9 @@ export function useTextTranslation({
 
   const translateAbortRef = useRef<AbortController | null>(null);
   const lastAutoTranslatedSigRef = useRef("");
+  // Private mode can be switched on while a response streams: read the live value on completion.
+  const privateModeRef = useRef(privateMode);
+  privateModeRef.current = privateMode;
 
   useEffect(() => {
     return () => {
@@ -265,7 +268,9 @@ export function useTextTranslation({
             customInstruction: instructionToUse,
             personalizationSignature,
           });
-          if (privateMode) {
+          // Keep the result out of history if private mode was on when the request started
+          // or was switched on while it streamed.
+          if (privateMode || privateModeRef.current) {
             const nowIso = new Date().toISOString();
             const ephemeralRecord: TranslationHistoryRecord =
               shouldReuseHistory && currentHistory && isPrivateHistoryId(currentHistory.id)

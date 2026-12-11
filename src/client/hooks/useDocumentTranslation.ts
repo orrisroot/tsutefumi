@@ -338,7 +338,9 @@ export function useDocumentTranslation({
           signal: controller.signal,
           initialCompletedChunks,
           onChunkCompleted: (completedChunks) => {
-            if (privateModeRef.current || controller.signal.aborted) return;
+            // Never checkpoint a run that started in private mode, even after private mode is
+            // switched off, nor one where private mode was switched on part-way.
+            if (privateMode || privateModeRef.current || controller.signal.aborted) return;
             documentCheckpointStore.save({
               fingerprint: activeFingerprint,
               fileName: parsedDoc.filename,
