@@ -1,5 +1,7 @@
 import type {
   AppMeta,
+  ConsolidatePreferencesStreamEvent,
+  ConsolidatePreferencesStreamRequest,
   ExtractPreferencesStreamEvent,
   ExtractPreferencesStreamRequest,
   FormatStreamEvent,
@@ -270,6 +272,21 @@ export const api = {
   ): Promise<void> {
     return streamPost<ExtractPreferencesStreamEvent>(
       "/preferences/extract/stream",
+      payload,
+      onEvent,
+      signal,
+      idleTimeoutMs,
+    );
+  },
+
+  streamConsolidatePreferences(
+    payload: ConsolidatePreferencesStreamRequest,
+    onEvent: (event: ConsolidatePreferencesStreamEvent) => void,
+    signal?: AbortSignal,
+    idleTimeoutMs?: number,
+  ): Promise<void> {
+    return streamPost<ConsolidatePreferencesStreamEvent>(
+      "/preferences/consolidate/stream",
       payload,
       onEvent,
       signal,

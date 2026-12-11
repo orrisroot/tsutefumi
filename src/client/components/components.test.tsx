@@ -11,7 +11,7 @@ import { Footer } from "./Footer";
 import { Header } from "./Header";
 import { HistorySidebar } from "./HistorySidebar";
 import { MarkdownPreview } from "./MarkdownPreview";
-import { PersonalizationModal } from "./PersonalizationModal";
+import { PersonalizationModal, type PersonalizationModalProps } from "./PersonalizationModal";
 import { QAPanel } from "./QAPanel";
 
 const SAMPLE_LANGUAGES: LanguageOption[] = [
@@ -27,6 +27,82 @@ const SAMPLE_TONES: TonePreset[] = [
 
 function renderWithI18n(node: React.ReactNode): string {
   return renderToStaticMarkup(<I18nProvider>{node}</I18nProvider>);
+}
+
+/** Inert PersonalizationModal props; tests override only the groups they exercise. */
+function makePersonalizationModalProps(
+  overrides: {
+    data?: Partial<PersonalizationModalProps["data"]>;
+    status?: Partial<PersonalizationModalProps["status"]>;
+    initialView?: PersonalizationModalProps["initialView"];
+  } = {},
+): PersonalizationModalProps {
+  return {
+    data: {
+      profiles: [],
+      activeProfileIds: ["default"],
+      rules: [],
+      glossaryEntries: [],
+      ...overrides.data,
+    },
+    status: {
+      personalizationEnabled: true,
+      autoSuggestEnabled: false,
+      privateMode: false,
+      usingMemoryFallback: false,
+      hasProvider: false,
+      ...overrides.status,
+    },
+    display: { languages: SAMPLE_LANGUAGES, tones: SAMPLE_TONES, defaultTargetLang: "ja" },
+    initialView: overrides.initialView,
+    actions: {
+      toggleEnabled: () => {},
+      toggleAutoSuggest: async () => {},
+      profiles: {
+        add: async () => null,
+        update: async () => null,
+        remove: async () => false,
+        toggleActive: async () => {},
+      },
+      rules: {
+        add: async () => null,
+        update: async () => null,
+        toggle: async () => {},
+        remove: async () => {},
+        clear: async () => {},
+      },
+      glossary: {
+        add: async () => null,
+        update: async () => null,
+        toggle: async () => {},
+        remove: async () => {},
+        clear: async () => {},
+        exportCsv: async () => {},
+        importCsv: async () => ({ imported: 0, skipped: 0, invalidLanguage: 0 }),
+      },
+      backup: {
+        exportJson: async () => {},
+        importJson: async () => ({
+          profilesImported: 0,
+          preferenceRulesImported: 0,
+          glossaryEntriesImported: 0,
+          skipped: 0,
+        }),
+      },
+    },
+    consolidation: {
+      isRunning: false,
+      reasoning: "",
+      groups: [],
+      error: null,
+      completed: false,
+      run: () => {},
+      stop: () => {},
+      clear: () => {},
+      apply: async () => ({ created: [], removedIds: [], skippedGroups: 0 }),
+    },
+    onClose: () => {},
+  };
 }
 
 describe("React component rendering & security invariants", () => {
@@ -320,27 +396,10 @@ describe("React component rendering & security invariants", () => {
 
     const normalHtml = renderWithI18n(
       <PersonalizationModal
-        rules={[sampleRule]}
-        personalizationEnabled={true}
-        privateMode={false}
-        usingMemoryFallback={false}
-        languages={SAMPLE_LANGUAGES}
-        tones={SAMPLE_TONES}
-        defaultTargetLang="ja"
-        onToggleEnabled={() => {}}
-        onAddRule={async () => null}
-        onUpdateRule={async () => null}
-        onToggleRule={async () => {}}
-        onDeleteRule={async () => {}}
-        onClearRules={async () => {}}
-        onExportJson={async () => {}}
-        onImportJson={async () => ({
-          profilesImported: 0,
-          preferenceRulesImported: 0,
-          glossaryEntriesImported: 0,
-          skipped: 0,
+        {...makePersonalizationModalProps({
+          data: { rules: [sampleRule] },
+          status: { privateMode: false },
         })}
-        onClose={() => {}}
       />,
     );
     expect(normalHtml).toContain('role="dialog"');
@@ -350,27 +409,10 @@ describe("React component rendering & security invariants", () => {
 
     const privateHtml = renderWithI18n(
       <PersonalizationModal
-        rules={[sampleRule]}
-        personalizationEnabled={true}
-        privateMode={true}
-        usingMemoryFallback={false}
-        languages={SAMPLE_LANGUAGES}
-        tones={SAMPLE_TONES}
-        defaultTargetLang="ja"
-        onToggleEnabled={() => {}}
-        onAddRule={async () => null}
-        onUpdateRule={async () => null}
-        onToggleRule={async () => {}}
-        onDeleteRule={async () => {}}
-        onClearRules={async () => {}}
-        onExportJson={async () => {}}
-        onImportJson={async () => ({
-          profilesImported: 0,
-          preferenceRulesImported: 0,
-          glossaryEntriesImported: 0,
-          skipped: 0,
+        {...makePersonalizationModalProps({
+          data: { rules: [sampleRule] },
+          status: { privateMode: true },
         })}
-        onClose={() => {}}
       />,
     );
     expect(privateHtml).toContain("Private Mode is active");
@@ -438,10 +480,144 @@ describe("React component rendering & security invariants", () => {
     );
 
     expect(html).toContain("Extract preferences");
-    expect(html).toContain("Extracted Preference Candidates");
+    expect(html).toContain("Extracted Preference &amp; Glossary Candidates");
     expect(html).toContain("Use concise bullet points in Q&amp;A answers");
     expect(html).toContain('aria-label="Source language"');
     expect(html).toContain("Save selected (1)");
+
+    // Mixed preference + glossary candidates + opt-in AutoSuggestBanner
+    const mixedHtml = renderWithI18n(
+      <QAPanel
+        historyId="hist-2"
+        messages={[
+          {
+            id: "m1",
+            role: "user",
+            content: "Keep TsuteFumi untranslated always.",
+            reasoning_text: "",
+            model_name: "qwen3",
+            created_at: "2026-12-09T00:00:00.000Z",
+          },
+          {
+            id: "m2",
+            role: "assistant",
+            content: "Sure, I will keep TsuteFumi as-is.",
+            reasoning_text: "",
+            model_name: "qwen3",
+            created_at: "2026-12-09T00:00:01.000Z",
+          },
+        ]}
+        suggestions={[]}
+        isStreaming={false}
+        streamingAnswer=""
+        streamingReasoning=""
+        error={null}
+        personalization={{
+          privateMode: false,
+          isExtracting: false,
+          extractReasoning: "",
+          extractCandidates: [
+            {
+              kind: "glossary",
+              source_term: "TsuteFumi",
+              target_term: "",
+              do_not_translate: true,
+              note: "Product name",
+              scope: { source_lang: null, target_lang: "ja", tones: [] },
+              reason: "Brand name",
+            },
+          ],
+          extractError: null,
+          extractCompleted: true,
+          savedNoticeCount: 0,
+          showAutoSuggestBanner: true,
+          languages: SAMPLE_LANGUAGES,
+          tones: SAMPLE_TONES,
+          onExtract: () => {},
+          onAcceptAutoSuggest: () => {},
+          onDismissAutoSuggest: () => {},
+          onDisableAutoSuggest: () => {},
+          onStopExtract: () => {},
+          onDismissExtract: () => {},
+          onSaveExtracted: async () => 1,
+          onDismissSavedNotice: () => {},
+          onOpenManage: () => {},
+        }}
+        onSendQuestion={() => {}}
+        onStopStreaming={() => {}}
+        onClearQA={() => {}}
+      />,
+    );
+    expect(mixedHtml).toContain("Glossary term");
+    expect(mixedHtml).toContain("TsuteFumi");
+    expect(mixedHtml).toContain("Extract candidates");
+
+    // PersonalizationModal renders Glossary and Profiles tabs with CSV/profile controls
+    const glossaryModalHtml = renderWithI18n(
+      <PersonalizationModal
+        {...makePersonalizationModalProps({
+          data: {
+            profiles: [
+              {
+                id: "default",
+                schema_version: 1,
+                name: "Default",
+                description: "",
+                is_default: true,
+                ownership: "personal",
+                read_only: false,
+                enabled: true,
+                sort_order: 0,
+                created_at: "2026-12-09T00:00:00.000Z",
+                updated_at: "2026-12-09T00:00:00.000Z",
+              },
+              {
+                id: "tech",
+                schema_version: 1,
+                name: "Tech Docs",
+                description: "Engineering glossaries",
+                is_default: false,
+                ownership: "personal",
+                read_only: false,
+                enabled: true,
+                sort_order: 1,
+                created_at: "2026-12-09T00:00:00.000Z",
+                updated_at: "2026-12-09T00:00:00.000Z",
+              },
+            ],
+            activeProfileIds: ["default", "tech"],
+            glossaryEntries: [
+              {
+                id: "g1",
+                schema_version: 1,
+                profile_id: "tech",
+                source_term: "Tenant",
+                source_term_normalized: "tenant",
+                target_term: "組織",
+                do_not_translate: false,
+                case_sensitive: false,
+                note: "Enterprise account",
+                scope: { source_lang: "en", target_lang: "ja", tones: [] },
+                enabled: true,
+                priority: 0,
+                origin: "selection",
+                provenance: null,
+                created_at: "2026-12-09T00:00:00.000Z",
+                updated_at: "2026-12-09T00:00:00.000Z",
+              },
+            ],
+          },
+          status: { autoSuggestEnabled: true, hasProvider: true },
+          initialView: { tab: "glossary" },
+        })}
+      />,
+    );
+    expect(glossaryModalHtml).toContain("Glossary");
+    expect(glossaryModalHtml).toContain("Profiles");
+    expect(glossaryModalHtml).toContain("Tenant");
+    expect(glossaryModalHtml).toContain("Import CSV/TSV");
+    expect(glossaryModalHtml).toContain("Tech Docs");
+    expect(glossaryModalHtml).toContain("From selection");
 
     // Private-origin ephemeral history must keep preference extraction disabled even if privateMode is toggled off
     const privateOriginHtml = renderWithI18n(

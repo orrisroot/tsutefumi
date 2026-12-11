@@ -15,6 +15,7 @@ import {
   MAX_PERSONALIZATION_IMPORT_RAW_ITEMS,
   MAX_PROFILE_DESC_CHARS,
   MAX_PROFILE_NAME_CHARS,
+  MAX_RECORD_ID_CHARS,
   MAX_RULE_SNIPPET_CHARS,
   MAX_STORED_GLOSSARY_ENTRIES,
   MAX_STORED_PREFERENCE_RULES,
@@ -26,7 +27,9 @@ import {
   VALID_RULE_ORIGINS,
 } from "../../shared/constants.ts";
 import {
+  areRuleScopesMergeable,
   buildRuleScopeKey,
+  deriveMergedRuleScope,
   normalizeDedupeText,
   normalizeGlossaryTermKey,
   normalizeRuleAppliesTo,
@@ -117,9 +120,35 @@ export interface RuleListFilter {
   enabledOnly?: boolean;
 }
 
-export interface ClearPreferenceRulesOptions {
+/** Options for bulk-clearing profile-scoped records (preference rules or glossary entries). */
+export interface ClearRecordsOptions {
   profileIds?: readonly string[];
   bypassReadOnly?: boolean;
+}
+
+/**
+ * One merge group to apply. The merged rule's targets, scope, and enabled state are
+ * always derived from the source rules inside the store transaction, never taken
+ * from the caller (whose data originates from LLM output).
+ */
+export interface ApplyConsolidationGroupInput {
+  source_rule_ids: readonly string[];
+  merged_rule: string;
+  category: PreferenceRuleCategory;
+  reason?: string;
+  /**
+   * `updated_at` of each source rule at analysis time. When given, the group is skipped
+   * if any source rule has been edited, toggled, or deleted since, so a stale merge never
+   * overwrites newer user changes.
+   */
+  expected_updated_at?: Readonly<Record<string, string>>;
+}
+
+export interface ConsolidatePreferenceRulesResult {
+  created: PreferenceRuleRecord[];
+  removedIds: string[];
+  /** Groups rejected because their source rules changed, conflict, or are not writable. */
+  skippedGroups: number;
 }
 
 export interface ImportBundleResult {
@@ -146,8 +175,11 @@ export interface PersonalizationStore {
   togglePreferenceRule(id: string, enabled: boolean): Promise<PreferenceRuleRecord | null>;
   deletePreferenceRule(id: string): Promise<void>;
   clearPreferenceRules(
-    profileIdOrOptions?: string | ClearPreferenceRulesOptions,
+    profileIdOrOptions?: string | ClearRecordsOptions,
   ): Promise<{ deleted: number }>;
+  consolidatePreferenceRules(
+    groups: readonly ApplyConsolidationGroupInput[],
+  ): Promise<ConsolidatePreferenceRulesResult>;
 
   listGlossaryEntries(filter?: RuleListFilter): Promise<GlossaryEntryRecord[]>;
   upsertGlossaryEntry(input: UpsertGlossaryEntryInput): Promise<GlossaryEntryRecord>;
@@ -157,6 +189,9 @@ export interface PersonalizationStore {
   ): Promise<GlossaryEntryRecord[]>;
   toggleGlossaryEntry(id: string, enabled: boolean): Promise<GlossaryEntryRecord | null>;
   deleteGlossaryEntry(id: string): Promise<void>;
+  clearGlossaryEntries(
+    profileIdOrOptions?: string | ClearRecordsOptions,
+  ): Promise<{ deleted: number }>;
 
   getMeta<T = unknown>(key: string): Promise<T | null>;
   setMeta(key: string, value: unknown): Promise<void>;
@@ -182,14 +217,14 @@ function normalizeProvenance(raw: unknown): RuleProvenance | null {
   const rec = raw as Record<string, unknown>;
   const provenance: RuleProvenance = {};
   if (typeof rec.history_id === "string" && rec.history_id.trim()) {
-    const cleanId = sanitizeSingleLineText(rec.history_id, 128);
+    const cleanId = sanitizeSingleLineText(rec.history_id, MAX_RECORD_ID_CHARS);
     if (cleanId) provenance.history_id = cleanId;
   }
   if (Array.isArray(rec.qa_message_ids)) {
     const ids = rec.qa_message_ids
       .filter((x): x is string => typeof x === "string" && Boolean(x.trim()))
       .slice(0, 20)
-      .map((x) => sanitizeSingleLineText(x, 128))
+      .map((x) => sanitizeSingleLineText(x, MAX_RECORD_ID_CHARS))
       .filter(Boolean);
     if (ids.length > 0) provenance.qa_message_ids = ids;
   }
@@ -201,7 +236,7 @@ function normalizeProvenance(raw: unknown): RuleProvenance | null {
     const ids = rec.merged_from_ids
       .filter((x): x is string => typeof x === "string" && Boolean(x.trim()))
       .slice(0, 50)
-      .map((x) => sanitizeSingleLineText(x, 128))
+      .map((x) => sanitizeSingleLineText(x, MAX_RECORD_ID_CHARS))
       .filter(Boolean);
     if (ids.length > 0) provenance.merged_from_ids = ids;
   }
@@ -213,11 +248,11 @@ function normalizeSyncMetadata(raw: unknown): RuleSyncMetadata | undefined {
   const rec = raw as Record<string, unknown>;
   const sync: RuleSyncMetadata = {};
   if (typeof rec.remote_id === "string") {
-    const id = sanitizeSingleLineText(rec.remote_id, 128);
+    const id = sanitizeSingleLineText(rec.remote_id, MAX_RECORD_ID_CHARS);
     if (id) sync.remote_id = id;
   }
   if (typeof rec.etag === "string") {
-    const etag = sanitizeSingleLineText(rec.etag, 128);
+    const etag = sanitizeSingleLineText(rec.etag, MAX_RECORD_ID_CHARS);
     if (etag) sync.etag = etag;
   }
   if (typeof rec.revision === "number" && Number.isFinite(rec.revision)) {
@@ -244,7 +279,7 @@ function normalizeProfile(
   fallbackNow: string,
   options?: { stripSync?: boolean },
 ): RuleProfileRecord {
-  const id = sanitizeSingleLineText(raw.id, 128) || DEFAULT_PROFILE_ID;
+  const id = sanitizeSingleLineText(raw.id, MAX_RECORD_ID_CHARS) || DEFAULT_PROFILE_ID;
   // Strictly enforce that only the canonical DEFAULT_PROFILE_ID can be the default profile.
   const isDefault = id === DEFAULT_PROFILE_ID;
   const createdAt = sanitizeIsoTimestamp(raw.created_at, fallbackNow);
@@ -284,9 +319,11 @@ function normalizePreferenceRule(
   const updatedAt = sanitizeIsoTimestamp(raw.updated_at, createdAt);
   const sync = options?.stripSync ? undefined : normalizeSyncMetadata(raw.sync);
   return {
-    id: sanitizeSingleLineText(raw.id, 128) || (options?.fallbackId ?? generateClientId)(),
+    id:
+      sanitizeSingleLineText(raw.id, MAX_RECORD_ID_CHARS) ||
+      (options?.fallbackId ?? generateClientId)(),
     schema_version: 1,
-    profile_id: sanitizeSingleLineText(raw.profile_id, 128) || DEFAULT_PROFILE_ID,
+    profile_id: sanitizeSingleLineText(raw.profile_id, MAX_RECORD_ID_CHARS) || DEFAULT_PROFILE_ID,
     category,
     rule: sanitizeSingleLineText(raw.rule, MAX_USER_PREFERENCE_RULE_CHARS),
     applies_to: normalizeRuleAppliesTo(raw.applies_to, category),
@@ -315,9 +352,11 @@ function normalizeGlossaryEntry(
   const updatedAt = sanitizeIsoTimestamp(raw.updated_at, createdAt);
   const sync = options?.stripSync ? undefined : normalizeSyncMetadata(raw.sync);
   return {
-    id: sanitizeSingleLineText(raw.id, 128) || (options?.fallbackId ?? generateClientId)(),
+    id:
+      sanitizeSingleLineText(raw.id, MAX_RECORD_ID_CHARS) ||
+      (options?.fallbackId ?? generateClientId)(),
     schema_version: 1,
-    profile_id: sanitizeSingleLineText(raw.profile_id, 128) || DEFAULT_PROFILE_ID,
+    profile_id: sanitizeSingleLineText(raw.profile_id, MAX_RECORD_ID_CHARS) || DEFAULT_PROFILE_ID,
     source_term: sourceTerm,
     source_term_normalized: normalizeGlossaryTermKey(sourceTerm),
     target_term: targetTerm,
@@ -424,6 +463,41 @@ function mergeScope(
 }
 
 /** Thin store-table view unifying IndexedDB objectStores and in-memory Maps. */
+/**
+ * Resolve and validate the source rules of one merge group inside the store transaction.
+ * Returns null when the group must be skipped: fewer than 2 rules, a missing or read-only
+ * rule, rules spanning profiles or mixing enabled/disabled states, conflicting scopes, or
+ * a rule that changed after the analysis snapshot (`expectedUpdatedAt`).
+ */
+function collectMergeableSourceRules(
+  ids: readonly string[],
+  ruleMap: ReadonlyMap<string, PreferenceRuleRecord>,
+  readOnlyProfiles: ReadonlySet<string>,
+  expectedUpdatedAt?: Readonly<Record<string, string>>,
+): PreferenceRuleRecord[] | null {
+  if (ids.length < 2) return null;
+  const rules: PreferenceRuleRecord[] = [];
+  for (const id of ids) {
+    const found = ruleMap.get(id);
+    if (!found || readOnlyProfiles.has(found.profile_id)) return null;
+    if (
+      expectedUpdatedAt &&
+      (!Object.hasOwn(expectedUpdatedAt, id) || expectedUpdatedAt[id] !== found.updated_at)
+    ) {
+      return null;
+    }
+    rules.push(found);
+  }
+  const [first] = rules;
+  if (!first) return null;
+  // Never merge across profiles, and never revive disabled guidance inside an enabled rule.
+  if (rules.some((r) => r.profile_id !== first.profile_id || r.enabled !== first.enabled)) {
+    return null;
+  }
+  if (!areRuleScopesMergeable(rules.map((r) => r.scope))) return null;
+  return rules;
+}
+
 interface TableAccess<T> {
   getAll(): Promise<T[]>;
   get(key: string): Promise<T | undefined>;
@@ -572,6 +646,37 @@ export function createPersonalizationStore(
     }
   };
 
+  const clearProfileScopedRecords = async (
+    tableKey: "rules" | "glossary",
+    profileIdOrOptions?: string | ClearRecordsOptions,
+  ): Promise<{ deleted: number }> => {
+    const opts: ClearRecordsOptions =
+      typeof profileIdOrOptions === "string"
+        ? { profileIds: [profileIdOrOptions] }
+        : (profileIdOrOptions ?? {});
+    const profileSet =
+      opts.profileIds && opts.profileIds.length > 0 ? new Set(opts.profileIds) : null;
+
+    const deleted = await withTables(["profiles", tableKey], "readwrite", async (t) => {
+      const table: TableAccess<{ id: string; profile_id: string }> = t[tableKey];
+      const [allProfilesRaw, allItems] = await Promise.all([t.profiles.getAll(), table.getAll()]);
+      const readOnlyProfiles = new Set(
+        allProfilesRaw.filter((p) => p.read_only && p.id !== DEFAULT_PROFILE_ID).map((p) => p.id),
+      );
+      let count = 0;
+      for (const item of allItems) {
+        if (profileSet && !profileSet.has(item.profile_id)) continue;
+        if (!opts.bypassReadOnly && readOnlyProfiles.has(item.profile_id)) continue;
+        table.delete(item.id);
+        count += 1;
+      }
+      return count;
+    });
+
+    if (deleted > 0) tabSync.notify();
+    return { deleted };
+  };
+
   const ensureDefaultProfile = async (): Promise<RuleProfileRecord> => {
     const timestamp = now();
     return withTables(["profiles"], "readwrite", (t) => ensureDefaultInTx(t.profiles, timestamp));
@@ -609,7 +714,7 @@ export function createPersonalizationStore(
     if (Array.isArray(stored)) {
       const valid = stored
         .filter((id): id is string => typeof id === "string" && Boolean(id.trim()))
-        .map((id) => sanitizeSingleLineText(id, 128))
+        .map((id) => sanitizeSingleLineText(id, MAX_RECORD_ID_CHARS))
         .filter((id) => Boolean(id) && enabledProfileIds.has(id));
       if (valid.length > 0) {
         return Array.from(new Set(valid));
@@ -632,7 +737,7 @@ export function createPersonalizationStore(
         throw new Error("Profile name cannot be empty.");
       }
       const timestamp = now();
-      const targetId = sanitizeSingleLineText(input.id, 128) || nextId();
+      const targetId = sanitizeSingleLineText(input.id, MAX_RECORD_ID_CHARS) || nextId();
 
       const record = await withTables(["profiles"], "readwrite", async (t) => {
         const existing = await t.profiles.get(targetId);
@@ -668,7 +773,7 @@ export function createPersonalizationStore(
     },
 
     async deleteProfile(id: string): Promise<boolean> {
-      const targetId = sanitizeSingleLineText(id, 128);
+      const targetId = sanitizeSingleLineText(id, MAX_RECORD_ID_CHARS);
       if (!targetId || targetId === DEFAULT_PROFILE_ID) {
         return false;
       }
@@ -730,8 +835,8 @@ export function createPersonalizationStore(
       }
 
       const timestamp = now();
-      const targetId = sanitizeSingleLineText(input.id, 128) || nextId();
-      const cleanProfileId = sanitizeSingleLineText(input.profile_id, 128);
+      const targetId = sanitizeSingleLineText(input.id, MAX_RECORD_ID_CHARS) || nextId();
+      const cleanProfileId = sanitizeSingleLineText(input.profile_id, MAX_RECORD_ID_CHARS);
 
       const saved = await withTables(["profiles", "rules"], "readwrite", async (t) => {
         await ensureDefaultInTx(t.profiles, timestamp);
@@ -809,7 +914,8 @@ export function createPersonalizationStore(
           if (count >= MAX_STORED_PREFERENCE_RULES) break;
           const cleanRule = sanitizeSingleLineText(input.rule, MAX_USER_PREFERENCE_RULE_CHARS);
           if (!cleanRule) continue;
-          const profileId = sanitizeSingleLineText(input.profile_id, 128) || DEFAULT_PROFILE_ID;
+          const profileId =
+            sanitizeSingleLineText(input.profile_id, MAX_RECORD_ID_CHARS) || DEFAULT_PROFILE_ID;
           if (!addOptions?.bypassReadOnly && readOnlyProfiles.has(profileId)) continue;
 
           const scope = normalizeRuleScope(input.scope);
@@ -823,7 +929,7 @@ export function createPersonalizationStore(
 
           const record = normalizePreferenceRule(
             {
-              id: sanitizeSingleLineText(input.id, 128) || nextId(),
+              id: sanitizeSingleLineText(input.id, MAX_RECORD_ID_CHARS) || nextId(),
               profile_id: profileId,
               category: input.category,
               rule: cleanRule,
@@ -878,35 +984,112 @@ export function createPersonalizationStore(
     },
 
     async clearPreferenceRules(
-      profileIdOrOptions?: string | ClearPreferenceRulesOptions,
+      profileIdOrOptions?: string | ClearRecordsOptions,
     ): Promise<{ deleted: number }> {
-      const opts: ClearPreferenceRulesOptions =
-        typeof profileIdOrOptions === "string"
-          ? { profileIds: [profileIdOrOptions] }
-          : (profileIdOrOptions ?? {});
-      const profileSet =
-        opts.profileIds && opts.profileIds.length > 0 ? new Set(opts.profileIds) : null;
+      return clearProfileScopedRecords("rules", profileIdOrOptions);
+    },
 
-      const deleted = await withTables(["profiles", "rules"], "readwrite", async (t) => {
-        const [allProfilesRaw, allRules] = await Promise.all([
+    async consolidatePreferenceRules(
+      groups: readonly ApplyConsolidationGroupInput[],
+    ): Promise<ConsolidatePreferenceRulesResult> {
+      if (groups.length === 0) return { created: [], removedIds: [], skippedGroups: 0 };
+      const timestamp = now();
+
+      const result = await withTables(["profiles", "rules"], "readwrite", async (t) => {
+        await ensureDefaultInTx(t.profiles, timestamp);
+        const [allProfilesRaw, allRulesRaw] = await Promise.all([
           t.profiles.getAll(),
           t.rules.getAll(),
         ]);
+
         const readOnlyProfiles = new Set(
           allProfilesRaw.filter((p) => p.read_only && p.id !== DEFAULT_PROFILE_ID).map((p) => p.id),
         );
-        let count = 0;
-        for (const item of allRules) {
-          if (profileSet && !profileSet.has(item.profile_id)) continue;
-          if (!opts.bypassReadOnly && readOnlyProfiles.has(item.profile_id)) continue;
-          t.rules.delete(item.id);
-          count += 1;
+        const ruleMap = new Map<string, PreferenceRuleRecord>();
+        for (const rawRule of allRulesRaw) {
+          const norm = normalizePreferenceRule(rawRule, timestamp);
+          ruleMap.set(norm.id, norm);
         }
-        return count;
+
+        const claimedIds = new Set<string>();
+        const created: PreferenceRuleRecord[] = [];
+        const removedIds: string[] = [];
+        let skippedGroups = 0;
+
+        for (const group of groups) {
+          const cleanMergedRule = sanitizeSingleLineText(
+            group.merged_rule,
+            MAX_USER_PREFERENCE_RULE_CHARS,
+          );
+          const uniqueSourceIds = Array.from(
+            new Set(
+              group.source_rule_ids
+                .map((id) => sanitizeSingleLineText(id, MAX_RECORD_ID_CHARS))
+                .filter((id) => Boolean(id) && !claimedIds.has(id)),
+            ),
+          );
+          const sourceRules = cleanMergedRule
+            ? collectMergeableSourceRules(
+                uniqueSourceIds,
+                ruleMap,
+                readOnlyProfiles,
+                group.expected_updated_at,
+              )
+            : null;
+          const targetProfileId = sourceRules?.[0]?.profile_id;
+          if (!sourceRules || !targetProfileId) {
+            skippedGroups += 1;
+            continue;
+          }
+
+          const maxPriority = sourceRules.reduce(
+            (acc, item) => Math.max(acc, item.priority),
+            sourceRules[0]?.priority ?? 0,
+          );
+          const mergedCategory: PreferenceRuleCategory = VALID_PREFERENCE_CATEGORIES.has(
+            group.category,
+          )
+            ? group.category
+            : (sourceRules[0]?.category ?? "style");
+          const cleanReason = sanitizeSingleLineText(group.reason, MAX_RULE_SNIPPET_CHARS);
+
+          const mergedRecord = normalizePreferenceRule(
+            {
+              id: nextId(),
+              profile_id: targetProfileId,
+              category: mergedCategory,
+              rule: cleanMergedRule,
+              applies_to: sourceRules.flatMap((r) => r.applies_to),
+              scope: deriveMergedRuleScope(sourceRules.map((r) => r.scope)),
+              enabled: sourceRules[0]?.enabled ?? true,
+              priority: maxPriority,
+              origin: "merged",
+              provenance: {
+                merged_from_ids: uniqueSourceIds,
+                ...(cleanReason ? { snippet: cleanReason } : {}),
+              },
+              created_at: timestamp,
+              updated_at: timestamp,
+            },
+            timestamp,
+          );
+
+          for (const id of uniqueSourceIds) {
+            claimedIds.add(id);
+            t.rules.delete(id);
+            ruleMap.delete(id);
+            removedIds.push(id);
+          }
+          t.rules.put(mergedRecord);
+          ruleMap.set(mergedRecord.id, mergedRecord);
+          created.push(cloneRecord(mergedRecord));
+        }
+
+        return { created, removedIds, skippedGroups };
       });
 
-      if (deleted > 0) tabSync.notify();
-      return { deleted };
+      if (result.created.length > 0) tabSync.notify();
+      return result;
     },
 
     async listGlossaryEntries(filter?: RuleListFilter): Promise<GlossaryEntryRecord[]> {
@@ -932,8 +1115,8 @@ export function createPersonalizationStore(
       }
 
       const timestamp = now();
-      const targetId = sanitizeSingleLineText(input.id, 128) || nextId();
-      const cleanProfileId = sanitizeSingleLineText(input.profile_id, 128);
+      const targetId = sanitizeSingleLineText(input.id, MAX_RECORD_ID_CHARS) || nextId();
+      const cleanProfileId = sanitizeSingleLineText(input.profile_id, MAX_RECORD_ID_CHARS);
 
       const saved = await withTables(["profiles", "glossary"], "readwrite", async (t) => {
         await ensureDefaultInTx(t.profiles, timestamp);
@@ -1006,12 +1189,13 @@ export function createPersonalizationStore(
         const added: GlossaryEntryRecord[] = [];
         for (const input of inputs) {
           if (count >= MAX_STORED_GLOSSARY_ENTRIES) break;
-          const profileId = sanitizeSingleLineText(input.profile_id, 128) || DEFAULT_PROFILE_ID;
+          const profileId =
+            sanitizeSingleLineText(input.profile_id, MAX_RECORD_ID_CHARS) || DEFAULT_PROFILE_ID;
           if (!addOptions?.bypassReadOnly && readOnlyProfiles.has(profileId)) continue;
 
           const record = normalizeGlossaryEntry(
             {
-              id: sanitizeSingleLineText(input.id, 128) || nextId(),
+              id: sanitizeSingleLineText(input.id, MAX_RECORD_ID_CHARS) || nextId(),
               profile_id: profileId,
               source_term: input.source_term,
               target_term: input.target_term ?? "",
@@ -1071,15 +1255,21 @@ export function createPersonalizationStore(
       if (removed) tabSync.notify();
     },
 
+    async clearGlossaryEntries(
+      profileIdOrOptions?: string | ClearRecordsOptions,
+    ): Promise<{ deleted: number }> {
+      return clearProfileScopedRecords("glossary", profileIdOrOptions);
+    },
+
     async getMeta<T = unknown>(key: string): Promise<T | null> {
-      const cleanKey = sanitizeSingleLineText(key, 128);
+      const cleanKey = sanitizeSingleLineText(key, MAX_RECORD_ID_CHARS);
       if (!cleanKey) return null;
       const existing = await withTables(["meta"], "readonly", (t) => t.meta.get(cleanKey));
       return existing ? (cloneRecord(existing.value) as T) : null;
     },
 
     async setMeta(key: string, value: unknown): Promise<void> {
-      const cleanKey = sanitizeSingleLineText(key, 128);
+      const cleanKey = sanitizeSingleLineText(key, MAX_RECORD_ID_CHARS);
       if (!cleanKey) return;
       const record: PersonalizationMetaRecord = {
         key: cleanKey,
@@ -1096,7 +1286,9 @@ export function createPersonalizationStore(
 
     async setActiveProfileIds(profileIds: readonly string[]): Promise<string[]> {
       const cleaned = Array.from(
-        new Set(profileIds.map((id) => sanitizeSingleLineText(id, 128)).filter(Boolean)),
+        new Set(
+          profileIds.map((id) => sanitizeSingleLineText(id, MAX_RECORD_ID_CHARS)).filter(Boolean),
+        ),
       );
       const next = cleaned.length > 0 ? cleaned : [DEFAULT_PROFILE_ID];
       await this.setMeta(ACTIVE_PROFILES_META_KEY, next);
@@ -1164,7 +1356,7 @@ export function createPersonalizationStore(
           continue;
         }
         const rec = item as Partial<RuleProfileRecord>;
-        const rawId = sanitizeSingleLineText(rec.id, 128);
+        const rawId = sanitizeSingleLineText(rec.id, MAX_RECORD_ID_CHARS);
         if (!rawId || seenIncomingProfileIds.has(rawId)) {
           skipped += 1;
           continue;

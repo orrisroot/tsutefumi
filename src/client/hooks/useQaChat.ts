@@ -11,6 +11,7 @@ import { useI18n } from "../i18n";
 import { generateHistoryId, historyStore, isPrivateHistoryId } from "../storage/historyStore";
 import type {
   LLMProvider,
+  PromptGlossaryEntry,
   PromptPreferenceRule,
   QAMessage,
   QAPastMessage,
@@ -80,6 +81,7 @@ export interface UseQaChatParams {
   activeProvider: LLMProvider | null;
   selectedModel: string;
   activePreferences?: PromptPreferenceRule[];
+  activeGlossary?: PromptGlossaryEntry[];
   privateMode?: boolean;
   onUpdateCurrentHistory: (record: TranslationHistoryRecord) => void;
   onRefreshHistories: () => void;
@@ -91,6 +93,7 @@ export function useQaChat({
   activeProvider,
   selectedModel,
   activePreferences = [],
+  activeGlossary = [],
   privateMode = false,
   onUpdateCurrentHistory,
   onRefreshHistories,
@@ -176,6 +179,7 @@ export function useQaChat({
             model: selectedModel || activeProvider?.default_model || "",
             ui_lang: locale,
             ...(activePreferences.length > 0 ? { user_preferences: activePreferences } : {}),
+            ...(activeGlossary.length > 0 ? { glossary_terms: activeGlossary } : {}),
           },
           (event) => {
             if (controller.signal.aborted) return;
@@ -288,6 +292,7 @@ export function useQaChat({
       activeProvider,
       selectedModel,
       activePreferences,
+      activeGlossary,
       privateMode,
       locale,
       currentHistoryIdRef,

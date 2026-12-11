@@ -10,6 +10,7 @@ import {
 } from "../storage/historyStore";
 import type {
   LLMProvider,
+  PromptGlossaryEntry,
   PromptPreferenceRule,
   QAMessage,
   TranslateStreamResult,
@@ -46,6 +47,12 @@ export interface UseTextTranslationParams {
     sourceText: string;
     tone: string;
   }) => PromptPreferenceRule[];
+  resolveGlossary?: (params: {
+    sourceLang: string;
+    targetLang: string;
+    sourceText: string;
+    tone: string;
+  }) => PromptGlossaryEntry[];
   privateMode?: boolean;
   currentHistory: TranslationHistoryRecord | null;
   onSetTranslatedText: (text: string) => void;
@@ -76,6 +83,7 @@ export function useTextTranslation({
   selectedTone,
   customInstruction,
   resolvePreferences,
+  resolveGlossary,
   privateMode = false,
   currentHistory,
   onSetTranslatedText,
@@ -142,7 +150,18 @@ export function useTextTranslation({
             tone: toneToUse,
           })
         : [];
-      const personalizationSignature = buildPersonalizationSignature(resolvedPreferences);
+      const resolvedGlossary = resolveGlossary
+        ? resolveGlossary({
+            sourceLang,
+            targetLang,
+            sourceText,
+            tone: toneToUse,
+          })
+        : [];
+      const personalizationSignature = buildPersonalizationSignature(
+        resolvedPreferences,
+        resolvedGlossary,
+      );
       const prevTranslation = options?.usePreviousTranslation ? translatedText : "";
       const requestedProviderId = activeProvider.id;
       const requestedModelId = selectedModel || activeProvider.default_model || "";
@@ -200,6 +219,7 @@ export function useTextTranslation({
             custom_instruction: instructionToUse,
             previous_translation: prevTranslation,
             ...(resolvedPreferences.length > 0 ? { user_preferences: resolvedPreferences } : {}),
+            ...(resolvedGlossary.length > 0 ? { glossary_terms: resolvedGlossary } : {}),
           },
           (event) => {
             if (controller.signal.aborted) return;
@@ -327,6 +347,7 @@ export function useTextTranslation({
       selectedTone,
       customInstruction,
       resolvePreferences,
+      resolveGlossary,
       privateMode,
       translatedText,
       currentHistory,

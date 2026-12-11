@@ -16,14 +16,24 @@ import { memo, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { MAX_QA_QUESTION_CHARS } from "../../shared/constants.ts";
 import { interpolate, useI18n } from "../i18n";
 import { isPrivateHistoryId } from "../storage/historyStore";
-import type { ExtractedPreferenceCandidate, LanguageOption, QAMessage, TonePreset } from "../types";
+import type {
+  ExtractedRuleCandidate,
+  LanguageOption,
+  QAMessage,
+  RuleProfileRecord,
+  TonePreset,
+} from "../types";
 import {
   downloadMarkdownFile,
   suggestMarkdownFilename,
   unwrapOuterMarkdownFence,
 } from "../utils/markdownSave";
 import { MarkdownPreview } from "./MarkdownPreview";
-import { ExtractSavedBanner, PreferenceExtractPanel } from "./PreferenceExtractPanel";
+import {
+  AutoSuggestBanner,
+  ExtractSavedBanner,
+  PreferenceExtractPanel,
+} from "./PreferenceExtractPanel";
 import { ThinkingDisclosure } from "./ThinkingDisclosure";
 
 export interface QAPanelHandle {
@@ -40,16 +50,22 @@ export interface QAPersonalizationProps {
   privateMode: boolean;
   isExtracting: boolean;
   extractReasoning: string;
-  extractCandidates: readonly ExtractedPreferenceCandidate[];
+  extractCandidates: readonly ExtractedRuleCandidate[];
   extractError: string | null;
   extractCompleted: boolean;
   savedNoticeCount: number;
+  showAutoSuggestBanner?: boolean;
+  profiles?: readonly RuleProfileRecord[];
+  activeProfileIds?: readonly string[];
   languages: readonly LanguageOption[];
   tones: readonly TonePreset[];
   onExtract: () => void;
+  onAcceptAutoSuggest?: () => void;
+  onDismissAutoSuggest?: () => void;
+  onDisableAutoSuggest?: () => void;
   onStopExtract: () => void;
   onDismissExtract: () => void;
-  onSaveExtracted: (selected: ExtractedPreferenceCandidate[]) => Promise<number>;
+  onSaveExtracted: (selected: ExtractedRuleCandidate[], profileId?: string) => Promise<number>;
   onDismissSavedNotice: () => void;
   onOpenManage: (openAddForm?: boolean) => void;
 }
@@ -403,6 +419,18 @@ export const QAPanel = memo(function QAPanel({
                 </div>
               )}
 
+              {personalization?.showAutoSuggestBanner &&
+                !extractionBlockedByPrivacy &&
+                personalization.onAcceptAutoSuggest &&
+                personalization.onDismissAutoSuggest &&
+                personalization.onDisableAutoSuggest && (
+                  <AutoSuggestBanner
+                    onAccept={personalization.onAcceptAutoSuggest}
+                    onDismiss={personalization.onDismissAutoSuggest}
+                    onDisableAutoSuggest={personalization.onDisableAutoSuggest}
+                  />
+                )}
+
               {personalization &&
                 (personalization.isExtracting ||
                   personalization.extractError ||
@@ -413,6 +441,8 @@ export const QAPanel = memo(function QAPanel({
                     candidates={personalization.extractCandidates}
                     error={personalization.extractError}
                     completed={personalization.extractCompleted}
+                    profiles={personalization.profiles}
+                    activeProfileIds={personalization.activeProfileIds}
                     languages={personalization.languages}
                     tones={personalization.tones}
                     privateMode={extractionBlockedByPrivacy}

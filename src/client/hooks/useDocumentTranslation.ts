@@ -7,7 +7,7 @@ import {
   type DocumentCheckpoint,
   documentCheckpointStore,
 } from "../storage/documentCheckpointStore";
-import type { LLMProvider, PromptPreferenceRule } from "../types";
+import type { LLMProvider, PromptGlossaryEntry, PromptPreferenceRule } from "../types";
 import {
   type DocumentTranslationOutput,
   type DocumentTranslationProgress,
@@ -22,6 +22,16 @@ import {
   type TranslationSettingsSnapshot,
 } from "../utils/translationSettings";
 
+interface PersonalizationResolverParams {
+  sourceLang: string;
+  targetLang: string;
+  sourceText: string;
+  tone: string;
+}
+
+type PreferenceResolver = (params: PersonalizationResolverParams) => PromptPreferenceRule[];
+type GlossaryResolver = (params: PersonalizationResolverParams) => PromptGlossaryEntry[];
+
 export interface UseDocumentTranslationParams {
   activeProvider: LLMProvider | null;
   selectedModel: string;
@@ -30,13 +40,34 @@ export interface UseDocumentTranslationParams {
   targetLang: string;
   selectedTone: string;
   customInstruction: string;
-  resolvePreferences?: (params: {
-    sourceLang: string;
-    targetLang: string;
-    sourceText: string;
-    tone: string;
-  }) => PromptPreferenceRule[];
+  resolvePreferences?: PreferenceResolver;
+  resolveGlossary?: GlossaryResolver;
   privateMode?: boolean;
+}
+
+export function extractDocumentFullSourceText(doc: ParsedDocument): string {
+  return doc.chunks
+    .map((chunk) => (chunk.kind === "text" ? chunk.text : chunk.segments.join("\n")))
+    .join("\n");
+}
+
+/**
+ * Resolve the document-wide preferences and the personalization signature (rules plus
+ * glossary terms matched anywhere in the document). Single source of truth for the
+ * checkpoint fingerprint, the stale-settings snapshot, and translation requests.
+ */
+function resolveDocumentPersonalization(
+  doc: ParsedDocument,
+  fullDocText: string,
+  settings: { sourceLang: string; targetLang: string; tone: string },
+  resolvePreferences?: PreferenceResolver,
+  resolveGlossary?: GlossaryResolver,
+): { preferences: PromptPreferenceRule[]; signature: string } {
+  const preferences = resolvePreferences
+    ? resolvePreferences({ ...settings, sourceText: doc.sourcePreview })
+    : [];
+  const glossary = resolveGlossary ? resolveGlossary({ ...settings, sourceText: fullDocText }) : [];
+  return { preferences, signature: buildPersonalizationSignature(preferences, glossary) };
 }
 
 function computeDocumentFingerprint(
@@ -92,6 +123,7 @@ export function useDocumentTranslation({
   selectedTone,
   customInstruction,
   resolvePreferences,
+  resolveGlossary,
   privateMode = false,
 }: UseDocumentTranslationParams) {
   const { messages } = useI18n();
@@ -117,25 +149,49 @@ export function useDocumentTranslation({
   privateModeRef.current = privateMode;
 
   const normalizedTone = normalizeTonePreset(selectedTone);
+  const fullDocText = useMemo(
+    () => (parsedDoc ? extractDocumentFullSourceText(parsedDoc) : ""),
+    [parsedDoc],
+  );
+  const currentPersonalizationSignature = useMemo(
+    () =>
+      parsedDoc
+        ? resolveDocumentPersonalization(
+            parsedDoc,
+            fullDocText,
+            { sourceLang, targetLang, tone: normalizedTone },
+            resolvePreferences,
+            resolveGlossary,
+          ).signature
+        : "",
+    [
+      parsedDoc,
+      fullDocText,
+      sourceLang,
+      targetLang,
+      normalizedTone,
+      resolvePreferences,
+      resolveGlossary,
+    ],
+  );
   const currentFingerprint = useMemo(() => {
     if (!parsedDoc) return null;
-    const resolvedPrefs = resolvePreferences
-      ? resolvePreferences({
-          sourceLang,
-          targetLang,
-          sourceText: parsedDoc.sourcePreview,
-          tone: normalizedTone,
-        })
-      : [];
     return computeDocumentFingerprint(
       parsedDoc,
       sourceLang,
       targetLang,
       normalizedTone,
       customInstruction.trim(),
-      buildPersonalizationSignature(resolvedPrefs),
+      currentPersonalizationSignature,
     );
-  }, [parsedDoc, sourceLang, targetLang, normalizedTone, customInstruction, resolvePreferences]);
+  }, [
+    parsedDoc,
+    sourceLang,
+    targetLang,
+    normalizedTone,
+    customInstruction,
+    currentPersonalizationSignature,
+  ]);
 
   currentFingerprintRef.current = currentFingerprint;
 
@@ -219,15 +275,14 @@ export function useDocumentTranslation({
 
       const toneToUse = normalizeTonePreset(overrideTone ?? selectedTone);
       const baseInstruction = (overrideInstruction ?? customInstruction).trim();
-      const resolvedPreferences = resolvePreferences
-        ? resolvePreferences({
-            sourceLang,
-            targetLang,
-            sourceText: parsedDoc.sourcePreview,
-            tone: toneToUse,
-          })
-        : [];
-      const personalizationSignature = buildPersonalizationSignature(resolvedPreferences);
+      const { preferences: resolvedPreferences, signature: personalizationSignature } =
+        resolveDocumentPersonalization(
+          parsedDoc,
+          fullDocText,
+          { sourceLang, targetLang, tone: toneToUse },
+          resolvePreferences,
+          resolveGlossary,
+        );
       const requestedModelId = selectedModel || activeProvider.default_model || "";
       const requestedSnapshot: TranslationSettingsSnapshot = {
         providerId: activeProvider.id,
@@ -305,6 +360,14 @@ export function useDocumentTranslation({
               baseInstruction,
               extraInstruction,
             );
+            const chunkGlossary = resolveGlossary
+              ? resolveGlossary({
+                  sourceLang,
+                  targetLang,
+                  sourceText: text,
+                  tone: toneToUse,
+                })
+              : [];
 
             let localContent = "";
             let finalContent: string | null = null;
@@ -323,6 +386,7 @@ export function useDocumentTranslation({
                 ...(resolvedPreferences.length > 0
                   ? { user_preferences: resolvedPreferences }
                   : {}),
+                ...(chunkGlossary.length > 0 ? { glossary_terms: chunkGlossary } : {}),
               },
               (event) => {
                 if (signal?.aborted) return;
@@ -396,6 +460,8 @@ export function useDocumentTranslation({
       selectedTone,
       customInstruction,
       resolvePreferences,
+      resolveGlossary,
+      fullDocText,
       targetLang,
       selectedModel,
       selectedModelDisplayName,
@@ -417,6 +483,8 @@ export function useDocumentTranslation({
     docOutput,
     docAppliedSettings,
     docError,
+    /** Personalization signature for the current document and settings ("" without a document). */
+    personalizationSignature: currentPersonalizationSignature,
     resumableChunks: resumableCheckpoint?.completedChunks.length ?? 0,
     selectDocumentFile,
     clearDocument,

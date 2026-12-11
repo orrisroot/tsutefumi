@@ -71,6 +71,7 @@ export interface WorkspaceTranslationProps {
   onOpenSaveModal: () => void;
   onAskSelection: (question: string) => void;
   onPrefillSelectionQA: (prefix: string) => void;
+  onRememberSelection?: (excerpt: string) => void;
 }
 
 export interface WorkspaceStyleProps {
@@ -600,6 +601,7 @@ export function TranslatorWorkspace({
                   }
                   onAskSelection={translation.onAskSelection}
                   onPrefillSelectionQA={translation.onPrefillSelectionQA}
+                  onRememberSelection={translation.onRememberSelection}
                 />
 
                 {translation.error ? (

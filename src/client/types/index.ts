@@ -1,5 +1,11 @@
 export type {
   AppMeta,
+  AutoSuggestConfig,
+  ConsolidatedRuleGroup,
+  ConsolidatePreferencesStreamEvent,
+  ConsolidatePreferencesStreamRequest,
+  ConsolidatePreferencesStreamResult,
+  ConsolidateRuleInput,
   ExtractedGlossaryCandidate,
   ExtractedPreferenceCandidate,
   ExtractedRuleCandidate,

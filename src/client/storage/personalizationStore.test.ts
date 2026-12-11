@@ -686,4 +686,130 @@ describe.each([
       targetStore.importBundle({ format: PERSONALIZATION_BUNDLE_FORMAT, schema_version: 99 }),
     ).rejects.toThrow("Unsupported backup schema version.");
   });
+
+  it("atomically consolidates preference rules with merged provenance and clears glossary entries safely", async () => {
+    const store = createPersonalizationStore({
+      dbName: "test_phase2_consolidate",
+      idbFactory: factoryBuilder(),
+      now: makeClock(),
+      generateId: makeIdGenerator("cons"),
+    });
+
+    const r1 = await store.upsertPreferenceRule({
+      category: "style",
+      rule: "日本語ではカタカナ語を控えめにする",
+      priority: 2,
+      scope: { source_lang: "en", target_lang: "ja", tones: [] },
+    });
+    const r2 = await store.upsertPreferenceRule({
+      category: "style",
+      rule: "直訳カタカナより自然な日本語を選ぶ",
+      priority: 5,
+      scope: { source_lang: "en", target_lang: "ja", tones: [] },
+    });
+    const rOtherProfile = await store.upsertProfile({ name: "Other" });
+    const r3 = await store.upsertPreferenceRule({
+      profile_id: rOtherProfile.id,
+      category: "style",
+      rule: "別プロファイルのルール",
+    });
+
+    const merged = await store.consolidatePreferenceRules([
+      {
+        source_rule_ids: [r1.id, r2.id],
+        merged_rule: "英→日翻訳では直訳カタカナ語を避け自然な日本語表現を優先する",
+        category: "style",
+        reason: "同じカタカナ語回避方針のため統合",
+      },
+      {
+        // Cross-profile merge must be safely skipped
+        source_rule_ids: [r1.id, r3.id],
+        merged_rule: "Should not merge across profiles",
+        category: "style",
+      },
+    ]);
+
+    expect(merged.created).toHaveLength(1);
+    expect(merged.skippedGroups).toBe(1);
+    expect(merged.removedIds).toEqual([r1.id, r2.id]);
+    expect(merged.created[0]?.origin).toBe("merged");
+    // Scope and targets are derived from the source rules, not from caller input
+    expect(merged.created[0]?.scope).toEqual({ source_lang: "en", target_lang: "ja", tones: [] });
+    expect(merged.created[0]?.applies_to).toEqual(["translate", "qa"]);
+    expect(merged.created[0]?.priority).toBe(5);
+    expect(merged.created[0]?.provenance?.merged_from_ids).toEqual([r1.id, r2.id]);
+
+    const remainingDefault = await store.listPreferenceRules({ profileIds: [DEFAULT_PROFILE_ID] });
+    expect(remainingDefault).toHaveLength(1);
+    expect(remainingDefault[0]?.id).toBe(merged.created[0]?.id);
+    // Other profile's rule stays completely untouched
+    expect(await store.listPreferenceRules({ profileIds: [rOtherProfile.id] })).toHaveLength(1);
+
+    // Glossary clear respects profile filter and read_only profiles
+    await store.upsertGlossaryEntry({
+      profile_id: DEFAULT_PROFILE_ID,
+      source_term: "Tenant",
+      target_term: "組織",
+    });
+    await store.upsertGlossaryEntry({
+      profile_id: rOtherProfile.id,
+      source_term: "Workspace",
+      target_term: "ワークスペース",
+    });
+    await store.upsertProfile({ id: rOtherProfile.id, name: "Other", read_only: true });
+
+    const cleared = await store.clearGlossaryEntries();
+    expect(cleared.deleted).toBe(1);
+    expect(await store.listGlossaryEntries({ profileIds: [DEFAULT_PROFILE_ID] })).toEqual([]);
+    expect(await store.listGlossaryEntries({ profileIds: [rOtherProfile.id] })).toHaveLength(1);
+  });
+  it("refuses stale, mixed-state, or scope-conflicting consolidation groups", async () => {
+    const store = createPersonalizationStore({
+      dbName: "test_phase2_consolidate_guards",
+      idbFactory: factoryBuilder(),
+      now: makeClock(),
+      generateId: makeIdGenerator("guard"),
+    });
+
+    const a = await store.upsertPreferenceRule({ category: "style", rule: "Rule A" });
+    const b = await store.upsertPreferenceRule({ category: "style", rule: "Rule B" });
+    const snapshot = { [a.id]: a.updated_at, [b.id]: b.updated_at };
+
+    // Rule B edited after the analysis snapshot -> group skipped, nothing removed
+    await store.upsertPreferenceRule({ id: b.id, category: "style", rule: "Rule B (edited)" });
+    const stale = await store.consolidatePreferenceRules([
+      {
+        source_rule_ids: [a.id, b.id],
+        merged_rule: "Merged A+B",
+        category: "style",
+        expected_updated_at: snapshot,
+      },
+    ]);
+    expect(stale).toEqual({ created: [], removedIds: [], skippedGroups: 1 });
+    expect(await store.listPreferenceRules()).toHaveLength(2);
+
+    // Enabled + disabled rules must not merge (would revive disabled guidance)
+    await store.togglePreferenceRule(b.id, false);
+    const mixed = await store.consolidatePreferenceRules([
+      { source_rule_ids: [a.id, b.id], merged_rule: "Merged A+B", category: "style" },
+    ]);
+    expect(mixed.skippedGroups).toBe(1);
+
+    // Conflicting tone restrictions must not merge
+    const formal = await store.upsertPreferenceRule({
+      category: "tone",
+      rule: "Formal phrasing",
+      scope: { source_lang: null, target_lang: "ja", tones: ["business"] },
+    });
+    const casual = await store.upsertPreferenceRule({
+      category: "tone",
+      rule: "Casual phrasing",
+      scope: { source_lang: null, target_lang: "ja", tones: ["casual"] },
+    });
+    const toneConflict = await store.consolidatePreferenceRules([
+      { source_rule_ids: [formal.id, casual.id], merged_rule: "Merged tone", category: "tone" },
+    ]);
+    expect(toneConflict.skippedGroups).toBe(1);
+    expect(await store.listPreferenceRules()).toHaveLength(4);
+  });
 });

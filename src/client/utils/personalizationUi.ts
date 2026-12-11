@@ -1,17 +1,41 @@
 /** Shared UI formatting and form-state helpers for personalization components. */
 
+import { interpolate } from "../i18n";
 import type {
   LanguageOption,
   PreferenceRuleCategory,
-  PreferenceRuleRecord,
   RuleApplyTarget,
+  RuleOrigin,
+  RuleScope,
 } from "../types";
+
+/** Transient success/error banner shown inside the personalization modal. */
+export interface StatusNotice {
+  kind: "ok" | "error";
+  text: string;
+}
 
 export interface PersonalizationCategoryLabels {
   categoryStyle: string;
   categoryTone: string;
   categoryTerminology: string;
   categoryQa: string;
+}
+
+export interface PersonalizationOriginLabels {
+  originManual: string;
+  originQaExtract: string;
+  originQaAuto?: string;
+  originSelection?: string;
+  originMerged?: string;
+  originImport: string;
+}
+
+export interface PersonalizationScopeLabels {
+  scopePair: string;
+  scopeToTarget: string;
+  scopeFromSource: string;
+  scopeAnyLang: string;
 }
 
 export function getPreferenceCategoryLabel(
@@ -31,16 +55,46 @@ export function getPreferenceCategoryLabel(
 }
 
 export function getPreferenceOriginLabel(
-  origin: PreferenceRuleRecord["origin"],
-  labels: { originManual: string; originQaExtract: string; originImport: string },
+  origin: RuleOrigin,
+  labels: PersonalizationOriginLabels,
 ): string {
-  if (origin === "qa_extract" || origin === "qa_auto" || origin === "selection") {
-    return labels.originQaExtract;
+  switch (origin) {
+    case "qa_extract":
+      return labels.originQaExtract;
+    case "qa_auto":
+      return labels.originQaAuto ?? labels.originQaExtract;
+    case "selection":
+      return labels.originSelection ?? labels.originQaExtract;
+    case "merged":
+      return labels.originMerged ?? labels.originManual;
+    case "import":
+      return labels.originImport;
+    default:
+      return labels.originManual;
   }
-  if (origin === "import") {
-    return labels.originImport;
+}
+
+export function formatRuleScopeBadge(
+  scope: RuleScope,
+  specificLanguages: readonly LanguageOption[],
+  labels: PersonalizationScopeLabels,
+): string {
+  const formatLangLabel = (code: string): string =>
+    specificLanguages.find((l) => l.code === code)?.label ?? code;
+  const { source_lang, target_lang } = scope;
+  if (source_lang && target_lang) {
+    return interpolate(labels.scopePair, {
+      source: formatLangLabel(source_lang),
+      target: formatLangLabel(target_lang),
+    });
   }
-  return labels.originManual;
+  if (target_lang) {
+    return interpolate(labels.scopeToTarget, { target: formatLangLabel(target_lang) });
+  }
+  if (source_lang) {
+    return interpolate(labels.scopeFromSource, { source: formatLangLabel(source_lang) });
+  }
+  return labels.scopeAnyLang;
 }
 
 export function toggleRuleApplyTarget(

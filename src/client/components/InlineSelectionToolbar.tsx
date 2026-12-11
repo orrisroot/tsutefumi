@@ -1,4 +1,4 @@
-import { BookOpen, MessageSquarePlus, Sparkles } from "lucide-react";
+import { BookmarkPlus, BookOpen, MessageSquarePlus, Sparkles } from "lucide-react";
 import { type RefObject, useCallback, useEffect, useState } from "react";
 import { useI18n } from "../i18n";
 import { buildSelectionPrompt, normalizeSelectedExcerpt } from "../utils/inlineSelection";
@@ -16,6 +16,7 @@ export interface InlineSelectionToolbarProps {
   enabled: boolean;
   onAskSelection: (question: string) => void;
   onPrefillSelectionQA: (prefix: string) => void;
+  onRememberSelection?: (excerpt: string) => void;
 }
 
 export function InlineSelectionToolbar({
@@ -24,6 +25,7 @@ export function InlineSelectionToolbar({
   enabled,
   onAskSelection,
   onPrefillSelectionQA,
+  onRememberSelection,
 }: InlineSelectionToolbarProps) {
   const [selectionToolbar, setSelectionToolbar] = useState<SelectionToolbarState | null>(null);
   const { messages } = useI18n();
@@ -150,7 +152,7 @@ export function InlineSelectionToolbar({
     }
   };
 
-  const handleSelectionAction = (kind: "alternatives" | "explain" | "ask") => {
+  const handleSelectionAction = (kind: "alternatives" | "explain" | "ask" | "remember") => {
     if (!selectionToolbar) return;
     const selected = selectionToolbar.text;
     clearTextSelection();
@@ -161,6 +163,8 @@ export function InlineSelectionToolbar({
     } else if (kind === "explain") {
       const prompt = buildSelectionPrompt(w.selectionExplainPrompt, selected);
       if (prompt) onAskSelection(prompt);
+    } else if (kind === "remember") {
+      onRememberSelection?.(selected);
     } else {
       const prefix = buildSelectionPrompt(w.selectionAskPrefix, selected);
       if (prefix) onPrefillSelectionQA(prefix);
@@ -210,6 +214,19 @@ export function InlineSelectionToolbar({
         <MessageSquarePlus className="h-3 w-3 shrink-0" />
         <span>{w.selectionAsk}</span>
       </button>
+      {onRememberSelection && (
+        <>
+          <span className="h-4 w-px bg-slate-200 dark:bg-slate-700" />
+          <button
+            type="button"
+            onClick={() => handleSelectionAction("remember")}
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-medium whitespace-nowrap text-indigo-700 transition-colors hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-950/60"
+          >
+            <BookmarkPlus className="h-3 w-3 shrink-0" />
+            <span>{w.selectionRemember}</span>
+          </button>
+        </>
+      )}
     </div>
   );
 }

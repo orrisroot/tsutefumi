@@ -13,7 +13,9 @@ import { useBackTranslation } from "./hooks/useBackTranslation";
 import { useDocumentTranslation } from "./hooks/useDocumentTranslation";
 import { useHistoryManager } from "./hooks/useHistoryManager";
 import { usePersonalization } from "./hooks/usePersonalization";
+import { usePersonalizationModalState } from "./hooks/usePersonalizationModalState";
 import { useProviders } from "./hooks/useProviders";
+import { useQaAutoSuggest } from "./hooks/useQaAutoSuggest";
 import { useQaChat } from "./hooks/useQaChat";
 import { useTextTranslation } from "./hooks/useTextTranslation";
 import { useWorkspaceActions } from "./hooks/useWorkspaceActions";
@@ -21,16 +23,16 @@ import { useI18n } from "./i18n";
 import { documentCheckpointStore } from "./storage/documentCheckpointStore";
 import { isPrivateHistoryId } from "./storage/historyStore";
 import type {
-  ExtractedPreferenceCandidate,
+  ExtractedRuleCandidate,
+  PromptGlossaryEntry,
   PromptPreferenceRule,
   TranslationHistoryRecord,
 } from "./types";
-
-const EMPTY_PROMPT_PREFERENCES: PromptPreferenceRule[] = [];
-
 import {
   buildPersonalizationSignature,
+  containsGlossaryTerm,
   selectApplicablePreferenceRules,
+  selectMatchingGlossaryTerms,
 } from "./utils/personalizationPrompt";
 import {
   loadCustomInstructionPreference,
@@ -55,6 +57,9 @@ import {
   normalizeTonePreset,
   type TranslationSettingsSnapshot,
 } from "./utils/translationSettings";
+
+const EMPTY_PROMPT_PREFERENCES: PromptPreferenceRule[] = [];
+const EMPTY_PROMPT_GLOSSARY: PromptGlossaryEntry[] = [];
 
 export function App() {
   const { messages, localizeLanguage, localizeTone } = useI18n();
@@ -119,8 +124,7 @@ export function App() {
   );
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [disclaimerModalOpen, setDisclaimerModalOpen] = useState(false);
-  const [personalizationModalOpen, setPersonalizationModalOpen] = useState(false);
-  const [personalizationOpenAddForm, setPersonalizationOpenAddForm] = useState(false);
+  const personalizationModal = usePersonalizationModalState();
   const [extractSavedNotice, setExtractSavedNotice] = useState<{
     historyId: string | null;
     count: number;
@@ -205,32 +209,26 @@ export function App() {
     setDisclaimerModalOpen(false);
   }, []);
 
-  const handleOpenPersonalization = useCallback((openAddForm = false) => {
-    setPersonalizationOpenAddForm(openAddForm);
-    setPersonalizationModalOpen(true);
-  }, []);
-
-  const handleClosePersonalization = useCallback(() => {
-    setPersonalizationModalOpen(false);
-    setPersonalizationOpenAddForm(false);
-  }, []);
-
-  // Personalization rules & Q&A preference extraction (stored locally in IndexedDB v2)
+  // Personalization rules, glossaries, profiles, extraction & consolidation (IndexedDB v2)
   const {
+    profiles,
     activeProfileIds,
     preferenceRules,
+    glossaryEntries,
+    autoSuggestEnabled,
+    dismissedSuggestions,
     loadingRules,
     usingMemoryFallback: personalizationMemoryFallback,
     personalizationEnabled,
     togglePersonalizationEnabled,
-    addRule,
-    updateRule,
-    toggleRule,
-    deleteRule,
-    clearRules,
+    profileActions,
+    ruleActions,
+    glossaryActions,
+    backupActions,
+    consolidation,
+    setAutoSuggestEnabled,
+    dismissAutoSuggestKey,
     saveExtractedCandidates,
-    exportBundle,
-    importBundleFromText,
     isExtracting,
     extractReasoning,
     extractCandidates,
@@ -277,10 +275,28 @@ export function App() {
     [preferenceRules, activeProfileIds, personalizationEnabled, privateMode],
   );
 
+  const resolveTranslateGlossary = useCallback(
+    (params: { sourceLang: string; targetLang: string; sourceText: string; tone: string }) =>
+      selectMatchingGlossaryTerms({
+        entries: glossaryEntries,
+        activeProfileIds,
+        sourceLang: params.sourceLang,
+        targetLang: params.targetLang,
+        sourceText: params.sourceText,
+        tone: params.tone,
+        enabled: personalizationEnabled,
+        privateMode,
+      }),
+    [glossaryEntries, activeProfileIds, personalizationEnabled, privateMode],
+  );
+
   const computeTranslatePersonalizationSignature = useCallback(
     (params: { sourceLang: string; targetLang: string; sourceText: string; tone: string }) =>
-      buildPersonalizationSignature(resolveTranslatePreferences(params)),
-    [resolveTranslatePreferences],
+      buildPersonalizationSignature(
+        resolveTranslatePreferences(params),
+        resolveTranslateGlossary(params),
+      ),
+    [resolveTranslatePreferences, resolveTranslateGlossary],
   );
 
   const computeHistoryPersonalizationSignature = useCallback(
@@ -289,7 +305,7 @@ export function App() {
     [loadingRules, computeTranslatePersonalizationSignature],
   );
 
-  // Derive Q&A preferences strictly from currentHistory so typing in sourceText never
+  // Derive Q&A preferences & glossary strictly from currentHistory so typing in sourceText never
   // invalidates QAPanel's React.memo boundary.
   const activeQaPreferences = useMemo(() => {
     if (!currentHistory) return EMPTY_PROMPT_PREFERENCES;
@@ -306,15 +322,30 @@ export function App() {
     });
   }, [currentHistory, preferenceRules, activeProfileIds, personalizationEnabled, privateMode]);
 
-  const activeProfilePreferenceRules = useMemo(
-    () => preferenceRules.filter((r) => activeProfileIds.includes(r.profile_id)),
-    [preferenceRules, activeProfileIds],
-  );
+  const activeQaGlossary = useMemo(() => {
+    if (!currentHistory) return EMPTY_PROMPT_GLOSSARY;
+    return selectMatchingGlossaryTerms({
+      entries: glossaryEntries,
+      activeProfileIds,
+      sourceLang: currentHistory.source_lang,
+      targetLang: currentHistory.target_lang,
+      sourceText: currentHistory.source_text,
+      tone: currentHistory.tone,
+      enabled: personalizationEnabled,
+      privateMode,
+    });
+  }, [currentHistory, glossaryEntries, activeProfileIds, personalizationEnabled, privateMode]);
 
-  const enabledPreferenceRuleCount = useMemo(
-    () => activeProfilePreferenceRules.filter((r) => r.enabled).length,
-    [activeProfilePreferenceRules],
-  );
+  const enabledPersonalizationItemCount = useMemo(() => {
+    const activeSet = new Set(activeProfileIds);
+    const activeRules = preferenceRules.filter(
+      (r) => r.enabled && activeSet.has(r.profile_id),
+    ).length;
+    const activeGlossary = glossaryEntries.filter(
+      (g) => g.enabled && activeSet.has(g.profile_id),
+    ).length;
+    return activeRules + activeGlossary;
+  }, [preferenceRules, glossaryEntries, activeProfileIds]);
 
   // Auxiliary back-translation verification
   const {
@@ -348,6 +379,7 @@ export function App() {
     docOutput,
     docAppliedSettings,
     docError,
+    personalizationSignature: docPersonalizationSignature,
     resumableChunks,
     selectDocumentFile,
     clearDocument,
@@ -364,6 +396,7 @@ export function App() {
     selectedTone,
     customInstruction,
     resolvePreferences: resolveTranslatePreferences,
+    resolveGlossary: resolveTranslateGlossary,
     privateMode,
   });
 
@@ -392,6 +425,7 @@ export function App() {
     activeProvider,
     selectedModel,
     activePreferences: activeQaPreferences,
+    activeGlossary: activeQaGlossary,
     privateMode,
     onUpdateCurrentHistory: setCurrentHistory,
     onRefreshHistories: refreshHistoriesSync,
@@ -421,6 +455,7 @@ export function App() {
     selectedTone,
     customInstruction,
     resolvePreferences: resolveTranslatePreferences,
+    resolveGlossary: resolveTranslateGlossary,
     privateMode,
     currentHistory,
     onSetTranslatedText: setTranslatedText,
@@ -451,23 +486,6 @@ export function App() {
       sourceLang,
       targetLang,
       staleReferenceSourceText,
-      selectedTone,
-    ],
-  );
-
-  const docPersonalizationSignature = useMemo(
-    () =>
-      computeTranslatePersonalizationSignature({
-        sourceLang,
-        targetLang,
-        sourceText: parsedDoc?.sourcePreview ?? "",
-        tone: normalizeTonePreset(selectedTone),
-      }),
-    [
-      computeTranslatePersonalizationSignature,
-      sourceLang,
-      targetLang,
-      parsedDoc?.sourcePreview,
       selectedTone,
     ],
   );
@@ -651,19 +669,32 @@ export function App() {
     void clearQA();
   }, [clearQA, clearExtraction]);
 
-  const handleExtractPreferencesSync = useCallback(() => {
-    setExtractSavedNotice(null);
-    void runExtraction(currentHistory, qaMessages);
-  }, [runExtraction, currentHistory, qaMessages]);
+  const startExtraction = useCallback(
+    (origin: "qa_extract" | "qa_auto") => {
+      setExtractSavedNotice(null);
+      void runExtraction(currentHistory, qaMessages, { origin });
+    },
+    [runExtraction, currentHistory, qaMessages],
+  );
+
+  const handleExtractPreferencesSync = useCallback(
+    () => startExtraction("qa_extract"),
+    [startExtraction],
+  );
+
+  const handleStartAutoExtraction = useCallback(
+    () => startExtraction("qa_auto"),
+    [startExtraction],
+  );
 
   const handleSaveExtractedPreferences = useCallback(
-    async (selected: ExtractedPreferenceCandidate[]): Promise<number> => {
+    async (selected: ExtractedRuleCandidate[], profileId?: string): Promise<number> => {
       const historyId = currentHistory?.id ?? null;
-      const saved = await saveExtractedCandidates(selected, historyId);
-      if (saved.length > 0) {
-        setExtractSavedNotice({ historyId, count: saved.length });
+      const saved = await saveExtractedCandidates(selected, { historyId, profileId });
+      if (saved.totalSaved > 0) {
+        setExtractSavedNotice({ historyId, count: saved.totalSaved });
       }
-      return saved.length;
+      return saved.totalSaved;
     },
     [saveExtractedCandidates, currentHistory?.id],
   );
@@ -672,9 +703,63 @@ export function App() {
     setExtractSavedNotice(null);
   }, []);
 
-  const handleOpenPersonalizationDefault = useCallback(() => {
-    handleOpenPersonalization(false);
-  }, [handleOpenPersonalization]);
+  const openPersonalizationModal = personalizationModal.open;
+
+  const handleRememberSelection = useCallback(
+    (excerpt: string) => {
+      if (privateMode || isPrivateHistoryId(currentHistory?.id)) return;
+      const refSource = currentHistory?.source_text ?? sourceText;
+      const normalizedRef = refSource.normalize("NFKC");
+      const appearsInSource = containsGlossaryTerm(
+        normalizedRef,
+        normalizedRef.toLowerCase(),
+        excerpt,
+        false,
+      );
+      const effectiveSourceLang =
+        (currentHistory?.source_lang ?? sourceLang) === "auto"
+          ? null
+          : (currentHistory?.source_lang ?? sourceLang);
+      const effectiveTargetLang = currentHistory?.target_lang ?? targetLang;
+      const safeHistoryId =
+        currentHistory?.id && !isPrivateHistoryId(currentHistory.id) ? currentHistory.id : null;
+
+      openPersonalizationModal(true, {
+        tab: "glossary",
+        glossaryPrefill: {
+          sourceTerm: appearsInSource ? excerpt : "",
+          targetTerm: appearsInSource ? "" : excerpt,
+          doNotTranslate: appearsInSource,
+          sourceLang: effectiveSourceLang,
+          targetLang: effectiveTargetLang,
+          origin: "selection",
+          provenance: {
+            ...(safeHistoryId ? { history_id: safeHistoryId } : {}),
+            snippet: excerpt,
+          },
+        },
+      });
+    },
+    [privateMode, currentHistory, sourceText, sourceLang, targetLang, openPersonalizationModal],
+  );
+
+  // Opt-in auto-suggest banner for the latest completed Q&A exchange
+  const autoSuggest = useQaAutoSuggest({
+    enabled: autoSuggestEnabled,
+    privateMode,
+    history: currentHistory,
+    qaMessages,
+    busy:
+      isQaStreaming ||
+      isExtracting ||
+      extractCompleted ||
+      Boolean(extractError) ||
+      extractSavedNoticeCount > 0,
+    dismissedKeys: dismissedSuggestions,
+    dismissKey: dismissAutoSuggestKey,
+    setEnabled: setAutoSuggestEnabled,
+    startExtraction: handleStartAutoExtraction,
+  });
 
   const qaPersonalizationProps = useMemo<QAPersonalizationProps>(
     () => ({
@@ -685,14 +770,20 @@ export function App() {
       extractError,
       extractCompleted,
       savedNoticeCount: extractSavedNoticeCount,
+      showAutoSuggestBanner: autoSuggest.showBanner,
+      profiles,
+      activeProfileIds,
       languages: localizedTargetLanguages,
       tones: localizedTones,
       onExtract: handleExtractPreferencesSync,
+      onAcceptAutoSuggest: autoSuggest.accept,
+      onDismissAutoSuggest: autoSuggest.dismiss,
+      onDisableAutoSuggest: autoSuggest.disable,
       onStopExtract: stopExtraction,
       onDismissExtract: clearExtraction,
       onSaveExtracted: handleSaveExtractedPreferences,
       onDismissSavedNotice: handleDismissSavedNotice,
-      onOpenManage: handleOpenPersonalization,
+      onOpenManage: openPersonalizationModal,
     }),
     [
       privateMode,
@@ -702,6 +793,12 @@ export function App() {
       extractError,
       extractCompleted,
       extractSavedNoticeCount,
+      autoSuggest.showBanner,
+      autoSuggest.accept,
+      autoSuggest.dismiss,
+      autoSuggest.disable,
+      profiles,
+      activeProfileIds,
       localizedTargetLanguages,
       localizedTones,
       handleExtractPreferencesSync,
@@ -709,7 +806,7 @@ export function App() {
       clearExtraction,
       handleSaveExtractedPreferences,
       handleDismissSavedNotice,
-      handleOpenPersonalization,
+      openPersonalizationModal,
     ],
   );
 
@@ -727,11 +824,11 @@ export function App() {
           darkMode={darkMode}
           privateMode={privateMode}
           personalizationEnabled={personalizationEnabled}
-          personalizationActiveCount={enabledPreferenceRuleCount}
+          personalizationActiveCount={enabledPersonalizationItemCount}
           onToggleSidebar={handleToggleSidebar}
           onToggleDarkMode={handleToggleDarkMode}
           onTogglePrivateMode={handleTogglePrivateMode}
-          onOpenPersonalization={handleOpenPersonalizationDefault}
+          onOpenPersonalization={personalizationModal.openDefault}
           onSelectProvider={selectProvider}
           onSelectModel={selectModel}
           onRefreshModels={refreshModels}
@@ -872,6 +969,10 @@ export function App() {
                   onOpenSaveModal: () => setSaveModalOpen(true),
                   onAskSelection: handleAskSelection,
                   onPrefillSelectionQA: prefillDraftQuestion,
+                  onRememberSelection:
+                    !privateMode && !isPrivateHistoryId(currentHistory?.id)
+                      ? handleRememberSelection
+                      : undefined,
                 }}
                 style={{
                   tones: localizedTones,
@@ -954,25 +1055,37 @@ export function App() {
         />
       )}
 
-      {personalizationModalOpen && (
+      {personalizationModal.isOpen && (
         <PersonalizationModal
-          rules={activeProfilePreferenceRules}
-          personalizationEnabled={personalizationEnabled}
-          privateMode={privateMode}
-          usingMemoryFallback={personalizationMemoryFallback}
-          languages={localizedTargetLanguages}
-          tones={localizedTones}
-          defaultTargetLang={targetLang}
-          initialOpenAddForm={personalizationOpenAddForm}
-          onToggleEnabled={togglePersonalizationEnabled}
-          onAddRule={addRule}
-          onUpdateRule={updateRule}
-          onToggleRule={toggleRule}
-          onDeleteRule={deleteRule}
-          onClearRules={clearRules}
-          onExportJson={exportBundle}
-          onImportJson={importBundleFromText}
-          onClose={handleClosePersonalization}
+          data={{
+            profiles,
+            activeProfileIds,
+            rules: preferenceRules,
+            glossaryEntries,
+          }}
+          status={{
+            personalizationEnabled,
+            autoSuggestEnabled,
+            privateMode,
+            usingMemoryFallback: personalizationMemoryFallback,
+            hasProvider: Boolean(activeProvider),
+          }}
+          display={{
+            languages: localizedTargetLanguages,
+            tones: localizedTones,
+            defaultTargetLang: targetLang,
+          }}
+          initialView={personalizationModal.initialView ?? undefined}
+          actions={{
+            toggleEnabled: togglePersonalizationEnabled,
+            toggleAutoSuggest: setAutoSuggestEnabled,
+            profiles: profileActions,
+            rules: ruleActions,
+            glossary: glossaryActions,
+            backup: backupActions,
+          }}
+          consolidation={consolidation}
+          onClose={personalizationModal.close}
         />
       )}
 
