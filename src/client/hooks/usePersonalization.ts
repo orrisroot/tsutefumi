@@ -61,7 +61,8 @@ export interface PreferenceRuleActions {
   update: (input: UpsertPreferenceRuleInput) => Promise<PreferenceRuleRecord | null>;
   toggle: (id: string, enabled: boolean) => Promise<void>;
   remove: (id: string) => Promise<void>;
-  clear: (profileIds?: readonly string[]) => Promise<void>;
+  /** Deletes every saved rule, in every profile, except those in read-only profiles. */
+  clear: () => Promise<void>;
 }
 
 /** Glossary CRUD and CSV import/export operations (writes are no-ops in Private Mode). */
@@ -70,7 +71,8 @@ export interface GlossaryActions {
   update: (input: UpsertGlossaryEntryInput) => Promise<GlossaryEntryRecord | null>;
   toggle: (id: string, enabled: boolean) => Promise<void>;
   remove: (id: string) => Promise<void>;
-  clear: (profileIds?: readonly string[]) => Promise<void>;
+  /** Deletes the given entries, except those in read-only profiles; an empty list deletes none. */
+  clear: (ids: readonly string[]) => Promise<void>;
   exportCsv: (profileIds?: readonly string[]) => Promise<void>;
   importCsv: (
     rawText: string,
@@ -333,16 +335,11 @@ export function usePersonalization({
     [reloadRules],
   );
 
-  const clearRules = useCallback(
-    async (profileIds?: readonly string[]): Promise<void> => {
-      await personalizationStore.clearPreferenceRules({
-        profileIds: profileIds && profileIds.length > 0 ? profileIds : activeProfileIds,
-      });
-      clearConsolidation();
-      await reloadRules();
-    },
-    [activeProfileIds, clearConsolidation, reloadRules],
-  );
+  const clearRules = useCallback(async (): Promise<void> => {
+    await personalizationStore.clearPreferenceRules();
+    clearConsolidation();
+    await reloadRules();
+  }, [clearConsolidation, reloadRules]);
 
   // Glossary CRUD & CSV import/export
   const addGlossaryEntry = useCallback(
@@ -383,13 +380,12 @@ export function usePersonalization({
   );
 
   const clearGlossaryEntries = useCallback(
-    async (profileIds?: readonly string[]): Promise<void> => {
-      await personalizationStore.clearGlossaryEntries({
-        profileIds: profileIds && profileIds.length > 0 ? profileIds : activeProfileIds,
-      });
+    async (ids: readonly string[]): Promise<void> => {
+      if (ids.length === 0) return;
+      await personalizationStore.clearGlossaryEntries({ ids });
       await reloadRules();
     },
-    [activeProfileIds, reloadRules],
+    [reloadRules],
   );
 
   const exportGlossaryCsv = useCallback(async (profileIds?: readonly string[]): Promise<void> => {

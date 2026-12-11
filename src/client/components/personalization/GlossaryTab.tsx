@@ -174,6 +174,11 @@ export function GlossaryTab({
       )
     : visibleByProfile;
 
+  // "Clear terms" asks about the terms in this view, search included; read-only profiles keep theirs
+  const clearableEntryIds = filteredEntries
+    .filter((entry) => !profileById.get(entry.profile_id)?.read_only)
+    .map((entry) => entry.id);
+
   const targetWriteProfileId =
     selectedProfileFilter !== "active" &&
     selectedProfileFilter !== "all" &&
@@ -277,13 +282,7 @@ export function GlossaryTab({
 
   const handleConfirmClearAll = async () => {
     try {
-      const clearProfileIds =
-        selectedProfileFilter === "all"
-          ? undefined
-          : selectedProfileFilter === "active"
-            ? activeProfileIds
-            : [selectedProfileFilter];
-      await onClearEntries(clearProfileIds);
+      await onClearEntries(clearableEntryIds);
       setFormOpen(false);
       setForm(makeEmptyGlossaryForm(defaultTargetLang, targetWriteProfileId));
     } catch (err) {
@@ -736,7 +735,7 @@ export function GlossaryTab({
       )}
 
       {/* Clear all glossary entries control */}
-      {!readOnly && visibleByProfile.length > 0 && (
+      {!readOnly && clearableEntryIds.length > 0 && (
         <div className="flex items-center justify-end pt-1">
           {confirmingClear ? (
             <div className="flex flex-wrap items-center gap-2 text-xs">

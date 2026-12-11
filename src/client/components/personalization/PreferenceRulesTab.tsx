@@ -124,6 +124,8 @@ export function PreferenceRulesTab({
     (r) => r.profile_id === consolidateTargetProfileId,
   ).length;
   const rulesById = new Map(rules.map((r) => [r.id, r]));
+  // "Clear all" asks about every saved rule, whatever the filters show; read-only profiles keep theirs
+  const hasClearableRules = rules.some((r) => !profileById.get(r.profile_id)?.read_only);
 
   const openAddForm = () => openForm(makeEmptyForm(defaultTargetLang, consolidateTargetProfileId));
 
@@ -158,13 +160,7 @@ export function PreferenceRulesTab({
 
   const handleConfirmClearAll = async () => {
     try {
-      const clearProfileIds =
-        selectedProfileFilter === "all"
-          ? undefined
-          : selectedProfileFilter === "active"
-            ? activeProfileIds
-            : [selectedProfileFilter];
-      await onClearRules(clearProfileIds);
+      await onClearRules();
       closeForm();
     } catch (err) {
       onStatusNotice({
@@ -363,7 +359,7 @@ export function PreferenceRulesTab({
       )}
 
       {/* Clear all rules control */}
-      {!readOnly && visibleByProfile.length > 0 && (
+      {!readOnly && hasClearableRules && (
         <div className="flex items-center justify-end pt-1">
           {confirmingClear ? (
             <div className="flex flex-wrap items-center gap-2 text-xs">

@@ -853,6 +853,41 @@ describe.each([
     expect(await store.listGlossaryEntries({ profileIds: [DEFAULT_PROFILE_ID] })).toEqual([]);
     expect(await store.listGlossaryEntries({ profileIds: [rOtherProfile.id] })).toHaveLength(1);
   });
+
+  it("clears only the listed records, never read-only ones, and nothing for an empty list", async () => {
+    const store = createPersonalizationStore({
+      dbName: "test_clear_by_ids",
+      idbFactory: factoryBuilder(),
+      now: makeClock(),
+      generateId: makeIdGenerator("ids"),
+    });
+    await store.ensureDefaultProfile();
+    const locked = await store.upsertProfile({ name: "Locked" });
+    const keep = await store.upsertGlossaryEntry({
+      profile_id: DEFAULT_PROFILE_ID,
+      source_term: "Tenant",
+      target_term: "組織",
+    });
+    const drop = await store.upsertGlossaryEntry({
+      profile_id: DEFAULT_PROFILE_ID,
+      source_term: "Invoice",
+      target_term: "請求書",
+    });
+    const lockedEntry = await store.upsertGlossaryEntry({
+      profile_id: locked.id,
+      source_term: "Workspace",
+      target_term: "ワークスペース",
+    });
+    await store.upsertProfile({ id: locked.id, name: "Locked", read_only: true });
+
+    expect(await store.clearGlossaryEntries({ ids: [] })).toEqual({ deleted: 0 });
+    expect(await store.listGlossaryEntries()).toHaveLength(3);
+
+    const cleared = await store.clearGlossaryEntries({ ids: [drop.id, lockedEntry.id] });
+    expect(cleared.deleted).toBe(1);
+    const remaining = (await store.listGlossaryEntries()).map((entry) => entry.id).sort();
+    expect(remaining).toEqual([keep.id, lockedEntry.id].sort());
+  });
   it("refuses stale, mixed-state, or scope-conflicting consolidation groups", async () => {
     const store = createPersonalizationStore({
       dbName: "test_phase2_consolidate_guards",

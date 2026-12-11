@@ -134,6 +134,8 @@ export interface UpsertGlossaryEntryInput extends CreateGlossaryEntryInput {
 /** Options for bulk-clearing profile-scoped records (preference rules or glossary entries). */
 export interface ClearRecordsOptions {
   profileIds?: readonly string[];
+  /** Only these records; an empty list deletes nothing. */
+  ids?: readonly string[];
   bypassReadOnly?: boolean;
 }
 
@@ -251,6 +253,9 @@ export function createPersonalizationStore(
         : (profileIdOrOptions ?? {});
     const profileSet =
       opts.profileIds && opts.profileIds.length > 0 ? new Set(opts.profileIds) : null;
+    const idSet = opts.ids ? new Set(opts.ids) : null;
+    // An empty id list must not fall through to "every record"
+    if (idSet && idSet.size === 0) return { deleted: 0 };
 
     const deleted = await withTables(["profiles", tableKey], "readwrite", async (t) => {
       const table: TableAccess<{ id: string; profile_id: string }> = t[tableKey];
@@ -259,6 +264,7 @@ export function createPersonalizationStore(
       let count = 0;
       for (const item of allItems) {
         if (profileSet && !profileSet.has(item.profile_id)) continue;
+        if (idSet && !idSet.has(item.id)) continue;
         if (!opts.bypassReadOnly && readOnlyProfiles.has(item.profile_id)) continue;
         table.delete(item.id);
         count += 1;

@@ -487,3 +487,129 @@ describe("clearing saved work asks first", () => {
     expect(screen.getByRole("alert").textContent).not.toContain("translate from the start");
   });
 });
+
+describe("clearing everything deletes what the question names", () => {
+  const OTHER: RuleProfileRecord = { ...PROFILE, id: "other", name: "Other", is_default: false };
+  const LOCKED: RuleProfileRecord = {
+    ...PROFILE,
+    id: "locked",
+    name: "Locked",
+    is_default: false,
+    read_only: true,
+  };
+
+  function rulesTabProps(
+    rules: PreferenceRuleRecord[],
+    clear: () => Promise<void>,
+  ): PreferenceRulesTabProps {
+    return {
+      rules,
+      profiles: [PROFILE, OTHER, LOCKED],
+      activeProfileIds: ["default"],
+      selectedProfileFilter: "active",
+      defaultWritableProfileId: "default",
+      readOnly: false,
+      hasProvider: false,
+      languages: LANGUAGES,
+      tones: TONES,
+      defaultTargetLang: "ja",
+      actions: {
+        add: async () => null,
+        update: async () => null,
+        toggle: async () => {},
+        remove: async () => {},
+        clear,
+      },
+      consolidation: {
+        isRunning: false,
+        reasoning: "",
+        groups: [],
+        error: null,
+        completed: false,
+        run: () => {},
+        stop: () => {},
+        clear: () => {},
+        apply: async () => ({ created: [], removedIds: [], skippedGroups: 0 }),
+      },
+      onStatusNotice: () => {},
+    };
+  }
+
+  it("clears the rules of every profile, not only the ones shown", async () => {
+    const clear = vi.fn(async () => {});
+    // The view shows active profiles only, and the one saved rule is in an inactive profile
+    const rules = [{ ...RULE, id: "r2", profile_id: "other" }];
+    renderInEnglish(<PreferenceRulesTab {...rulesTabProps(rules, clear)} />);
+
+    fireEvent.click(screen.getByRole("button", { name: p.clearAllButton }));
+    expect(clear).not.toHaveBeenCalled();
+    expect(screen.getByText(p.confirmClearMessage)).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: p.confirmClearButton }));
+    });
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(clear).toHaveBeenCalledWith();
+  });
+
+  it("offers no rule clearing when only read-only profiles hold rules", () => {
+    const rules = [{ ...RULE, id: "r3", profile_id: "locked" }];
+    renderInEnglish(<PreferenceRulesTab {...rulesTabProps(rules, async () => {})} />);
+    expect(screen.queryByRole("button", { name: p.clearAllButton })).toBeNull();
+  });
+
+  it("clears the glossary terms in view, search included, and keeps read-only ones", async () => {
+    const clear = vi.fn(async (_ids: readonly string[]) => {});
+    const props: GlossaryTabProps = {
+      entries: [
+        ENTRY,
+        { ...ENTRY, id: "g2", source_term: "tenant", source_term_normalized: "tenant" },
+        {
+          ...ENTRY,
+          id: "g3",
+          profile_id: "locked",
+          source_term: "invoice number",
+          source_term_normalized: "invoice number",
+        },
+        {
+          ...ENTRY,
+          id: "g4",
+          profile_id: "other",
+          source_term: "invoice date",
+          source_term_normalized: "invoice date",
+        },
+      ],
+      profiles: [PROFILE, OTHER, LOCKED],
+      activeProfileIds: ["default"],
+      selectedProfileFilter: "all",
+      defaultWritableProfileId: "default",
+      readOnly: false,
+      languages: LANGUAGES,
+      tones: TONES,
+      defaultTargetLang: "ja",
+      actions: {
+        add: async () => null,
+        update: async () => null,
+        toggle: async () => {},
+        remove: async () => {},
+        clear,
+        exportCsv: async () => {},
+        importCsv: async () => ({ imported: 0, skipped: 0, invalidLanguage: 0 }),
+      },
+      onStatusNotice: () => {},
+    };
+    renderInEnglish(<GlossaryTab {...props} />);
+
+    fireEvent.change(screen.getByPlaceholderText(p.glossarySearchPlaceholder), {
+      target: { value: "invoice" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: p.glossaryClearAllButton }));
+    expect(screen.getByText(p.glossaryConfirmClearMessage)).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: p.confirmClearButton }));
+    });
+    // "tenant" is filtered out by the search, and "invoice number" is in a read-only profile
+    expect(clear).toHaveBeenCalledWith(["g1", "g4"]);
+  });
+});
