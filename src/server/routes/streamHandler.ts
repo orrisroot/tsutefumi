@@ -207,7 +207,6 @@ export interface StreamHandlerDeps {
   streamWriteStallMs: number;
   shutdownSignal?: AbortSignal;
   isShuttingDown: () => boolean;
-  checkRateLimit: (c: ApiContext) => Promise<Response | null>;
   getClientKey: (c: ApiContext) => string;
 }
 
@@ -270,14 +269,13 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
     return resolveModelForProvider(candidate, requestedModel, discoveredMap);
   };
 
+  // The route admits the request (shutdown and rate-limit checks) before the body is read.
   return async (c: ApiContext): Promise<Response> => {
+    // Checked again: shutdown may have begun while the body was uploading.
     if (deps.isShuttingDown()) {
       c.header("Retry-After", "5");
       return c.json({ detail: "Server is shutting down. Please retry shortly." }, 503);
     }
-
-    const limited = await deps.checkRateLimit(c);
-    if (limited) return limited;
 
     const parsedBody = await parseJsonBody(c.req.raw);
     if (!parsedBody.ok) {

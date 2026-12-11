@@ -16,6 +16,8 @@ const DISCOVERED_MODELS_TTL_MS = 5 * 60 * 1000;
 const MAX_DISCOVERED_CACHE_ENTRIES = 128;
 
 export interface DiscoveredCacheEntry {
+  /** The upstream model list as fetched, served again until the entry expires. */
+  models: ModelInfo[];
   ids: Set<string>;
   publicToReal: Map<string, string>;
   expiresAt: number;
@@ -120,12 +122,29 @@ export class ModelDiscoveryCache {
     }
 
     const entry: DiscoveredCacheEntry = {
+      models: models.map((item) => ({ ...item })),
       ids,
       publicToReal,
       expiresAt: Date.now() + this.ttlMs,
     };
     this.cache.set(key, entry);
     return entry;
+  }
+
+  /**
+   * The provider's model list: the cached list while it is fresh (unless `refresh` asks for a new
+   * one, as the UI's refresh button does), otherwise one shared upstream request.
+   */
+  discoverCached(
+    provider: ProviderConfig,
+    timeoutCapSeconds: number,
+    options?: { refresh?: boolean },
+  ): Promise<ModelInfo[]> {
+    if (!options?.refresh) {
+      const cached = this.getCached(provider);
+      if (cached) return Promise.resolve(cached.models.map((item) => ({ ...item })));
+    }
+    return this.discover(provider, timeoutCapSeconds);
   }
 
   discover(provider: ProviderConfig, timeoutCapSeconds: number): Promise<ModelInfo[]> {

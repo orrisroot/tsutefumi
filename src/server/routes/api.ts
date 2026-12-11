@@ -328,6 +328,19 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
     return null;
   };
 
+  // Runs before enforceBodyLimit: bodyLimit buffers a chunked body (no Content-Length) up to
+  // maxBodyBytes before the handler runs, so refusing over-limit clients here keeps them from
+  // making the server read their uploads first.
+  const admitStreamRequest: MiddlewareHandler<ApiBindings> = async (c, next) => {
+    if (isShuttingDown()) {
+      c.header("Retry-After", "5");
+      return c.json({ detail: "Server is shutting down. Please retry shortly." }, 503);
+    }
+    const limited = await checkRateLimit(c);
+    if (limited) return limited;
+    await next();
+  };
+
   const streamDeps: StreamHandlerDeps = {
     registryOpts,
     discoveryCache,
@@ -341,7 +354,6 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
     streamWriteStallMs,
     shutdownSignal: deps.shutdownSignal,
     isShuttingDown,
-    checkRateLimit,
     getClientKey,
   };
 
@@ -459,7 +471,11 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
 
     let discovered: ModelInfo[];
     try {
-      discovered = await discoveryCache.discover(provider, 30);
+      // Serve the cached list for 5 minutes so page loads do not each hit the provider;
+      // `?refresh=1` (the model picker's refresh button) asks for a fresh list.
+      discovered = await discoveryCache.discoverCached(provider, 30, {
+        refresh: c.req.query("refresh") === "1",
+      });
     } catch (err) {
       if (err instanceof LLMClientError) {
         const message = redactProviderModelIds(
@@ -510,6 +526,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
   api.post(
     "/translate/stream",
     enforcePostGuards,
+    admitStreamRequest,
     enforceBodyLimit,
     createLlmStreamHandler(streamDeps, {
       kind: "translate",
@@ -555,6 +572,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
   api.post(
     "/qa/stream",
     enforcePostGuards,
+    admitStreamRequest,
     enforceBodyLimit,
     createLlmStreamHandler(streamDeps, {
       kind: "qa",
@@ -601,6 +619,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
   api.post(
     "/format/stream",
     enforcePostGuards,
+    admitStreamRequest,
     enforceBodyLimit,
     createLlmStreamHandler(streamDeps, {
       kind: "format",
@@ -642,6 +661,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
   api.post(
     "/preferences/extract/stream",
     enforcePostGuards,
+    admitStreamRequest,
     enforceBodyLimit,
     createLlmStreamHandler(streamDeps, {
       kind: "extract",
@@ -707,6 +727,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
   api.post(
     "/preferences/consolidate/stream",
     enforcePostGuards,
+    admitStreamRequest,
     enforceBodyLimit,
     createLlmStreamHandler(streamDeps, {
       kind: "consolidate",

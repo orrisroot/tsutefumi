@@ -179,6 +179,11 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerCo
     configuredProxyIps.length > 0 ? configuredProxyIps : [...LOOPBACK_PROXY_IPS];
   const trustedAuthUserHeader = (env.TRUSTED_AUTH_USER_HEADER || "").trim();
   const trustedAuthRequired = parseBool(env.TRUSTED_AUTH_REQUIRED, false);
+  if (trustedAuthRequired && !trustedAuthUserHeader) {
+    warnings.push(
+      "TRUSTED_AUTH_REQUIRED=true has no effect without TRUSTED_AUTH_USER_HEADER: /api/* stays open to unauthenticated requests.",
+    );
+  }
   if (trustedAuthUserHeader && !trustProxy) {
     warnings.push(
       "TRUSTED_AUTH_USER_HEADER is set while TRUST_PROXY=false; proxy auth header will be ignored until TRUST_PROXY=true.",

@@ -254,7 +254,8 @@ describe("API security controls", () => {
     const proxyApp = createApp({
       registry: { providers: PROVIDERS },
       streamChatCompletion: quickStream,
-      security: { trustProxy: true },
+      // app.request() has no TCP socket: name the proxy peer explicitly
+      security: { trustProxy: true, socketIp: "127.0.0.1" },
     });
     const spoofedForwardedHostRes = await proxyApp.request("/api/translate/stream", {
       method: "POST",
@@ -297,6 +298,47 @@ describe("API security controls", () => {
     expect(csp).toContain("frame-ancestors 'none'");
     expect(res.headers.get("cross-origin-opener-policy")).toBe("same-origin");
     expect(res.headers.get("permissions-policy")).toBe("camera=(), microphone=(), geolocation=()");
+  });
+
+  it("refuses rate-limited stream requests before reading their bodies", async () => {
+    const app = createApp({
+      registry: { providers: PROVIDERS },
+      streamChatCompletion: quickStream,
+      security: {
+        maxBodyBytes: 1024,
+        rateLimit: { windowSeconds: 60, maxRequests: 1 },
+      },
+    });
+    const first = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source_text: "Hello", target_lang: "ja" }),
+    });
+    expect(first.status).toBe(200);
+    await first.text();
+
+    // A chunked upload (no Content-Length) that never ends: bodyLimit would buffer it, so the
+    // rate limit has to answer before any of it is read.
+    let pulls = 0;
+    const endlessBody = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulls += 1;
+          controller.enqueue(new TextEncoder().encode(" "));
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const limited = await app.request(
+      new Request("http://localhost/api/translate/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: endlessBody,
+        duplex: "half",
+      }),
+    );
+    expect(limited.status).toBe(429);
+    expect(pulls).toBe(0);
   });
 
   it("enforces per-IP rate limiting and respects TRUST_PROXY setting", async () => {
@@ -343,6 +385,7 @@ describe("API security controls", () => {
       streamChatCompletion: quickStream,
       security: {
         trustProxy: true,
+        socketIp: "127.0.0.1",
         rateLimit: { windowSeconds: 60, maxRequests: 1, now: () => now },
       },
     });
@@ -368,6 +411,7 @@ describe("API security controls", () => {
       streamChatCompletion: quickStream,
       security: {
         trustProxy: true,
+        socketIp: "127.0.0.1",
         trustedProxyHops: 2,
         rateLimit: { windowSeconds: 60, maxRequests: 1, now: () => now },
       },
@@ -384,6 +428,7 @@ describe("API security controls", () => {
       streamChatCompletion: quickStream,
       security: {
         trustProxy: true,
+        socketIp: "127.0.0.1",
         rateLimit: { windowSeconds: 60, maxRequests: 1, now: () => now },
       },
     });
@@ -660,6 +705,81 @@ describe("API security controls", () => {
     }
   });
 
+  it("reassembles SSE lines from arbitrarily split upstream chunks", async () => {
+    const longText = "x".repeat(20_000);
+    const sse = `data: {"choices":[{"delta":{"content":"${longText}"}}]}\n\ndata: {"choices":[{"delta":{"content":"A"}}]}\ndata: {"choices":[{"delta":{"content":"B"}}]}\n\ndata: [DONE]\n\n`;
+    const encoder = new TextEncoder();
+    // 7-byte pieces: one long line arrives in thousands of chunks, while one chunk can also hold
+    // the end of one line, a whole line, and the start of the next.
+    const pieces: string[] = [];
+    for (let i = 0; i < sse.length; i += 7) pieces.push(sse.slice(i, i + 7));
+    const splitFetch: typeof fetch = vi.fn(async () => {
+      const stream = new ReadableStream({
+        start(controller) {
+          for (const piece of pieces) controller.enqueue(encoder.encode(piece));
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    });
+
+    let content = "";
+    for await (const evt of streamChatCompletion(
+      {
+        baseUrl: "http://127.0.0.1:1234/v1",
+        model: "qwen3",
+        messages: [{ role: "user", content: "Hi" }],
+        providerLabel: "Local",
+      },
+      splitFetch,
+    )) {
+      if (evt.kind === "content") content += evt.text;
+    }
+    expect(content).toBe(`${longText}AB`);
+  });
+
+  it("redacts internal host names that appear without a URL in upstream errors", async () => {
+    const internalHostFetch: typeof fetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              message:
+                "Model not found on gpu-01.cluster.local:8000 (via vllm.ml.svc, localhost:11434, gw.example.internal, nas.home.arpa.); see api.openai.com or the local docs",
+            },
+          }),
+          { status: 404, headers: { "Content-Type": "application/json" } },
+        ),
+    );
+
+    await expect(
+      fetchModels(
+        { baseUrl: "https://gateway.example.com/v1", providerLabel: "Gateway" },
+        internalHostFetch,
+      ),
+    ).rejects.toSatisfy((err: unknown) => {
+      expect(err).toBeInstanceOf(LLMClientError);
+      const msg = (err as LLMClientError).message;
+      for (const host of [
+        "gpu-01",
+        "cluster.local",
+        "vllm.ml.svc",
+        "localhost",
+        "gw.example.internal",
+        "nas.home.arpa",
+      ]) {
+        expect(msg).not.toContain(host);
+      }
+      // Public names and ordinary words are left alone
+      expect(msg).toContain("api.openai.com");
+      expect(msg).toContain("the local docs");
+      return true;
+    });
+  });
+
   it("aborts SSE responses that exceed maxStreamOutputChars", async () => {
     const runawayStream = async function* (): AsyncGenerator<StreamEvent> {
       for (let i = 0; i < 20; i++) {
@@ -835,7 +955,8 @@ describe("API security controls", () => {
     const app = createApp({
       registry: { providers: PROVIDERS },
       streamChatCompletion: quickStream,
-      security: { trustProxy: true },
+      // app.request() has no TCP socket: name the proxy peer explicitly
+      security: { trustProxy: true, socketIp: "127.0.0.1" },
     });
 
     // Scheme downgrade (http Origin to https X-Forwarded-Proto) is rejected
@@ -1000,11 +1121,14 @@ describe("API security controls", () => {
           trustedProxyIps: authDefaultProxyCfg.trustedAuthProxyIps,
           socketIp: "127.0.0.1",
         }),
+        // A peer that cannot be identified is never trusted
+        unknownPeer: isTrustedProxyRequest(c, { trustProxy: true }),
       }),
     );
     expect(await (await lanProxy.request("/")).json()).toEqual({
       lanPeer: false,
       loopbackPeer: true,
+      unknownPeer: false,
     });
 
     const authExplicitProxyCfg = loadServerConfig({
@@ -1015,6 +1139,12 @@ describe("API security controls", () => {
     expect(authExplicitProxyCfg.trustedAuthProxyIps).toEqual(["172.18.0.5/32"]);
     expect(authExplicitProxyCfg.warnings).toEqual([
       expect.stringMatching(/^ALLOWED_HOSTS is not set/),
+    ]);
+
+    // Requiring auth without naming the identity header leaves /api/* open: say so at startup
+    const authRequiredWithoutHeaderCfg = loadServerConfig({ TRUSTED_AUTH_REQUIRED: "true" });
+    expect(authRequiredWithoutHeaderCfg.warnings).toEqual([
+      expect.stringMatching(/^TRUSTED_AUTH_REQUIRED=true has no effect/),
     ]);
   });
 
@@ -1109,7 +1239,8 @@ describe("API security controls", () => {
       streamChatCompletion: quickStream,
       authProvider: authTrusted,
       rateLimiter: customRateLimiter,
-      security: { trustProxy: true },
+      // app.request() has no TCP socket: name the proxy peer explicitly
+      security: { trustProxy: true, socketIp: "127.0.0.1" },
     });
 
     const missingUserRes = await appTrusted.request("/api/translate/stream", {

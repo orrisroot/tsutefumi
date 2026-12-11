@@ -245,12 +245,14 @@ export const api = {
     return requestJson<LLMProvider[]>("/providers");
   },
 
+  /** Lists a provider's models; `refresh` bypasses the server's 5-minute discovery cache. */
   getProviderModels(
     providerId: string,
     signal?: AbortSignal,
+    options?: { refresh?: boolean },
   ): Promise<{ models: ModelInfo[]; warning?: string }> {
     return requestJson<{ models: ModelInfo[]; warning?: string }>(
-      `/providers/${encodeURIComponent(providerId)}/models`,
+      `/providers/${encodeURIComponent(providerId)}/models${options?.refresh ? "?refresh=1" : ""}`,
       signal ? { signal } : undefined,
     );
   },

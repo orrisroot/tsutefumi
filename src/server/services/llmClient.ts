@@ -389,6 +389,31 @@ function collectExactSecretValues(ctx?: ErrorRedactionContext): {
   return { urls, hosts, secrets };
 }
 
+/** Host name suffixes used only inside private networks; never public provider hosts. */
+const INTERNAL_HOST_SUFFIXES = [
+  ".local",
+  ".localdomain",
+  ".internal",
+  ".intranet",
+  ".corp",
+  ".lan",
+  ".home.arpa",
+  ".svc",
+];
+// Maximal runs of host-name characters with an optional port, in linear time: a dot is taken only
+// when a label follows, so a sentence's full stop stays outside the name.
+const HOSTNAME_TOKEN_RE = /[a-z0-9](?:[a-z0-9-]|\.(?=[a-z0-9]))*(?::\d{1,5})?/gi;
+
+function redactInternalHostNames(text: string): string {
+  return text.replace(HOSTNAME_TOKEN_RE, (token) => {
+    const host = token.replace(/:\d{1,5}$/, "").toLowerCase();
+    if (host === "localhost" || INTERNAL_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix))) {
+      return "[REDACTED_HOST]";
+    }
+    return token;
+  });
+}
+
 function sanitizeErrorText(text: string, ctx?: ErrorRedactionContext): string {
   let redacted = text;
   const exact = collectExactSecretValues(ctx);
@@ -417,6 +442,8 @@ function sanitizeErrorText(text: string, ctx?: ErrorRedactionContext): string {
     .replace(/\b(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}\b/gi, (match) =>
       match.includes("::") || match.split(":").length >= 3 ? "[REDACTED_HOST]" : match,
     );
+  // Bare internal host names (no scheme), e.g. "gpu-01.corp.local" in a proxy's error page
+  redacted = redactInternalHostNames(redacted);
   const cleaned = redacted.replace(/\p{Cc}+/gu, " ").trim();
   if (cleaned.length <= MAX_ERROR_MESSAGE_CHARS) {
     return cleaned;
@@ -918,6 +945,9 @@ export async function* streamChatCompletion(
           throw upstreamAbort.signal.reason ?? new Error("Upstream stream aborted");
         }
 
+        // The kept remainder never holds a newline, so only the new text needs scanning: searching
+        // the whole buffer again would make a long line sent in small pieces cost O(n^2).
+        const scanFrom = lineBuffer.length;
         lineBuffer += decoder.decode(value, { stream: true });
         if (lineBuffer.length > MAX_SSE_LINE_BUFFER_CHARS) {
           await reader.cancel().catch(() => {});
@@ -928,7 +958,7 @@ export async function* streamChatCompletion(
           );
         }
         let lineStart = 0;
-        let newlineIdx = lineBuffer.indexOf("\n", lineStart);
+        let newlineIdx = lineBuffer.indexOf("\n", scanFrom);
         while (newlineIdx !== -1) {
           const rawLine = lineBuffer.slice(lineStart, newlineIdx);
           lineStart = newlineIdx + 1;

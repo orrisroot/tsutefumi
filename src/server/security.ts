@@ -246,8 +246,9 @@ export function isTrustedProxyRequest(
 ): boolean {
   if (!options.trustProxy) return false;
   const socketPeer = resolveSocketIp(c, options.socketIp);
-  // In unit tests without a TCP socket, trustProxy=true enables proxy header parsing.
-  if (!socketPeer) return true;
+  // Fail closed: a peer that cannot be identified is never a trusted proxy. Tests without a
+  // TCP socket pass `socketIp` explicitly.
+  if (!socketPeer) return false;
   const allowedProxies =
     options.trustedProxyIps && options.trustedProxyIps.length > 0
       ? options.trustedProxyIps

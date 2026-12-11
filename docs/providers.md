@@ -75,6 +75,11 @@ timeout_seconds)` seconds) and each subsequent stream chunk read
 `min(max(timeout_seconds * 3, 180), 600)` seconds. Model discovery uses the
 smaller of `timeout_seconds` and `30` seconds.
 
+The server keeps each provider's discovered model list for 5 minutes, so page
+loads within that time do not query the provider again. The refresh button next
+to the model selector (`GET /api/providers/:providerId/models?refresh=1`)
+fetches a new list.
+
 ### Rate limits
 
 An upstream `429` pauses requests for the affected model (and the discovery

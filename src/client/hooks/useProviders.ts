@@ -41,74 +41,79 @@ export function useProviders() {
     [providers, selectedProviderId],
   );
 
-  const loadModelsForProvider = useCallback(async (provider: LLMProvider | null) => {
-    const seq = ++modelFetchSeqRef.current;
-    modelAbortRef.current?.abort();
-    modelAbortRef.current = null;
-    setModelNotice(null);
+  const loadModelsForProvider = useCallback(
+    async (provider: LLMProvider | null, options?: { refresh?: boolean }) => {
+      const seq = ++modelFetchSeqRef.current;
+      modelAbortRef.current?.abort();
+      modelAbortRef.current = null;
+      setModelNotice(null);
 
-    if (!provider) {
-      setAvailableModels([]);
-      setSelectedModel("");
-      setLoadingModels(false);
-      return;
-    }
-
-    const saved = loadSelectedModelPreference(provider.id);
-    const staticModels = provider.models || [];
-    setAvailableModels(staticModels);
-
-    const pickModel = (candidates: ModelInfo[]) => {
-      const candidateIds = new Set(candidates.map((m) => m.id));
-      if (saved && candidateIds.has(saved)) {
-        return saved;
-      }
-      if (provider.default_model && candidateIds.has(provider.default_model)) {
-        return provider.default_model;
-      }
-      return candidates[0]?.id || "";
-    };
-
-    setSelectedModel(pickModel(staticModels));
-
-    if (!provider.discover_models) {
-      setLoadingModels(false);
-      return;
-    }
-
-    const controller = new AbortController();
-    modelAbortRef.current = controller;
-    setLoadingModels(true);
-    try {
-      const res = await api.getProviderModels(provider.id, controller.signal);
-      if (seq !== modelFetchSeqRef.current || controller.signal.aborted) return;
-      setAvailableModels(res.models);
-      const chosen = pickModel(res.models);
-      setSelectedModel(chosen);
-      if (chosen) {
-        saveSelectedModelPreference(provider.id, chosen);
-      }
-      if (res.warning) {
-        setModelNotice(res.warning);
-      }
-    } catch (err) {
-      if (
-        seq !== modelFetchSeqRef.current ||
-        controller.signal.aborted ||
-        (err instanceof DOMException && err.name === "AbortError")
-      ) {
+      if (!provider) {
+        setAvailableModels([]);
+        setSelectedModel("");
+        setLoadingModels(false);
         return;
       }
-      setModelNotice(err instanceof Error ? err.message : messagesRef.current.app.modelFetchFailed);
-    } finally {
-      if (seq === modelFetchSeqRef.current) {
-        if (modelAbortRef.current === controller) {
-          modelAbortRef.current = null;
+
+      const saved = loadSelectedModelPreference(provider.id);
+      const staticModels = provider.models || [];
+      setAvailableModels(staticModels);
+
+      const pickModel = (candidates: ModelInfo[]) => {
+        const candidateIds = new Set(candidates.map((m) => m.id));
+        if (saved && candidateIds.has(saved)) {
+          return saved;
         }
+        if (provider.default_model && candidateIds.has(provider.default_model)) {
+          return provider.default_model;
+        }
+        return candidates[0]?.id || "";
+      };
+
+      setSelectedModel(pickModel(staticModels));
+
+      if (!provider.discover_models) {
         setLoadingModels(false);
+        return;
       }
-    }
-  }, []);
+
+      const controller = new AbortController();
+      modelAbortRef.current = controller;
+      setLoadingModels(true);
+      try {
+        const res = await api.getProviderModels(provider.id, controller.signal, options);
+        if (seq !== modelFetchSeqRef.current || controller.signal.aborted) return;
+        setAvailableModels(res.models);
+        const chosen = pickModel(res.models);
+        setSelectedModel(chosen);
+        if (chosen) {
+          saveSelectedModelPreference(provider.id, chosen);
+        }
+        if (res.warning) {
+          setModelNotice(res.warning);
+        }
+      } catch (err) {
+        if (
+          seq !== modelFetchSeqRef.current ||
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          return;
+        }
+        setModelNotice(
+          err instanceof Error ? err.message : messagesRef.current.app.modelFetchFailed,
+        );
+      } finally {
+        if (seq === modelFetchSeqRef.current) {
+          if (modelAbortRef.current === controller) {
+            modelAbortRef.current = null;
+          }
+          setLoadingModels(false);
+        }
+      }
+    },
+    [],
+  );
 
   const loadProviders = useCallback(async () => {
     const list = await api.listProviders();
@@ -174,7 +179,7 @@ export function useProviders() {
   );
 
   const refreshModels = useCallback(() => {
-    void loadModelsForProvider(activeProvider);
+    void loadModelsForProvider(activeProvider, { refresh: true });
   }, [loadModelsForProvider, activeProvider]);
 
   return {

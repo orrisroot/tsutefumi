@@ -150,6 +150,16 @@ describe("Backend-managed provider API", () => {
       apiKey: "sk-super-secret-backend-only",
     });
 
+    // Page loads within the cache TTL reuse the discovered list without contacting the provider
+    const resCached = await app.request("/api/providers/local-lm/models");
+    expect(await resCached.json()).toEqual(discJson);
+    expect(mockFetchModels).toHaveBeenCalledTimes(1);
+
+    // The model picker's refresh button asks for a fresh list
+    const resRefreshed = await app.request("/api/providers/local-lm/models?refresh=1");
+    expect(await resRefreshed.json()).toEqual(discJson);
+    expect(mockFetchModels).toHaveBeenCalledTimes(2);
+
     const resUnknown = await app.request("/api/providers/unknown/models");
     expect(resUnknown.status).toBe(404);
   });

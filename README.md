@@ -192,7 +192,7 @@ All API endpoints are mounted under `/api` (or `<BASE_PATH>/api`). Unmatched pat
 | `GET /api/metrics`                      | In-memory telemetry in JSON or Prometheus (`?format=prometheus`) format when `METRICS_ENABLED=true`                                       |
 | `GET /api/meta`                         | Supported languages, tone presets, and default English Q&A suggestions                                                                    |
 | `GET /api/providers`                    | Public provider metadata (display names and opaque model IDs)                                                                             |
-| `GET /api/providers/:providerId/models` | Configured and/or upstream-discovered models for a provider                                                                               |
+| `GET /api/providers/:providerId/models` | Configured and/or upstream-discovered models for a provider (discovery cached 5 min; `?refresh=1` refetches)                              |
 | `POST /api/translate/stream`            | Server-Sent Events (`text/event-stream`) streaming translation endpoint                                                                   |
 | `POST /api/qa/stream`                   | Server-Sent Events (`text/event-stream`) scoped follow-up Q&A endpoint (accepts optional `ui_lang`)                                       |
 | `POST /api/format/stream`               | Server-Sent Events (`text/event-stream`) AI Markdown formatting endpoint (`document`, `summary_bullets`, `bilingual`, `notes`, `ui_lang`) |
