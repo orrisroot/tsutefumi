@@ -440,7 +440,7 @@ describe("document translation cancellation", () => {
       translateChunk: async () => {
         attempts += 1;
         if (attempts === 1) {
-          throw new ApiError("Rate limit exceeded", 429, 0);
+          throw new ApiError("Rate limit exceeded", { status: 429, retryAfterSeconds: 0 });
         }
         return "こんにちは世界。";
       },

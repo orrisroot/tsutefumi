@@ -713,6 +713,7 @@ export function usePersonalization({
         signal: controller.signal,
         onProgress: ({ reasoning }) => setExtractReasoning(reasoning),
         fallbackMessage: messagesRef.current.personalization.extractErrorFallback,
+        errorMessages: messagesRef.current.apiErrors,
       });
 
       if (outcome.status === "done") {
@@ -791,6 +792,7 @@ export function usePersonalization({
         signal: controller.signal,
         onProgress: ({ reasoning }) => setConsolidateReasoning(reasoning),
         fallbackMessage: messagesRef.current.personalization.consolidateErrorFallback,
+        errorMessages: messagesRef.current.apiErrors,
       });
 
       if (outcome.status === "done") {

@@ -225,6 +225,7 @@ describe("api streaming idle timeout", () => {
     ).rejects.toSatisfy((err: unknown) => {
       expect(err).toBeInstanceOf(ApiError);
       expect((err as ApiError).status).toBe(504);
+      expect((err as ApiError).code).toBe("stream_timeout");
       expect((err as ApiError).message).toContain("timed out");
       return true;
     });
@@ -284,11 +285,51 @@ describe("api streaming idle timeout", () => {
     ).rejects.toSatisfy((err: unknown) => {
       expect(err).toBeInstanceOf(ApiError);
       expect((err as ApiError).status).toBe(502);
+      expect((err as ApiError).code).toBe("stream_incomplete");
       expect((err as ApiError).message).toContain("ended before it was complete");
       return true;
     });
     // The partial content is still delivered; the caller learns it is incomplete.
     expect(types).toEqual(["content"]);
+  });
+
+  it("keeps the code, status and wait of an HTTP error response", async () => {
+    globalThis.fetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            detail: 'Provider "X" is temporarily rate-limited.',
+            code: "provider_rate_limited",
+          }),
+          { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "12" } },
+        ),
+    ) as typeof fetch;
+    await expect(api.streamTranslate(TRANSLATE_PAYLOAD, () => {})).rejects.toSatisfy(
+      (err: unknown) => {
+        expect(err).toBeInstanceOf(ApiError);
+        expect(err).toMatchObject({
+          status: 429,
+          retryAfterSeconds: 12,
+          code: "provider_rate_limited",
+          message: 'Provider "X" is temporarily rate-limited.',
+        });
+        return true;
+      },
+    );
+
+    // Validation errors list problems per field and carry no code
+    globalThis.fetch = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ source_text: ["is required"] }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" },
+        }),
+    ) as typeof fetch;
+    await expect(api.streamTranslate(TRANSLATE_PAYLOAD, () => {})).rejects.toMatchObject({
+      status: 400,
+      code: undefined,
+      message: "source_text: is required",
+    });
   });
 
   it("accepts streams that end with a done or error event", async () => {

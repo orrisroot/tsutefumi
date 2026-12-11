@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_APP_META } from "../../shared/constants.ts";
 import { api } from "../api/client";
 import { interpolate, useI18n } from "../i18n";
+import { localizeApiError } from "../i18n/apiErrors";
 import type { AppMeta, LLMProvider, ModelInfo } from "../types";
 import {
   loadSelectedModelPreference,
@@ -101,7 +102,9 @@ export function useProviders() {
           return;
         }
         setModelNotice(
-          err instanceof Error ? err.message : messagesRef.current.app.modelFetchFailed,
+          err instanceof Error
+            ? localizeApiError(err, messagesRef.current.apiErrors).message
+            : messagesRef.current.app.modelFetchFailed,
         );
       } finally {
         if (seq === modelFetchSeqRef.current) {
@@ -143,7 +146,9 @@ export function useProviders() {
         if (active) {
           setBackendError(
             err instanceof Error
-              ? interpolate(messagesRef.current.app.backendErrorWithDetail, { detail: err.message })
+              ? interpolate(messagesRef.current.app.backendErrorWithDetail, {
+                  detail: localizeApiError(err, messagesRef.current.apiErrors).message,
+                })
               : messagesRef.current.app.backendErrorFallback,
           );
         }

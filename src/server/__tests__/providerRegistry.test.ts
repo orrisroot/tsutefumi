@@ -6,6 +6,7 @@ import { createLogger } from "../services/logger.ts";
 import {
   clearProviderCache,
   loadProvidersAsync,
+  ProviderResolutionError,
   parseProviderEntries,
   resolveProviderAndModelAsync,
   toPublicMetricsModelName,
@@ -194,6 +195,24 @@ describe("providerRegistry", () => {
     await expect(
       resolveProviderAndModelAsync({ providers: raw }, "always-hidden", "real-other", null),
     ).rejects.toThrow(/not allowed/);
+  });
+
+  it("gives each provider resolution failure a code the client can localize", async () => {
+    const raw = [{ id: "local", name: "Local", base_url: "http://127.0.0.1:1/v1", models: ["m"] }];
+    const codeOf = (promise: Promise<unknown>) =>
+      promise.then(
+        () => null,
+        (err: unknown) => (err instanceof ProviderResolutionError ? err.code : "other"),
+      );
+    expect(await codeOf(resolveProviderAndModelAsync({ providers: raw }, "missing"))).toBe(
+      "provider_not_found",
+    );
+    expect(await codeOf(resolveProviderAndModelAsync({ providers: [] }, null))).toBe(
+      "no_providers",
+    );
+    expect(
+      await codeOf(resolveProviderAndModelAsync({ providers: raw }, "local", "nope", null)),
+    ).toBe("model_not_allowed");
   });
 
   it("supports nested variants with combined display names, inherited settings, and default flag", async () => {

@@ -404,6 +404,7 @@ export function useDocumentTranslation({
               // Only the translation is previewed; reasoning stays hidden in document mode
               onProgress: ({ content }) => onDelta?.(content),
               fallbackMessage: messagesRef.current.document.translateErrorFallback,
+              errorMessages: messagesRef.current.apiErrors,
             });
 
             if (outcome.status === "aborted") {

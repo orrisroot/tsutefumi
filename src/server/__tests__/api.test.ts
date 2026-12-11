@@ -280,6 +280,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     // The in-stream error keeps the status and wait so clients can retry like an HTTP 429
     expect(errorEvent?.status).toBe(429);
     expect(errorEvent?.retry_after_seconds).toBe(30);
+    expect(errorEvent?.code).toBe("provider_rate_limited");
     expect(mockStream).toHaveBeenCalledTimes(1);
 
     const second = await app.request("/api/translate/stream", {
@@ -289,8 +290,9 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     });
     expect(second.status).toBe(429);
     expect(second.headers.get("retry-after")).toBe("30");
-    const secondBody = (await second.json()) as { detail: string };
+    const secondBody = (await second.json()) as { detail: string; code?: string };
     expect(secondBody.detail).toContain("temporarily rate-limited");
+    expect(secondBody.code).toBe("provider_rate_limited");
     expect(mockStream).toHaveBeenCalledTimes(1);
 
     now += 31_000;
@@ -1301,6 +1303,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     expect(raw).toContain('"type":"content"');
     expect(raw).toContain('"type":"error"');
     expect(raw).toContain("server is shutting down");
+    expect(raw).toContain('"code":"server_shutting_down"');
     expect(raw).not.toContain('"type":"done"');
   });
 
@@ -1388,12 +1391,14 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
       });
       expect(lengthEvents.at(-1)?.type).toBe("error");
       expect(String(lengthEvents.at(-1)?.message)).toContain("token limit while reasoning");
+      expect(lengthEvents.at(-1)?.code).toBe("output_token_limit");
 
       const filterEvents = await runQaCase(async function* () {
         yield { kind: "finish", finishReason: "content_filter" };
       });
       expect(filterEvents.at(-1)?.type).toBe("error");
       expect(String(filterEvents.at(-1)?.message)).toContain("content filter");
+      expect(filterEvents.at(-1)?.code).toBe("content_filter");
 
       const reasoningOnlyEvents = await runQaCase(async function* () {
         yield { kind: "reasoning", text: "Finished reasoning without outputting content." };
@@ -1401,6 +1406,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
       });
       expect(reasoningOnlyEvents.at(-1)?.type).toBe("error");
       expect(String(reasoningOnlyEvents.at(-1)?.message)).toContain("only returned reasoning");
+      expect(reasoningOnlyEvents.at(-1)?.code).toBe("reasoning_only");
 
       const trulyEmptyEvents = await runQaCase(async function* () {
         // yields nothing
@@ -1408,6 +1414,7 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
       expect(trulyEmptyEvents.at(-1)).toEqual({
         type: "error",
         message: "The model returned an empty response.",
+        code: "empty_response",
       });
 
       const translateApp = createApp({
@@ -1910,7 +1917,10 @@ describe("Single-server static frontend & SPA fallback", () => {
       }),
     });
     expect(errRes.status).toBe(500);
-    expect(await errRes.json()).toEqual({ detail: "Internal Server Error" });
+    expect(await errRes.json()).toEqual({
+      detail: "Internal Server Error",
+      code: "internal_error",
+    });
   });
 });
 

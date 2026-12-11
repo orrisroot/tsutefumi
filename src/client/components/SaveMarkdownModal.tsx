@@ -230,6 +230,7 @@ export function SaveMarkdownModal({
           setAiMarkdown(content);
         },
         fallbackMessage: s.formatErrorFallback,
+        errorMessages: messages.apiErrors,
       });
 
       if (outcome.status === "done") {
@@ -254,6 +255,7 @@ export function SaveMarkdownModal({
       template,
       hasProvider,
       messages.app.noProvidersTranslateError,
+      messages.apiErrors,
       hasSourceText,
       s.bilingualRequiresSource,
       s.formatErrorFallback,

@@ -163,6 +163,39 @@ export interface TranslateStreamResult {
 }
 
 /**
+ * Why a request or stream failed, for errors the UI explains to the user. The client shows its
+ * own localized text for a code it knows and the English `detail` / `message` otherwise.
+ * Errors users should never meet (auth, origin, method, content type, request validation)
+ * carry no code.
+ */
+export type ApiErrorCode =
+  | "server_shutting_down"
+  | "rate_limited"
+  | "provider_rate_limited"
+  | "too_many_streams"
+  | "request_too_large"
+  | "provider_not_found"
+  | "no_providers"
+  | "model_not_selected"
+  | "model_not_allowed"
+  | "upstream_timeout"
+  | "upstream_unreachable"
+  | "upstream_http"
+  | "upstream_error"
+  | "output_too_long"
+  | "output_token_limit"
+  | "reasoning_only"
+  | "empty_response"
+  | "content_filter"
+  | "internal_error";
+
+/** JSON body of an API error response. */
+export interface ApiErrorBody {
+  detail: string;
+  code?: ApiErrorCode;
+}
+
+/**
  * Final event of a stream that failed. `status` mirrors the HTTP status of the failure when the
  * stream had already started (for example 429 when the provider rate-limited the request), so
  * clients can retry the same way as for an HTTP error response.
@@ -170,6 +203,7 @@ export interface TranslateStreamResult {
 export interface StreamErrorEvent {
   type: "error";
   message: string;
+  code?: ApiErrorCode;
   status?: number;
   retry_after_seconds?: number;
 }

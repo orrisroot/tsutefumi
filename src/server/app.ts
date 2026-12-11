@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { normalizeBasePath } from "./config.ts";
 import { type ApiDeps, createApiRoutes } from "./routes/api.ts";
+import { apiError } from "./routes/apiErrors.ts";
 import { isAllowedHost } from "./security.ts";
 import { createLogger } from "./services/logger.ts";
 import { createStaticSpaHandler } from "./staticFiles.ts";
@@ -47,7 +48,7 @@ export function createApp(options: CreateAppOptions): Hono {
       error: err,
     });
     if (isApiPath(c.req.path)) {
-      return c.json({ detail: "Internal Server Error" }, 500);
+      return c.json(apiError("internal_error", "Internal Server Error"), 500);
     }
     return c.text("Internal Server Error", 500);
   });

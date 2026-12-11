@@ -5,6 +5,7 @@
 import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import type {
+  ApiErrorCode,
   ConsolidatePreferencesStreamEvent,
   ExtractPreferencesStreamEvent,
   FormatStreamEvent,
@@ -38,6 +39,7 @@ import {
 import { estimateTokenCount, type TelemetryCollector } from "../services/telemetry.ts";
 import type { AuthPrincipal, ConcurrencyLimitStore, CooldownStore } from "../stores/interfaces.ts";
 import type { ValidationResult } from "../validation.ts";
+import { apiError, llmErrorCode } from "./apiErrors.ts";
 
 export type ApiBindings = {
   Variables: {
@@ -156,20 +158,28 @@ const EMPTY_RESPONSE_MESSAGES: Record<
   },
 };
 
-function buildEmptyResponseMessage(
+function buildEmptyResponseError(
   kind: EmptyResponseKind,
   finishReason: string | null,
   hasReasoning: boolean,
-): string {
+): { message: string; code: ApiErrorCode } {
   const normalizedReason = (finishReason ?? "").trim().toLowerCase();
   const table = EMPTY_RESPONSE_MESSAGES[kind];
   if (normalizedReason === "length" || normalizedReason === "max_tokens") {
-    return hasReasoning ? table.lengthWithReasoning : table.lengthWithoutReasoning;
+    return {
+      message: hasReasoning ? table.lengthWithReasoning : table.lengthWithoutReasoning,
+      code: "output_token_limit",
+    };
   }
   if (normalizedReason === "content_filter") {
-    return "The response was blocked by the model's content filter.";
+    return {
+      message: "The response was blocked by the model's content filter.",
+      code: "content_filter",
+    };
   }
-  return hasReasoning ? table.reasoningOnly : table.empty;
+  return hasReasoning
+    ? { message: table.reasoningOnly, code: "reasoning_only" }
+    : { message: table.empty, code: "empty_response" };
 }
 
 function estimatePromptTokens(messages: readonly ChatMessage[]): number {
@@ -265,7 +275,10 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
     // Checked again: shutdown may have begun while the body was uploading.
     if (deps.isShuttingDown()) {
       c.header("Retry-After", "5");
-      return c.json({ detail: "Server is shutting down. Please retry shortly." }, 503);
+      return c.json(
+        apiError("server_shutting_down", "Server is shutting down. Please retry shortly."),
+        503,
+      );
     }
 
     const parsedBody = await parseJsonBody(c.req.raw);
@@ -295,10 +308,10 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
       } = await resolveStreamProviderAndModel(selection.providerId, selection.model));
     } catch (err) {
       if (err instanceof ProviderResolutionError) {
-        return c.json({ detail: err.message }, 400);
+        return c.json(apiError(err.code, err.message), 400);
       }
       if (err instanceof LLMClientError) {
-        return c.json({ detail: err.message }, 502);
+        return c.json(apiError(llmErrorCode(err), err.message), 502);
       }
       throw err;
     }
@@ -315,7 +328,10 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
         source: "stream",
       });
       c.header("Retry-After", String(blocked.retryAfterSeconds));
-      return c.json({ detail: buildRateLimitMessage(provider, blocked) }, 429);
+      return c.json(
+        apiError("provider_rate_limited", buildRateLimitMessage(provider, blocked)),
+        429,
+      );
     }
 
     const clientKey = deps.getClientKey(c);
@@ -324,9 +340,10 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
       c.set("concurrencyRejected", true);
       c.header("Retry-After", "5");
       return c.json(
-        {
-          detail: "Too many concurrent streaming requests. Please wait a moment and try again.",
-        },
+        apiError(
+          "too_many_streams",
+          "Too many concurrent streaming requests. Please wait a moment and try again.",
+        ),
         429,
       );
     }
@@ -483,9 +500,12 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
         const finishAborted = async () => {
           recordAborted();
           if (shutdownRequested && !stream.aborted) {
-            await sendEvent({ type: "error", message: SERVER_SHUTDOWN_MESSAGE, status: 503 }).catch(
-              () => {},
-            );
+            await sendEvent({
+              type: "error",
+              message: SERVER_SHUTDOWN_MESSAGE,
+              code: "server_shutting_down",
+              status: 503,
+            }).catch(() => {});
           }
         };
 
@@ -553,6 +573,7 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
                 await sendEvent({
                   type: "error",
                   message: "The model response exceeded the maximum allowed length.",
+                  code: "output_too_long",
                 });
                 return;
               }
@@ -626,11 +647,7 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
             });
             await sendEvent({
               type: "error",
-              message: buildEmptyResponseMessage(
-                spec.emptyKind,
-                finishReason,
-                Boolean(reasoningText),
-              ),
+              ...buildEmptyResponseError(spec.emptyKind, finishReason, Boolean(reasoningText)),
             });
             return;
           }
@@ -764,10 +781,11 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
                 ? {
                     type: "error",
                     message,
+                    code: "provider_rate_limited",
                     status: 429,
                     ...(retryAfterSeconds ? { retry_after_seconds: retryAfterSeconds } : {}),
                   }
-                : { type: "error", message },
+                : { type: "error", message, code: llmErrorCode(err) },
             );
           } else {
             deps.logger.error("llm.stream.error", {
@@ -782,6 +800,7 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
             await sendEvent({
               type: "error",
               message: spec.unexpectedErrorMessage,
+              code: "internal_error",
             });
           }
         } finally {

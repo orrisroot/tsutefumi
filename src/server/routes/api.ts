@@ -75,6 +75,7 @@ import {
   validateQaRequest,
   validateTranslateRequest,
 } from "../validation.ts";
+import { apiError, llmErrorCode } from "./apiErrors.ts";
 import {
   type ApiBindings,
   type ApiContext,
@@ -287,7 +288,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
 
   const enforceBodyLimit = bodyLimit({
     maxSize: maxBodyBytes,
-    onError: (c) => c.json({ detail: "Request body is too large." }, 413),
+    onError: (c) => c.json(apiError("request_too_large", "Request body is too large."), 413),
   });
 
   const enforcePostGuards: MiddlewareHandler<ApiBindings> = async (c, next) => {
@@ -323,7 +324,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
     if (!result.allowed) {
       c.set("rateLimited", true);
       c.header("Retry-After", String(result.retryAfterSeconds));
-      return c.json({ detail: "Rate limit exceeded. Please try again later." }, 429);
+      return c.json(apiError("rate_limited", "Rate limit exceeded. Please try again later."), 429);
     }
     return null;
   };
@@ -334,7 +335,10 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
   const admitStreamRequest: MiddlewareHandler<ApiBindings> = async (c, next) => {
     if (isShuttingDown()) {
       c.header("Retry-After", "5");
-      return c.json({ detail: "Server is shutting down. Please retry shortly." }, 503);
+      return c.json(
+        apiError("server_shutting_down", "Server is shutting down. Please retry shortly."),
+        503,
+      );
     }
     const limited = await checkRateLimit(c);
     if (limited) return limited;
@@ -444,11 +448,17 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
 
     const providerId = c.req.param("providerId");
     if (!providerId.trim()) {
-      return c.json({ detail: "The specified LLM provider was not found." }, 404);
+      return c.json(
+        apiError("provider_not_found", "The specified LLM provider was not found."),
+        404,
+      );
     }
     const provider = await getProviderAsync(registryOpts, providerId);
     if (!provider) {
-      return c.json({ detail: "The specified LLM provider was not found." }, 404);
+      return c.json(
+        apiError("provider_not_found", "The specified LLM provider was not found."),
+        404,
+      );
     }
 
     const staticModels: ModelInfo[] = provider.modelVariants.map((variant) => ({
@@ -466,7 +476,10 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
         return c.json({ models: staticModels, warning: buildRateLimitMessage(provider, blocked) });
       }
       c.header("Retry-After", String(blocked.retryAfterSeconds));
-      return c.json({ detail: buildRateLimitMessage(provider, blocked) }, 429);
+      return c.json(
+        apiError("provider_rate_limited", buildRateLimitMessage(provider, blocked)),
+        429,
+      );
     }
 
     let discovered: ModelInfo[];
@@ -487,9 +500,12 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
         if (staticModels.length > 0) {
           return c.json({ models: staticModels, warning: message });
         }
-        return c.json({ detail: message }, 502);
+        return c.json(apiError(llmErrorCode(err), message), 502);
       }
-      return c.json({ detail: "An unexpected error occurred while fetching models." }, 502);
+      return c.json(
+        apiError("internal_error", "An unexpected error occurred while fetching models."),
+        502,
+      );
     }
 
     const configuredRealModels = new Set(

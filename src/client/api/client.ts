@@ -1,4 +1,5 @@
 import type {
+  ApiErrorCode,
   AppMeta,
   ConsolidatePreferencesStreamEvent,
   ConsolidatePreferencesStreamRequest,
@@ -33,26 +34,45 @@ export function resolveApiBase(
 
 const API_BASE = resolveApiBase();
 
-export class ApiError extends Error {
-  status: number;
+/** Why the client itself could not finish a stream. */
+export type ClientErrorCode = "stream_timeout" | "stream_incomplete" | "stream_unreadable";
+
+/** Every code an ApiError can carry, from the server or from the client. */
+export type ErrorCode = ApiErrorCode | ClientErrorCode;
+
+export interface ApiErrorInit {
+  status?: number;
   retryAfterSeconds?: number;
-  constructor(message: string, status: number, retryAfterSeconds?: number) {
+  code?: string;
+}
+
+/** A failure reported by the API: an HTTP error response or a stream's error event. */
+export class ApiError extends Error {
+  /** HTTP status; absent for a stream error event that carried none. */
+  readonly status: number | undefined;
+  readonly retryAfterSeconds: number | undefined;
+  /** An {@link ErrorCode}, kept as a plain string so codes from a newer server pass through. */
+  readonly code: string | undefined;
+  constructor(message: string, { status, retryAfterSeconds, code }: ApiErrorInit = {}) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.retryAfterSeconds = retryAfterSeconds;
+    this.code = code;
   }
 }
 
 /**
- * Turn a stream's error event into an exception. An event carrying a status (such as 429 for a
- * provider rate limit hit after the stream started) becomes an ApiError, so callers can retry it
- * exactly like the HTTP error response of a stream that never started.
+ * Turn a stream's error event into an exception. The status (such as 429 for a provider rate
+ * limit hit after the stream started) lets callers retry exactly like the HTTP error response of
+ * a stream that never started; the code lets the UI explain the failure in the user's language.
  */
-export function streamErrorToException(event: StreamErrorEvent): Error {
-  return typeof event.status === "number"
-    ? new ApiError(event.message, event.status, event.retry_after_seconds)
-    : new Error(event.message);
+export function streamErrorToException(event: StreamErrorEvent): ApiError {
+  return new ApiError(event.message, {
+    status: event.status,
+    retryAfterSeconds: event.retry_after_seconds,
+    code: event.code,
+  });
 }
 
 function parseRetryAfterSeconds(res: Response): number | undefined {
@@ -65,27 +85,37 @@ function parseRetryAfterSeconds(res: Response): number | undefined {
   return undefined;
 }
 
-async function parseErrorMessage(res: Response): Promise<string> {
-  try {
-    const data = await res.json();
-    if (typeof data === "string") return data;
-    if (data?.detail) return String(data.detail);
-    if (data?.message) return String(data.message);
-    if (typeof data === "object" && data !== null) {
-      const parts: string[] = [];
-      for (const [key, val] of Object.entries(data)) {
-        if (Array.isArray(val)) {
-          parts.push(`${key}: ${val.join(", ")}`);
-        } else if (typeof val === "string") {
-          parts.push(val);
-        }
-      }
-      if (parts.length > 0) return parts.join(" / ");
+function parseErrorBody(data: unknown): { message: string; code?: string } | null {
+  if (typeof data === "string") return { message: data };
+  if (typeof data !== "object" || data === null) return null;
+  const body = data as Record<string, unknown>;
+  const code = typeof body.code === "string" ? body.code : undefined;
+  if (body.detail) return { message: String(body.detail), code };
+  if (body.message) return { message: String(body.message), code };
+  // Request validation errors: a list of problems per field
+  const parts: string[] = [];
+  for (const [key, val] of Object.entries(body)) {
+    if (Array.isArray(val)) {
+      parts.push(`${key}: ${val.join(", ")}`);
+    } else if (typeof val === "string") {
+      parts.push(val);
     }
+  }
+  return parts.length > 0 ? { message: parts.join(" / ") } : null;
+}
+
+async function errorFromResponse(res: Response): Promise<ApiError> {
+  let parsed: { message: string; code?: string } | null = null;
+  try {
+    parsed = parseErrorBody(await res.json());
   } catch {
     // ignore JSON parse failure
   }
-  return `Request failed (HTTP ${res.status})`;
+  return new ApiError(parsed?.message ?? `Request failed (HTTP ${res.status})`, {
+    status: res.status,
+    retryAfterSeconds: parseRetryAfterSeconds(res),
+    code: parsed?.code,
+  });
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -104,7 +134,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   });
 
   if (!res.ok) {
-    throw new ApiError(await parseErrorMessage(res), res.status, parseRetryAfterSeconds(res));
+    throw await errorFromResponse(res);
   }
   if (res.status === 204) {
     return undefined as T;
@@ -113,6 +143,13 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 120_000;
+
+function streamTimeoutError(): ApiError {
+  return new ApiError("Stream timed out while waiting for server response.", {
+    status: 504,
+    code: "stream_timeout",
+  });
+}
 
 /** Every server stream ends with one of these; without one, the response was cut off. */
 const TERMINAL_STREAM_EVENT_TYPES: ReadonlySet<string> = new Set(["done", "error"]);
@@ -172,11 +209,14 @@ async function streamPost<TEvent extends { type: string }>(
     resetIdleTimer();
 
     if (!res.ok) {
-      throw new ApiError(await parseErrorMessage(res), res.status, parseRetryAfterSeconds(res));
+      throw await errorFromResponse(res);
     }
 
     if (!res.body) {
-      throw new ApiError("Unable to read streaming response.", 500);
+      throw new ApiError("Unable to read streaming response.", {
+        status: 500,
+        code: "stream_unreadable",
+      });
     }
 
     const reader = res.body.getReader();
@@ -194,7 +234,7 @@ async function streamPost<TEvent extends { type: string }>(
         resetIdleTimer();
         const { value, done } = await reader.read();
         if (timedOut) {
-          throw new ApiError("Stream timed out while waiting for server response.", 504);
+          throw streamTimeoutError();
         }
         if (done || signal?.aborted) break;
         const chunk = decoder.decode(value, { stream: true });
@@ -218,7 +258,10 @@ async function streamPost<TEvent extends { type: string }>(
       if (!terminated) {
         // Server stopped, a proxy timed out, or the connection dropped mid-answer:
         // never let callers treat the partial text as a finished result.
-        throw new ApiError("The response ended before it was complete. Please try again.", 502);
+        throw new ApiError("The response ended before it was complete. Please try again.", {
+          status: 502,
+          code: "stream_incomplete",
+        });
       }
     } finally {
       activeReader = null;
@@ -226,7 +269,7 @@ async function streamPost<TEvent extends { type: string }>(
     }
   } catch (err) {
     if (timedOut) {
-      throw new ApiError("Stream timed out while waiting for server response.", 504);
+      throw streamTimeoutError();
     }
     throw err;
   } finally {

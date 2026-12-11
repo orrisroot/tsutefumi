@@ -231,6 +231,7 @@ export function useTextTranslation({
           onSetTranslatedText(content);
         },
         fallbackMessage: messagesRef.current.app.translateErrorFallback,
+        errorMessages: messagesRef.current.apiErrors,
       });
 
       try {

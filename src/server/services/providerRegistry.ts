@@ -10,7 +10,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { MAX_MODEL_NAME_CHARS } from "../../shared/constants.ts";
-import type { LLMProvider } from "../../shared/types.ts";
+import type { ApiErrorCode, LLMProvider } from "../../shared/types.ts";
 import type { StructuredLogger } from "./logger.ts";
 import { DEFAULT_MAX_COOLDOWN_SECONDS } from "./providerRateLimitGuard.ts";
 
@@ -81,9 +81,11 @@ export interface ResolvedProviderModel {
 }
 
 export class ProviderResolutionError extends Error {
-  constructor(message: string) {
+  readonly code: ApiErrorCode;
+  constructor(message: string, code: ApiErrorCode) {
     super(message);
     this.name = "ProviderResolutionError";
+    this.code = code;
   }
 }
 
@@ -973,10 +975,14 @@ export async function requireProviderAsync(
   const provider = await getProviderAsync(options, pid);
   if (provider) return provider;
   if (pid) {
-    throw new ProviderResolutionError("The specified LLM provider was not found.");
+    throw new ProviderResolutionError(
+      "The specified LLM provider was not found.",
+      "provider_not_found",
+    );
   }
   throw new ProviderResolutionError(
     "No LLM providers are configured on the backend. Please ask an administrator to check providers.json.",
+    "no_providers",
   );
 }
 
@@ -1018,10 +1024,12 @@ export function resolveModelForProvider(
     if (!requested) {
       throw new ProviderResolutionError(
         `No model is selected for provider "${provider.name}". Please select a model from the header.`,
+        "model_not_selected",
       );
     }
     throw new ProviderResolutionError(
       `Model "${requested}" is not allowed for provider "${provider.name}".`,
+      "model_not_allowed",
     );
   }
 

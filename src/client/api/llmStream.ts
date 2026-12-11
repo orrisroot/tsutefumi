@@ -1,3 +1,4 @@
+import { type ApiErrorMessages, localizeApiError } from "../i18n/apiErrors";
 import type { StreamErrorEvent } from "../types";
 import { createRafBatcher } from "../utils/rafBatch";
 import {
@@ -30,6 +31,8 @@ export interface RunLlmStreamOptions<R> {
   onStart?: (event: { provider_id: string; provider_name: string; model: string }) => void;
   /** Message for a failure that is not an Error object. */
   fallbackMessage: string;
+  /** Texts for API error codes, so failures reach the user in their language. */
+  errorMessages: ApiErrorMessages;
 }
 
 /** Whether `err` comes from cancelling a request (or `signal` was aborted meanwhile). */
@@ -41,8 +44,9 @@ export function isAbortError(err: unknown, signal?: AbortSignal): boolean {
  * Runs one LLM stream request and reports how it ended, so callers only handle the result.
  * Deltas are accumulated (reasoning, content, and content promoted to reasoning) and passed to
  * `onProgress` once per frame; an error event or a thrown error becomes an `error` outcome (an
- * ApiError when it carries a status, so rate limits can be retried); an abort at any point,
- * even after the done event, is `aborted`. Never throws.
+ * ApiError keeps its status, so rate limits can be retried, and gets a localized message when
+ * its code is known); an abort at any point, even after the done event, is `aborted`.
+ * Never throws.
  */
 export async function runLlmStream<R>({
   request,
@@ -50,6 +54,7 @@ export async function runLlmStream<R>({
   onProgress,
   onStart,
   fallbackMessage,
+  errorMessages,
 }: RunLlmStreamOptions<R>): Promise<LlmStreamOutcome<R>> {
   const accumulator = createStreamAccumulator();
   const batcher = createRafBatcher<StreamAccumulatorState>((progress) => {
@@ -78,7 +83,10 @@ export async function runLlmStream<R>({
         case "error":
           // Show what had arrived before the failure
           batcher.flush();
-          ending = { status: "error", error: streamErrorToException(event) };
+          ending = {
+            status: "error",
+            error: localizeApiError(streamErrorToException(event), errorMessages),
+          };
           break;
       }
     }, signal);
@@ -86,7 +94,8 @@ export async function runLlmStream<R>({
     if (isAbortError(err, signal)) return { status: "aborted" };
     return {
       status: "error",
-      error: err instanceof Error ? err : new Error(fallbackMessage),
+      error:
+        err instanceof Error ? localizeApiError(err, errorMessages) : new Error(fallbackMessage),
     };
   } finally {
     batcher.cancel();

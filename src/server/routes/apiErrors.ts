@@ -1,0 +1,22 @@
+/** Error bodies and codes the client turns into localized messages. */
+
+import type { ApiErrorBody, ApiErrorCode } from "../../shared/types.ts";
+import type { LLMClientError } from "../services/llmClient.ts";
+
+export function apiError(code: ApiErrorCode, detail: string): ApiErrorBody {
+  return { detail, code };
+}
+
+/** What a failed provider call means to the user; the English message keeps the details. */
+export function llmErrorCode(err: LLMClientError): ApiErrorCode {
+  switch (err.errorKind) {
+    case "timeout":
+      return "upstream_timeout";
+    case "connect":
+      return "upstream_unreachable";
+    case "upstream_http":
+      return err.statusCode === 429 ? "provider_rate_limited" : "upstream_http";
+    default:
+      return "upstream_error";
+  }
+}

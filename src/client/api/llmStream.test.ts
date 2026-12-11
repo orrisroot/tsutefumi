@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { LOCALE_MESSAGES } from "../i18n";
 import { ApiError } from "./client";
 import {
   isAbortError,
@@ -9,6 +10,8 @@ import {
 } from "./llmStream";
 
 type Result = { text: string };
+
+const errorMessages = LOCALE_MESSAGES.en.apiErrors;
 type Emit = (event: LlmStreamEvent<Result>) => void;
 
 /** Lets the frame batcher (a 16ms timer without requestAnimationFrame) deliver progress. */
@@ -39,6 +42,7 @@ describe("runLlmStream", () => {
       onStart: (event) => starts.push(event.model),
       onProgress: (p) => progress.push(p),
       fallbackMessage: "fallback",
+      errorMessages,
     });
     expect(outcome).toEqual({ status: "done", result: { text: "Hello" } });
     expect(starts).toEqual(["m"]);
@@ -60,6 +64,7 @@ describe("runLlmStream", () => {
       },
       onProgress: (p) => progress.push(p.content),
       fallbackMessage: "fallback",
+      errorMessages,
     });
     expect(outcome.status).toBe("error");
     const error = outcome.status === "error" ? outcome.error : null;
@@ -72,9 +77,10 @@ describe("runLlmStream", () => {
   it("reports failed requests as errors, with the fallback for non-Error values", async () => {
     const thrown = await runLlmStream<Result>({
       request: async () => {
-        throw new ApiError("Request body is too large.", 413);
+        throw new ApiError("Request body is too large.", { status: 413 });
       },
       fallbackMessage: "fallback",
+      errorMessages,
     });
     expect(thrown).toMatchObject({ status: "error", error: { status: 413 } });
 
@@ -83,12 +89,80 @@ describe("runLlmStream", () => {
         throw "not an error";
       },
       fallbackMessage: "fallback",
+      errorMessages,
     });
     expect(odd.status === "error" && odd.error.message).toBe("fallback");
 
     // A stream that ends without done or error (streamPost normally rejects these itself)
-    const silent = await runLlmStream<Result>({ request: async () => {}, fallbackMessage: "cut" });
+    const silent = await runLlmStream<Result>({
+      request: async () => {},
+      fallbackMessage: "cut",
+      errorMessages,
+    });
     expect(silent.status === "error" && silent.error.message).toBe("cut");
+  });
+
+  it("puts coded failures into the user's language and keeps the rest as sent", async () => {
+    const fail = (event: Extract<LlmStreamEvent<Result>, { type: "error" }>, locale: "en" | "ja") =>
+      runLlmStream<Result>({
+        request: async (emit: Emit) => emit(event),
+        fallbackMessage: "fallback",
+        errorMessages: LOCALE_MESSAGES[locale].apiErrors,
+      }).then((outcome) => (outcome.status === "error" ? outcome.error : null));
+
+    const limited = await fail(
+      {
+        type: "error",
+        message: 'Provider "X" is temporarily rate-limited.',
+        code: "provider_rate_limited",
+        status: 429,
+        retry_after_seconds: 7,
+      },
+      "ja",
+    );
+    // Still retryable: only the text changes
+    expect(limited).toBeInstanceOf(ApiError);
+    expect(limited).toMatchObject({ status: 429, retryAfterSeconds: 7 });
+    expect(limited?.message).toBe(
+      "AI プロバイダーが一時的に利用制限中です。7 秒後にもう一度お試しください。",
+    );
+
+    const noWait = await fail(
+      { type: "error", message: "limited", code: "provider_rate_limited" },
+      "en",
+    );
+    expect(noWait?.message).toBe(
+      "The AI provider is temporarily rate-limited. Please try again shortly.",
+    );
+
+    const http = await fail(
+      { type: "error", message: 'Error from "X" (500): boom', code: "upstream_http" },
+      "en",
+    );
+    expect(http?.message).toBe(
+      'The AI provider returned an error. Details: Error from "X" (500): boom',
+    );
+
+    // A code this client does not know, from a newer server
+    const future = await fail(
+      { type: "error", message: "Something new.", code: "future_code" as never },
+      "ja",
+    );
+    expect(future?.message).toBe("Something new.");
+
+    const cutOff = await runLlmStream<Result>({
+      request: async () => {
+        throw new ApiError("The response ended before it was complete.", {
+          status: 502,
+          code: "stream_incomplete",
+        });
+      },
+      fallbackMessage: "fallback",
+      errorMessages: LOCALE_MESSAGES.ja.apiErrors,
+    });
+    expect(cutOff.status === "error" && cutOff.error.message).toBe(
+      "応答が途中で終わりました。もう一度お試しください。",
+    );
   });
 
   it("reports an abort at any point as aborted and stops progress", async () => {
@@ -103,6 +177,7 @@ describe("runLlmStream", () => {
       signal: controller.signal,
       onProgress: (p) => progress.push(p.content),
       fallbackMessage: "fallback",
+      errorMessages,
     });
     expect(afterDone).toEqual({ status: "aborted" });
 
@@ -117,6 +192,7 @@ describe("runLlmStream", () => {
       signal: midway.signal,
       onProgress: (p) => progress.push(p.content),
       fallbackMessage: "fallback",
+      errorMessages,
     });
     expect(rejected).toEqual({ status: "aborted" });
     expect(progress).toEqual([]);

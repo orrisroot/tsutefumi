@@ -110,6 +110,7 @@ export function useBackTranslation({
           setBackTranslatedText(content);
         },
         fallbackMessage: messagesRef.current.workspace.backTranslateErrorFallback,
+        errorMessages: messagesRef.current.apiErrors,
       });
 
       if (outcome.status === "done") {

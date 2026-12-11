@@ -801,6 +801,7 @@ describe("API security controls", () => {
     expect(res.status).toBe(200);
     const body = await res.text();
     expect(body).toContain("exceeded the maximum allowed length");
+    expect(body).toContain('"code":"output_too_long"');
     expect(body).not.toContain('"type":"done"');
   });
 

@@ -198,6 +198,7 @@ export function useQaChat({
           setQaStreamingAnswer(content);
         },
         fallbackMessage: messagesRef.current.app.qaErrorFallback,
+        errorMessages: messagesRef.current.apiErrors,
       });
 
       try {
