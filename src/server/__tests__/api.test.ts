@@ -8,11 +8,11 @@ import { StreamConcurrencyLimiter } from "../security.ts";
 import {
   type FetchModelsParams,
   fetchModels,
-  LLMClientError,
   type StreamChatCompletionParams,
   type StreamEvent,
   streamChatCompletion,
 } from "../services/llmClient.ts";
+import { LLMClientError } from "../services/llmErrors.ts";
 import { ProviderRateLimitGuard } from "../services/providerRateLimitGuard.ts";
 import { parseProviderEntries, toPublicModelId } from "../services/providerRegistry.ts";
 

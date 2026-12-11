@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { apiError, llmErrorCode } from "../routes/apiErrors.ts";
-import { LLMClientError } from "../services/llmClient.ts";
+import { LLMClientError } from "../services/llmErrors.ts";
 
 describe("apiErrors", () => {
   it("builds error bodies that keep the English detail next to the code", () => {

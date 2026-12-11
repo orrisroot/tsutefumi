@@ -12,12 +12,8 @@ import type {
   QAStreamEvent,
   TranslateStreamEvent,
 } from "../../shared/types.ts";
-import {
-  LLMClientError,
-  type StreamChatCompletionParams,
-  type StreamEvent,
-  type TokenUsage,
-} from "../services/llmClient.ts";
+import type { StreamChatCompletionParams, StreamEvent, TokenUsage } from "../services/llmClient.ts";
+import { LLMClientError } from "../services/llmErrors.ts";
 import type { LogFields, StructuredLogger } from "../services/logger.ts";
 import {
   buildRateLimitMessage,

@@ -30,10 +30,10 @@ import {
   fetchModels as defaultFetchModels,
   streamChatCompletion as defaultStreamChatCompletion,
   type FetchModelsParams,
-  LLMClientError,
   type StreamChatCompletionParams,
   type StreamEvent,
 } from "../services/llmClient.ts";
+import { LLMClientError } from "../services/llmErrors.ts";
 import { createLogger, type StructuredLogger } from "../services/logger.ts";
 import {
   buildRateLimitMessage,

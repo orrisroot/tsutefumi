@@ -7,12 +7,8 @@ import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../app.ts";
 import { loadServerConfig } from "../config.ts";
 import { isTrustedProxyRequest, normalizeIpForRateLimit } from "../security.ts";
-import {
-  fetchModels,
-  LLMClientError,
-  type StreamEvent,
-  streamChatCompletion,
-} from "../services/llmClient.ts";
+import { fetchModels, type StreamEvent, streamChatCompletion } from "../services/llmClient.ts";
+import { LLMClientError } from "../services/llmErrors.ts";
 import { createProxyHeaderAuthProvider, type RateLimitStore } from "../stores/interfaces.ts";
 
 const PROVIDERS = [

@@ -2,10 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../app.ts";
 import {
   extractTokenUsage,
-  LLMClientError,
   type StreamEvent,
   streamChatCompletion,
 } from "../services/llmClient.ts";
+import { LLMClientError } from "../services/llmErrors.ts";
 import { createLogger } from "../services/logger.ts";
 import { estimateTokenCount, TelemetryCollector } from "../services/telemetry.ts";
 

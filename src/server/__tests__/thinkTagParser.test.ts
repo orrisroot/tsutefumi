@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ThinkTagStreamParser } from "../services/llmClient.ts";
+import { ThinkTagStreamParser } from "../services/thinkTagParser.ts";
 
 describe("ThinkTagStreamParser", () => {
   it("splits standard think tags across chunk boundaries", () => {

@@ -1,7 +1,7 @@
 /** Error bodies and codes the client turns into localized messages. */
 
 import type { ApiErrorBody, ApiErrorCode } from "../../shared/types.ts";
-import type { LLMClientError } from "../services/llmClient.ts";
+import type { LLMClientError } from "../services/llmErrors.ts";
 
 export function apiError(code: ApiErrorCode, detail: string): ApiErrorBody {
   return { detail, code };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseRetryAfterSeconds } from "../services/llmClient.ts";
+import { parseRetryAfterSeconds } from "../services/llmErrors.ts";
 import { ProviderRateLimitGuard } from "../services/providerRateLimitGuard.ts";
 import type { ProviderConfig } from "../services/providerRegistry.ts";
 
