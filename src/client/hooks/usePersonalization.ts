@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_PROFILE_ID, MAX_PERSONALIZATION_IMPORT_BYTES } from "../../shared/constants.ts";
 import { useI18n } from "../i18n";
+import type { ImportBundleResult } from "../storage/personalizationImport";
 import {
   type CreateGlossaryEntryInput,
   type CreatePreferenceRuleInput,
-  type ImportBundleResult,
   personalizationStore,
   type UpsertGlossaryEntryInput,
   type UpsertPreferenceRuleInput,

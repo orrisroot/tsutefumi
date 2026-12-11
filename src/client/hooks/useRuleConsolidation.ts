@@ -5,11 +5,11 @@ import {
 } from "../../shared/constants.ts";
 import { api } from "../api/client";
 import { useI18n } from "../i18n";
-import {
-  type ApplyConsolidationGroupInput,
-  type ConsolidatePreferenceRulesResult,
-  personalizationStore,
-} from "../storage/personalizationStore";
+import type {
+  ApplyConsolidationGroupInput,
+  ConsolidatePreferenceRulesResult,
+} from "../storage/personalizationConsolidation";
+import { personalizationStore } from "../storage/personalizationStore";
 import type {
   ConsolidatedRuleGroup,
   ConsolidatePreferencesStreamResult,
