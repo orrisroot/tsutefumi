@@ -13,13 +13,13 @@ import { useDocumentTranslation } from "./hooks/useDocumentTranslation";
 import { useHistoryManager } from "./hooks/useHistoryManager";
 import { usePersonalization } from "./hooks/usePersonalization";
 import { usePersonalizationModalState } from "./hooks/usePersonalizationModalState";
+import { usePrivateMode } from "./hooks/usePrivateMode";
 import { useProviders } from "./hooks/useProviders";
 import { useQaAutoSuggest } from "./hooks/useQaAutoSuggest";
 import { useQaChat } from "./hooks/useQaChat";
 import { useTextTranslation } from "./hooks/useTextTranslation";
 import { useWorkspaceActions } from "./hooks/useWorkspaceActions";
 import { useI18n } from "./i18n";
-import { documentCheckpointStore } from "./storage/documentCheckpointStore";
 import { isPrivateContext, isPrivateHistoryId } from "./storage/historyStore";
 import type {
   ExtractedRuleCandidate,
@@ -36,16 +36,13 @@ import {
 } from "./utils/personalizationPrompt";
 import {
   loadCustomInstructionPreference,
-  loadPrivateModePreference,
   loadSidebarOpenPreference,
   loadSourceLangPreference,
   loadTargetLangPreference,
   loadThemePreference,
   loadTonePreference,
   loadWorkspaceModePreference,
-  STORAGE_KEYS,
   saveCustomInstructionPreference,
-  savePrivateModePreference,
   saveSidebarOpenPreference,
   saveSourceLangPreference,
   saveTargetLangPreference,
@@ -78,9 +75,7 @@ export function App() {
   // App theme, privacy & layout
   const [darkMode, setDarkMode] = useState<boolean>(() => loadThemePreference());
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => loadSidebarOpenPreference());
-  const [privateMode, setPrivateMode] = useState<boolean>(() => loadPrivateModePreference());
-  const privateModeRef = useRef(privateMode);
-  privateModeRef.current = privateMode;
+  const { privateMode, isPrivateNow, togglePrivateMode } = usePrivateMode();
 
   // Providers & backend metadata
   const {
@@ -182,25 +177,6 @@ export function App() {
   }, [sidebarOpen]);
 
   useEffect(() => {
-    savePrivateModePreference(privateMode);
-    if (privateMode) {
-      documentCheckpointStore.clearAll();
-    }
-  }, [privateMode]);
-
-  // Private mode is one setting for the whole browser: follow changes made in other tabs, so a
-  // tab left open does not keep saving history after private mode was turned on elsewhere.
-  useEffect(() => {
-    const handleStorage = (event: StorageEvent) => {
-      if (event.key === STORAGE_KEYS.privateMode || event.key === null) {
-        setPrivateMode(loadPrivateModePreference());
-      }
-    };
-    window.addEventListener("storage", handleStorage);
-    return () => window.removeEventListener("storage", handleStorage);
-  }, []);
-
-  useEffect(() => {
     saveWorkspaceModePreference(workspaceMode);
   }, [workspaceMode]);
 
@@ -216,13 +192,13 @@ export function App() {
     saveTonePreference(selectedTone);
   }, [selectedTone]);
 
-  // Saves only edits made outside private mode: reading the mode through a ref keeps text typed
-  // during private mode from being saved when private mode is turned off.
+  // Saves only edits made outside private mode: reading the live mode (not a dependency) keeps
+  // text typed during private mode from being saved when private mode is turned off.
   useEffect(() => {
-    if (!privateModeRef.current) {
+    if (!isPrivateNow()) {
       saveCustomInstructionPreference(customInstruction);
     }
-  }, [customInstruction]);
+  }, [customInstruction, isPrivateNow]);
 
   const handleToggleSidebar = useCallback(() => {
     setSidebarOpen((prev) => !prev);
@@ -230,10 +206,6 @@ export function App() {
 
   const handleToggleDarkMode = useCallback(() => {
     setDarkMode((prev) => !prev);
-  }, []);
-
-  const handleTogglePrivateMode = useCallback(() => {
-    setPrivateMode((prev) => !prev);
   }, []);
 
   const handleCloseSidebar = useCallback(() => {
@@ -874,7 +846,7 @@ export function App() {
           personalizationActiveCount={enabledPersonalizationItemCount}
           onToggleSidebar={handleToggleSidebar}
           onToggleDarkMode={handleToggleDarkMode}
-          onTogglePrivateMode={handleTogglePrivateMode}
+          onTogglePrivateMode={togglePrivateMode}
           onOpenPersonalization={personalizationModal.openDefault}
           onSelectProvider={selectProvider}
           onSelectModel={selectModel}
