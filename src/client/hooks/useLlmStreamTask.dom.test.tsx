@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { act, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { LlmStreamEvent } from "../api/llmStream";
 import { I18nProvider } from "../i18n";
 import { useLlmStreamTask } from "./useLlmStreamTask";
@@ -47,6 +47,9 @@ function heldRequest() {
 function renderTask() {
   return renderHook(() => useLlmStreamTask<Result>(), { wrapper });
 }
+
+// Vitest exposes no globals, so Testing Library cannot register its own cleanup
+afterEach(cleanup);
 
 describe("useLlmStreamTask", () => {
   it("is running until the result arrives, then holds it with its reasoning", async () => {

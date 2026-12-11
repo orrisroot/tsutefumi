@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { renderHook } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { cleanup, renderHook } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 import type { TranslationSettingsSnapshot } from "../utils/translationSettings";
 import type { TranslationScope } from "./usePromptPersonalization";
 import {
@@ -48,6 +48,9 @@ function renderSettings(overrides: Partial<UseTranslationSettingsParams> = {}) {
     initialProps: { ...baseParams, ...overrides },
   });
 }
+
+// Vitest exposes no globals, so Testing Library cannot register its own cleanup
+afterEach(cleanup);
 
 describe("useTranslationSettings", () => {
   it("finds nothing stale while the settings are those the translation used", () => {

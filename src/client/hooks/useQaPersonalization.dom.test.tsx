@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { act, renderHook } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExtractedPreferenceCandidate, QAMessage, TranslationHistoryRecord } from "../types";
 import type { SaveExtractedCandidatesResult } from "./usePreferenceExtraction";
 import { type UseQaPersonalizationParams, useQaPersonalization } from "./useQaPersonalization";
@@ -89,6 +89,9 @@ function renderQaPersonalization(overrides: Partial<UseQaPersonalizationParams> 
   });
   return { ...rendered, initialProps };
 }
+
+// Vitest exposes no globals, so Testing Library cannot register its own cleanup
+afterEach(cleanup);
 
 describe("useQaPersonalization", () => {
   it("tells how many rules were saved from the shown record", async () => {

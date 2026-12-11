@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
@@ -99,6 +99,9 @@ function renderExtraction(overrides: Partial<UsePreferenceExtractionParams> = {}
 afterEach(() => {
   vi.restoreAllMocks();
 });
+
+// Vitest exposes no globals, so Testing Library cannot register its own cleanup
+afterEach(cleanup);
 
 describe("usePreferenceExtraction", () => {
   it("proposes the candidates extracted from the record's Q&A", async () => {
