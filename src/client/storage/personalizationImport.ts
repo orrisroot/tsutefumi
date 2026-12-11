@@ -13,6 +13,7 @@ import {
 import { sanitizeSingleLineText } from "../../shared/personalization.ts";
 import type { GlossaryEntryRecord, PreferenceRuleRecord, RuleProfileRecord } from "../types";
 import {
+  isProfileReadOnly,
   makeDefaultProfileRecord,
   makeGlossaryDedupeKey,
   makePreferenceRuleDedupeKey,
@@ -194,7 +195,7 @@ export async function importIntoTables(
     for (const p of existingProfiles) {
       knownProfileIds.add(p.id);
       existingProfileMap.set(p.id, p);
-      if (p.read_only && p.id !== DEFAULT_PROFILE_ID) lockedProfileIds.add(p.id);
+      if (isProfileReadOnly(p)) lockedProfileIds.add(p.id);
     }
   }
 

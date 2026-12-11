@@ -272,6 +272,20 @@ export function filterRuleList<T extends { profile_id: string; enabled: boolean 
   });
 }
 
+/** Whether a profile refuses edits. The default profile always takes them, whatever it says. */
+export function isProfileReadOnly(
+  profile: Pick<RuleProfileRecord, "id" | "read_only"> | undefined,
+): boolean {
+  return Boolean(profile?.read_only) && profile?.id !== DEFAULT_PROFILE_ID;
+}
+
+/** Ids of the stored profiles that refuse edits. */
+export function readOnlyProfileIds(
+  profiles: readonly Pick<RuleProfileRecord, "id" | "read_only">[],
+): Set<string> {
+  return new Set(profiles.filter(isProfileReadOnly).map((p) => p.id));
+}
+
 export function makeDefaultProfileRecord(timestamp: string): RuleProfileRecord {
   return {
     id: DEFAULT_PROFILE_ID,

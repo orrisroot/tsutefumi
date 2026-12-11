@@ -54,6 +54,7 @@ import {
   compareProfilesAsc,
   compareRulesDesc,
   filterRuleList,
+  isProfileReadOnly,
   makeDefaultProfileRecord,
   makeGlossaryDedupeKey,
   makePreferenceRuleDedupeKey,
@@ -62,6 +63,7 @@ import {
   normalizePreferenceRule,
   normalizeProfile,
   type RuleListFilter,
+  readOnlyProfileIds,
   withoutHistoryProvenance,
 } from "./personalizationRecords";
 import {
@@ -234,8 +236,7 @@ export function createPersonalizationStore(
     bypassReadOnly?: boolean,
   ): Promise<void> => {
     if (bypassReadOnly || profileId === DEFAULT_PROFILE_ID) return;
-    const profile = await profilesTable.get(profileId);
-    if (profile?.read_only) {
+    if (isProfileReadOnly(await profilesTable.get(profileId))) {
       throw new Error("Cannot modify rules in a read-only profile.");
     }
   };
@@ -254,9 +255,7 @@ export function createPersonalizationStore(
     const deleted = await withTables(["profiles", tableKey], "readwrite", async (t) => {
       const table: TableAccess<{ id: string; profile_id: string }> = t[tableKey];
       const [allProfilesRaw, allItems] = await Promise.all([t.profiles.getAll(), table.getAll()]);
-      const readOnlyProfiles = new Set(
-        allProfilesRaw.filter((p) => p.read_only && p.id !== DEFAULT_PROFILE_ID).map((p) => p.id),
-      );
+      const readOnlyProfiles = readOnlyProfileIds(allProfilesRaw);
       let count = 0;
       for (const item of allItems) {
         if (profileSet && !profileSet.has(item.profile_id)) continue;
@@ -495,9 +494,7 @@ export function createPersonalizationStore(
           t.profiles.getAll(),
           t.rules.getAll(),
         ]);
-        const readOnlyProfiles = new Set(
-          allProfilesRaw.filter((p) => p.read_only && p.id !== DEFAULT_PROFILE_ID).map((p) => p.id),
-        );
+        const readOnlyProfiles = readOnlyProfileIds(allProfilesRaw);
         const existingList = existingRaw.map((r) => normalizePreferenceRule(r, timestamp));
         const seenKeys = new Set(existingList.map(makePreferenceRuleDedupeKey));
 
@@ -685,9 +682,7 @@ export function createPersonalizationStore(
           t.profiles.getAll(),
           t.glossary.getAll(),
         ]);
-        const readOnlyProfiles = new Set(
-          allProfilesRaw.filter((p) => p.read_only && p.id !== DEFAULT_PROFILE_ID).map((p) => p.id),
-        );
+        const readOnlyProfiles = readOnlyProfileIds(allProfilesRaw);
         const existingList = existingRaw.map((e) => normalizeGlossaryEntry(e, timestamp));
         const seen = new Set(existingList.map(makeGlossaryDedupeKey));
 

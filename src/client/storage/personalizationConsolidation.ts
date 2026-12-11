@@ -1,7 +1,6 @@
 /** Applying approved rule merges inside the store's transaction. */
 
 import {
-  DEFAULT_PROFILE_ID,
   MAX_RECORD_ID_CHARS,
   MAX_RULE_SNIPPET_CHARS,
   MAX_USER_PREFERENCE_RULE_CHARS,
@@ -13,7 +12,7 @@ import {
   sanitizeSingleLineText,
 } from "../../shared/personalization.ts";
 import type { PreferenceRuleCategory, PreferenceRuleRecord } from "../types";
-import { cloneRecord, normalizePreferenceRule } from "./personalizationRecords";
+import { cloneRecord, normalizePreferenceRule, readOnlyProfileIds } from "./personalizationRecords";
 import type { StoreTables } from "./personalizationTables";
 
 /**
@@ -87,9 +86,7 @@ export async function consolidateRulesInTables(
 ): Promise<ConsolidatePreferenceRulesResult> {
   const [allProfilesRaw, allRulesRaw] = await Promise.all([t.profiles.getAll(), t.rules.getAll()]);
 
-  const readOnlyProfiles = new Set(
-    allProfilesRaw.filter((p) => p.read_only && p.id !== DEFAULT_PROFILE_ID).map((p) => p.id),
-  );
+  const readOnlyProfiles = readOnlyProfileIds(allProfilesRaw);
   const ruleMap = new Map<string, PreferenceRuleRecord>();
   for (const rawRule of allRulesRaw) {
     const norm = normalizePreferenceRule(rawRule, timestamp);
