@@ -6,7 +6,7 @@ import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { HistorySidebar } from "./components/HistorySidebar";
 import { preloadMarkdownPreview } from "./components/LazyMarkdownPreview";
-import { QAPanel, type QAPanelHandle, type QAPersonalizationProps } from "./components/QAPanel";
+import { QAPanel, type QAPanelHandle } from "./components/QAPanel";
 import { TranslatorWorkspace } from "./components/TranslatorWorkspace";
 import { useBackTranslation } from "./hooks/useBackTranslation";
 import { useDocumentTranslation } from "./hooks/useDocumentTranslation";
@@ -14,22 +14,17 @@ import { useHistoryManager } from "./hooks/useHistoryManager";
 import { usePersonalization } from "./hooks/usePersonalization";
 import { usePersonalizationModalState } from "./hooks/usePersonalizationModalState";
 import { usePrivateMode } from "./hooks/usePrivateMode";
+import { usePromptPersonalization } from "./hooks/usePromptPersonalization";
 import { useProviders } from "./hooks/useProviders";
-import { useQaAutoSuggest } from "./hooks/useQaAutoSuggest";
 import { useQaChat } from "./hooks/useQaChat";
+import { useQaPersonalization } from "./hooks/useQaPersonalization";
 import { useTextTranslation } from "./hooks/useTextTranslation";
 import { useWorkspaceActions } from "./hooks/useWorkspaceActions";
 import { useWorkspaceState } from "./hooks/useWorkspaceState";
 import { useI18n } from "./i18n";
 import { isPrivateContext, isPrivateHistoryId } from "./storage/historyStore";
-import type { ExtractedRuleCandidate, PromptGlossaryEntry, PromptPreferenceRule } from "./types";
 import { lazyWithPreload, runWhenIdle } from "./utils/lazyWithPreload";
-import {
-  buildPersonalizationSignature,
-  containsGlossaryTerm,
-  selectApplicablePreferenceRules,
-  selectMatchingGlossaryTerms,
-} from "./utils/personalizationPrompt";
+import { containsGlossaryTerm } from "./utils/personalizationPrompt";
 import {
   loadSidebarOpenPreference,
   loadThemePreference,
@@ -51,9 +46,6 @@ const saveMarkdownModalChunk = lazyWithPreload(() =>
 );
 const PersonalizationModal = personalizationModalChunk.Component;
 const SaveMarkdownModal = saveMarkdownModalChunk.Component;
-
-const EMPTY_PROMPT_PREFERENCES: PromptPreferenceRule[] = [];
-const EMPTY_PROMPT_GLOSSARY: PromptGlossaryEntry[] = [];
 
 export function App() {
   const { messages, localizeLanguage, localizeTone } = useI18n();
@@ -121,10 +113,6 @@ export function App() {
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [disclaimerModalOpen, setDisclaimerModalOpen] = useState(false);
   const personalizationModal = usePersonalizationModalState();
-  const [extractSavedNotice, setExtractSavedNotice] = useState<{
-    historyId: string | null;
-    count: number;
-  } | null>(null);
 
   const qaPanelRef = useRef<QAPanelHandle | null>(null);
 
@@ -178,13 +166,18 @@ export function App() {
   }, []);
 
   // Personalization rules, glossaries, profiles, extraction & consolidation (IndexedDB v2)
+  const personalization = usePersonalization({
+    activeProvider,
+    selectedModel,
+    privateMode,
+    currentHistoryId: currentHistory?.id ?? null,
+  });
   const {
     profiles,
     activeProfileIds,
     preferenceRules,
     glossaryEntries,
     autoSuggestEnabled,
-    dismissedSuggestions,
     loadingRules,
     usingMemoryFallback: personalizationMemoryFallback,
     personalizationEnabled,
@@ -196,125 +189,28 @@ export function App() {
     backupActions,
     consolidation,
     setAutoSuggestEnabled,
-    dismissAutoSuggestKey,
-    saveExtractedCandidates,
-    isExtracting,
-    extractReasoning,
-    extractCandidates,
-    extractError,
-    extractCompleted,
-    runExtraction,
-    stopExtraction,
-    clearExtraction,
-  } = usePersonalization({
-    activeProvider,
-    selectedModel,
-    privateMode,
-    currentHistoryId: currentHistory?.id ?? null,
-  });
+  } = personalization;
 
-  const activeHistoryId = currentHistory?.id ?? null;
   // Nothing is learned from the current record while it is kept out of storage
-  const currentHistoryIsPrivate = isPrivateContext(privateMode, activeHistoryId);
-  const extractSavedNoticeCount =
-    !currentHistoryIsPrivate &&
-    extractSavedNotice &&
-    extractSavedNotice.historyId === activeHistoryId
-      ? extractSavedNotice.count
-      : 0;
+  const currentHistoryIsPrivate = isPrivateContext(privateMode, currentHistory?.id ?? null);
 
-  // Clear saved banner when navigating away from the history item where it was created
-  const prevHistoryIdForNoticeRef = useRef<string | null>(activeHistoryId);
-  useEffect(() => {
-    if (prevHistoryIdForNoticeRef.current !== activeHistoryId) {
-      prevHistoryIdForNoticeRef.current = activeHistoryId;
-      setExtractSavedNotice(null);
-    }
-  }, [activeHistoryId]);
-
-  const resolveTranslatePreferences = useCallback(
-    (params: { sourceLang: string; targetLang: string; sourceText: string; tone: string }) =>
-      selectApplicablePreferenceRules({
-        rules: preferenceRules,
-        activeProfileIds,
-        target: "translate",
-        sourceLang: params.sourceLang,
-        targetLang: params.targetLang,
-        sourceText: params.sourceText,
-        tone: params.tone,
-        enabled: personalizationActive,
-      }),
-    [preferenceRules, activeProfileIds, personalizationActive],
-  );
-
-  const resolveTranslateGlossary = useCallback(
-    (params: { sourceLang: string; targetLang: string; sourceText: string; tone: string }) =>
-      selectMatchingGlossaryTerms({
-        entries: glossaryEntries,
-        activeProfileIds,
-        sourceLang: params.sourceLang,
-        targetLang: params.targetLang,
-        sourceText: params.sourceText,
-        tone: params.tone,
-        enabled: personalizationActive,
-      }),
-    [glossaryEntries, activeProfileIds, personalizationActive],
-  );
-
-  const computeTranslatePersonalizationSignature = useCallback(
-    (params: { sourceLang: string; targetLang: string; sourceText: string; tone: string }) =>
-      buildPersonalizationSignature(
-        resolveTranslatePreferences(params),
-        resolveTranslateGlossary(params),
-      ),
-    [resolveTranslatePreferences, resolveTranslateGlossary],
-  );
-
-  const computeHistoryPersonalizationSignature = useCallback(
-    (params: { sourceLang: string; targetLang: string; sourceText: string; tone: string }) =>
-      loadingRules ? undefined : computeTranslatePersonalizationSignature(params),
-    [loadingRules, computeTranslatePersonalizationSignature],
-  );
-
-  // Derive Q&A preferences & glossary strictly from currentHistory so typing in sourceText never
-  // invalidates QAPanel's React.memo boundary.
-  const activeQaPreferences = useMemo(() => {
-    if (!currentHistory) return EMPTY_PROMPT_PREFERENCES;
-    return selectApplicablePreferenceRules({
-      rules: preferenceRules,
-      activeProfileIds,
-      target: "qa",
-      sourceLang: currentHistory.source_lang,
-      targetLang: currentHistory.target_lang,
-      sourceText: currentHistory.source_text,
-      tone: currentHistory.tone,
-      enabled: personalizationActive,
-    });
-  }, [currentHistory, preferenceRules, activeProfileIds, personalizationActive]);
-
-  const activeQaGlossary = useMemo(() => {
-    if (!currentHistory) return EMPTY_PROMPT_GLOSSARY;
-    return selectMatchingGlossaryTerms({
-      entries: glossaryEntries,
-      activeProfileIds,
-      sourceLang: currentHistory.source_lang,
-      targetLang: currentHistory.target_lang,
-      sourceText: currentHistory.source_text,
-      tone: currentHistory.tone,
-      enabled: personalizationActive,
-    });
-  }, [currentHistory, glossaryEntries, activeProfileIds, personalizationActive]);
-
-  const enabledPersonalizationItemCount = useMemo(() => {
-    const activeSet = new Set(activeProfileIds);
-    const activeRules = preferenceRules.filter(
-      (r) => r.enabled && activeSet.has(r.profile_id),
-    ).length;
-    const activeGlossary = glossaryEntries.filter(
-      (g) => g.enabled && activeSet.has(g.profile_id),
-    ).length;
-    return activeRules + activeGlossary;
-  }, [preferenceRules, glossaryEntries, activeProfileIds]);
+  // The rules and glossary terms that go into requests
+  const {
+    resolveTranslatePreferences,
+    resolveTranslateGlossary,
+    computeTranslatePersonalizationSignature,
+    computeHistoryPersonalizationSignature,
+    activeQaPreferences,
+    activeQaGlossary,
+    enabledPersonalizationItemCount,
+  } = usePromptPersonalization({
+    preferenceRules,
+    glossaryEntries,
+    activeProfileIds,
+    active: personalizationActive,
+    loadingRules,
+    currentHistory,
+  });
 
   // Auxiliary back-translation verification
   const {
@@ -603,47 +499,26 @@ export function App() {
     [sendQuestion],
   );
 
-  const handleClearQaSync = useCallback(() => {
-    clearExtraction();
-    setExtractSavedNotice(null);
-    void clearQA();
-  }, [clearQA, clearExtraction]);
-
-  const startExtraction = useCallback(
-    (origin: "qa_extract" | "qa_auto") => {
-      setExtractSavedNotice(null);
-      void runExtraction(currentHistory, qaMessages, { origin });
-    },
-    [runExtraction, currentHistory, qaMessages],
-  );
-
-  const handleExtractPreferencesSync = useCallback(
-    () => startExtraction("qa_extract"),
-    [startExtraction],
-  );
-
-  const handleStartAutoExtraction = useCallback(
-    () => startExtraction("qa_auto"),
-    [startExtraction],
-  );
-
-  const handleSaveExtractedPreferences = useCallback(
-    async (selected: ExtractedRuleCandidate[], profileId?: string): Promise<number> => {
-      const historyId = currentHistory?.id ?? null;
-      const saved = await saveExtractedCandidates(selected, { historyId, profileId });
-      if (saved.totalSaved > 0) {
-        setExtractSavedNotice({ historyId, count: saved.totalSaved });
-      }
-      return saved.totalSaved;
-    },
-    [saveExtractedCandidates, currentHistory?.id],
-  );
-
-  const handleDismissSavedNotice = useCallback(() => {
-    setExtractSavedNotice(null);
-  }, []);
-
   const openPersonalizationModal = personalizationModal.open;
+
+  // Learning rules and terms from the Q&A: extraction, the opt-in banner, the saved notice
+  const { panelProps: qaPersonalizationProps, clear: clearQaPersonalization } =
+    useQaPersonalization({
+      personalization,
+      privateMode,
+      isPrivate: currentHistoryIsPrivate,
+      currentHistory,
+      qaMessages,
+      isQaStreaming,
+      languages: localizedTargetLanguages,
+      tones: localizedTones,
+      onOpenManage: openPersonalizationModal,
+    });
+
+  const handleClearQaSync = useCallback(() => {
+    clearQaPersonalization();
+    void clearQA();
+  }, [clearQA, clearQaPersonalization]);
 
   const handleRememberSelection = useCallback(
     (excerpt: string) => {
@@ -684,73 +559,6 @@ export function App() {
       sourceText,
       sourceLang,
       targetLang,
-      openPersonalizationModal,
-    ],
-  );
-
-  // Opt-in auto-suggest banner for the latest completed Q&A exchange
-  const autoSuggest = useQaAutoSuggest({
-    enabled: autoSuggestEnabled,
-    privateMode,
-    history: currentHistory,
-    qaMessages,
-    busy:
-      isQaStreaming ||
-      isExtracting ||
-      extractCompleted ||
-      Boolean(extractError) ||
-      extractSavedNoticeCount > 0,
-    dismissedKeys: dismissedSuggestions,
-    dismissKey: dismissAutoSuggestKey,
-    setEnabled: setAutoSuggestEnabled,
-    startExtraction: handleStartAutoExtraction,
-  });
-
-  const qaPersonalizationProps = useMemo<QAPersonalizationProps>(
-    () => ({
-      isPrivate: currentHistoryIsPrivate,
-      isExtracting,
-      extractReasoning,
-      extractCandidates,
-      extractError,
-      extractCompleted,
-      savedNoticeCount: extractSavedNoticeCount,
-      showAutoSuggestBanner: autoSuggest.showBanner,
-      profiles,
-      activeProfileIds,
-      languages: localizedTargetLanguages,
-      tones: localizedTones,
-      onExtract: handleExtractPreferencesSync,
-      onAcceptAutoSuggest: autoSuggest.accept,
-      onDismissAutoSuggest: autoSuggest.dismiss,
-      onDisableAutoSuggest: autoSuggest.disable,
-      onStopExtract: stopExtraction,
-      onDismissExtract: clearExtraction,
-      onSaveExtracted: handleSaveExtractedPreferences,
-      onDismissSavedNotice: handleDismissSavedNotice,
-      onOpenManage: openPersonalizationModal,
-    }),
-    [
-      currentHistoryIsPrivate,
-      isExtracting,
-      extractReasoning,
-      extractCandidates,
-      extractError,
-      extractCompleted,
-      extractSavedNoticeCount,
-      autoSuggest.showBanner,
-      autoSuggest.accept,
-      autoSuggest.dismiss,
-      autoSuggest.disable,
-      profiles,
-      activeProfileIds,
-      localizedTargetLanguages,
-      localizedTones,
-      handleExtractPreferencesSync,
-      stopExtraction,
-      clearExtraction,
-      handleSaveExtractedPreferences,
-      handleDismissSavedNotice,
       openPersonalizationModal,
     ],
   );
