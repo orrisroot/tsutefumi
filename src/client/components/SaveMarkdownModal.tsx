@@ -168,7 +168,9 @@ export function SaveMarkdownModal({
     document.body.style.overflow = "hidden";
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      // Escape during IME composition only cancels the conversion: keep the dialog and any
+      // running AI formatting.
+      if (e.key === "Escape" && !e.isComposing) {
         handleClose();
       }
     };
