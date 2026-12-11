@@ -58,6 +58,8 @@ only provider metadata, display names, and opaque model IDs.
 
 `base_url` must be an `http` or `https` URL containing only scheme, host, and
 optional base path (with no embedded credentials, query string, or fragment).
+Use `https` for a provider reached over a network, so that the `api_key` and the
+text sent to it are encrypted.
 Before use, the server:
 
 - trims surrounding whitespace and trailing slashes;
@@ -236,8 +238,8 @@ with the same real ID.
   {
     "id": "private-llm",
     "name": "Private LLM Server",
-    "base_url": "http://192.168.1.100:8000/v1",
-    "api_key": "sk-replace-with-your-api-key",
+    "base_url": "https://llm.example.com/v1",
+    "api_key": "REPLACE_WITH_YOUR_API_KEY",
     "models": [
       { "id": "qwen3-32b", "name": "Standard", "is_default": true },
       { "id": "gemma-3-27b-it", "name": "Fast" }
@@ -257,8 +259,8 @@ with the same real ID.
   {
     "id": "reasoning-provider",
     "name": "Reasoning Provider",
-    "base_url": "http://192.168.1.101:8000/v1",
-    "api_key": "sk-replace-with-your-api-key",
+    "base_url": "https://llm.example.com/v1",
+    "api_key": "REPLACE_WITH_YOUR_API_KEY",
     "models": [
       {
         "id": "reasoner-a",

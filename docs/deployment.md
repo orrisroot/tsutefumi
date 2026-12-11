@@ -14,7 +14,7 @@ In production, a single **Node.js 26+** process serves both:
 ## Prerequisites
 
 - **Provider Configuration**: Create `providers.json` from `providers.example.json` (or prepare `LLM_PROVIDERS_JSON`). See [Backend Provider Configuration](../README.md#backend-provider-configuration), the full [Provider Configuration Reference](./providers.md), and [Environment Variables](../README.md#environment-variables) in `README.md`.
-- **Runtime**: Node.js 26+ for direct deployment, or Docker / Podman with Compose for container deployment.
+- **Runtime**: Node.js 26+ for direct deployment, or Docker with Compose 2.24+ / Podman with podman-compose 1.2+ for container deployment.
 
 > Run the commands below from the repository root so the relative `providers.example.json`, `dist/`, and `config/` paths resolve correctly.
 
@@ -91,7 +91,7 @@ Multi-architecture images (`linux/amd64` and `linux/arm64`) are published automa
 | Tag pattern               | Example                              | Behavior                                                           |
 | ------------------------- | ------------------------------------ | ------------------------------------------------------------------ |
 | `latest`                  | `ghcr.io/orrisroot/tsutefumi:latest` | Latest stable release (not updated by prereleases)                 |
-| `<major>.<minor>.<patch>` | `ghcr.io/orrisroot/tsutefumi:0.3.0`  | Exact release version (including prereleases such as `1.0.0-rc.1`) |
+| `<major>.<minor>.<patch>` | `ghcr.io/orrisroot/tsutefumi:0.4.0`  | Exact release version (including prereleases such as `1.0.0-rc.1`) |
 | `<major>.<minor>`         | `ghcr.io/orrisroot/tsutefumi:0.3`    | Latest patch within a minor release line (stable releases only)    |
 | `<major>`                 | `ghcr.io/orrisroot/tsutefumi:1`      | Latest minor within a stable major release line (`>= 1.0.0` only)  |
 
@@ -105,6 +105,12 @@ chmod 640 config/providers.json
 
 To reach an LLM server running on the host machine from inside the container, uncomment `extra_hosts: ["host.docker.internal:host-gateway"]` in `compose.yml` and use `http://host.docker.internal:1234/v1` in `config/providers.json`.
 
+Copy `.env.example` to `.env` and set what your deployment needs, such as `ALLOWED_HOSTS` and `MODEL_ID_SECRET`. `compose.yml` passes `.env` to the container; `HOST`, `PORT`, and `LLM_PROVIDERS_FILE` inside the container stay as `compose.yml` sets them.
+
+```bash
+cp .env.example .env
+```
+
 2. Start the prebuilt multi-architecture image with Compose (downloads from GHCR automatically without cloning the source tree):
 
 ```bash
@@ -113,10 +119,10 @@ docker compose up -d
 podman compose up -d
 ```
 
-To upgrade to a newer published image later, run `docker compose pull && docker compose up -d` (or `podman compose pull && podman compose up -d`). To pin a specific release version (or use a custom registry mirror), override `TSUTEFUMI_IMAGE`:
+To upgrade to a newer published image later, run `docker compose pull && docker compose up -d` (or `podman compose pull && podman compose up -d`). To pin a specific release version (or use a custom registry mirror), set `TSUTEFUMI_IMAGE` in `.env` or on the command line:
 
 ```bash
-TSUTEFUMI_IMAGE=ghcr.io/orrisroot/tsutefumi:0.3.0 docker compose up -d
+TSUTEFUMI_IMAGE=ghcr.io/orrisroot/tsutefumi:0.4.0 docker compose up -d
 ```
 
 Alternatively, run the prebuilt image directly without Compose:
@@ -166,12 +172,12 @@ TSUTEFUMI_IMAGE=tsutefumi:local podman compose up -d
 
 Container configuration notes:
 
-- **Bind Address & Port**: By default `compose.yml` binds `127.0.0.1:${PORT:-8000}:8000` so the service listens on loopback only (Docker bypasses host UFW rules when binding `0.0.0.0`). Override with `PORT=8080` or `BIND_HOST=0.0.0.0` only on a trusted private network.
+- **Bind Address & Port**: By default `compose.yml` binds `127.0.0.1:${PORT:-8000}:8000` so the service listens on loopback only (Docker bypasses host UFW rules when binding `0.0.0.0`). Set `PORT=8080` or `BIND_HOST=0.0.0.0` in `.env`, the latter only on a trusted private network.
 - **Allowed Host Headers**: Without `ALLOWED_HOSTS`, only `localhost`, `127.0.0.1`, and `[::1]` are accepted as the `Host` header (DNS rebinding defense), whatever the bind address. When clients reach the service by another name, such as a LAN address with `BIND_HOST=0.0.0.0` or a reverse proxy host name, set `ALLOWED_HOSTS` to those names; other requests get `403 Host header is not allowed`.
 - **SELinux Hosts (Podman)**: Append `,Z` to the read-only directory mount in `compose.yml`:
   `./config:/app/config:ro,Z`.
 - **Provider Secrets**: Prefer mounting `./config/providers.json` (or Docker/Podman secrets referenced by `LLM_PROVIDERS_FILE`) over `LLM_PROVIDERS_JSON` so API keys stay out of container environment metadata (`docker inspect` / `/proc`).
-- **Reverse Proxy**: Uncomment `TRUST_PROXY: "true"`, `TRUSTED_PROXY_IPS`, and `ALLOWED_HOSTS` under `environment` in `compose.yml` when serving behind Caddy, Nginx, or Apache. Set `TRUSTED_PROXY_IPS` to the proxy's address as the container sees it; for a proxy on the host, that is the gateway of the Compose network (`docker network inspect <project>_default`). Only loopback peers are trusted when it is unset.
+- **Reverse Proxy**: Set `TRUST_PROXY=true`, `TRUSTED_PROXY_IPS`, and `ALLOWED_HOSTS` in `.env` when serving behind Caddy, Nginx, or Apache. Set `TRUSTED_PROXY_IPS` to the proxy's address as the container sees it; for a proxy on the host, that is the gateway of the Compose network (`docker network inspect <project>_default`). Only loopback peers are trusted when it is unset.
 
 ## HTTPS Reverse Proxy
 

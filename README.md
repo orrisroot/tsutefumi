@@ -76,7 +76,7 @@ _Main workspace (shown in Japanese UI) featuring two-pane contextual translation
 
 ## Backend Provider Configuration
 
-Copy `providers.example.json` to `providers.json` (`providers.json` is git-ignored) and configure your LLM providers.
+Copy `providers.example.json` to `providers.json` (`providers.json` is git-ignored) and configure your LLM providers. The example enables the local LM Studio and Ollama entries; to use the private server entry, replace its `base_url`, `api_key`, and `models`, then set `enabled` to `true`.
 
 ```bash
 cp providers.example.json providers.json
@@ -96,11 +96,22 @@ cp providers.example.json providers.json
     "enabled": true
   },
   {
+    "id": "ollama",
+    "name": "Ollama (Local)",
+    "description": "Local Ollama endpoint",
+    "base_url": "http://localhost:11434/v1",
+    "api_key": "",
+    "models": [],
+    "discover_models": true,
+    "is_default": false,
+    "enabled": true
+  },
+  {
     "id": "private-llm",
     "name": "Private LLM Server",
     "description": "Authenticated server with a curated model allowlist",
-    "base_url": "http://192.168.1.100:8000/v1",
-    "api_key": "sk-replace-with-your-api-key",
+    "base_url": "https://llm.example.com/v1",
+    "api_key": "REPLACE_WITH_YOUR_API_KEY",
     "models": [
       { "id": "qwen3-32b", "name": "Standard", "is_default": true },
       { "id": "gemma-3-27b-it", "name": "Fast" }
@@ -109,7 +120,7 @@ cp providers.example.json providers.json
     "max_tokens": 4096,
     "qa_max_tokens": 2048,
     "is_default": false,
-    "enabled": true
+    "enabled": false
   }
 ]
 ```
@@ -159,7 +170,7 @@ See [docs/providers.md](./docs/providers.md) for the full field reference, valid
 
 ## Environment Variables
 
-Copy `.env.example` to `.env` if needed (`.env` is loaded automatically at server startup when present).
+Copy `.env.example` to `.env` if needed. The server loads `.env` at startup when present, and `compose.yml` passes it to the container.
 
 | Variable                        | Default                    | Description                                                                                                        |
 | ------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------ |

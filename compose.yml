@@ -13,26 +13,19 @@ services:
     pids_limit: 128
     mem_limit: 512m
     ports:
-      # Bind loopback by default so the unauthenticated service is not exposed directly on the LAN.
-      # Override with BIND_HOST=0.0.0.0 only on a trusted private network.
+      # Loopback only; set BIND_HOST=0.0.0.0 only on a trusted network.
       - "${BIND_HOST:-127.0.0.1}:${PORT:-8000}:8000"
+    # Settings from .env (copy .env.example); the values below take precedence.
+    env_file:
+      - path: .env
+        required: false
     environment:
       HOST: "0.0.0.0"
       PORT: "8000"
-      # Optional subpath prefix when serving under a subdirectory (e.g., /translate) without stripping it at the proxy:
-      # BASE_PATH: "/translate"
-      # Allowed Host headers (DNS rebinding defense). Defaults to localhost,127.0.0.1,[::1];
-      # required when clients use another name (BIND_HOST=0.0.0.0 on a LAN, or a reverse proxy):
-      # ALLOWED_HOSTS: "translate.example.com"
-      # Enable when running behind a trusted reverse proxy (Caddy/Nginx/Apache):
-      # TRUST_PROXY: "true"
-      # TRUSTED_PROXY_IPS: "127.0.0.1/8,::1/128,172.16.0.0/12"
-      # Optional stable HMAC secret for opaque model IDs across restarts / replicas:
-      # MODEL_ID_SECRET: "replace-with-random-hex-secret"
-      # Mounted from a directory rather than a single file so atomic editor saves hot-reload cleanly.
       LLM_PROVIDERS_FILE: /app/config/providers.json
     volumes:
+      # A directory mount, so edits to providers.json are picked up while running
       - ./config:/app/config:ro
-    # Uncomment if connecting to a local LLM server (LM Studio / Ollama) running on the container host:
+    # For an LLM server on the container host, point base_url at host.docker.internal:
     # extra_hosts:
     #   - "host.docker.internal:host-gateway"

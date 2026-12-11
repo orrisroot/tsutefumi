@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Bundle Splitting**: Lazy-load the Markdown preview and on-demand dialogs, preload them once the browser is idle, and split React into a vendor chunk, reducing initial JavaScript from 787 kB to 544 kB. A failed chunk load no longer replaces the whole app.
 - **History Performance**: Keep history summaries in memory and update them on each write instead of rereading every record after each save, and choose records to prune from those summaries.
 - **Disclaimer Copy**: Describe browser-side storage without naming the storage technology.
+- **Configuration Templates**: Reduce `.env.example` to the settings a deployment sets, grouped by when to set them, have `compose.yml` pass `.env` to the container instead of listing settings itself, and give `providers.example.json` an `https` example server with a placeholder API key, disabled until configured.
 - **Dependencies**: Upgrade `hono` to `5.0.1` and `@types/node` to `26.6.12`. Add `unified` and `remark-parse` for Markdown image handling, and `@testing-library/react`, `@testing-library/dom`, and `happy-dom` for DOM tests.
 
 ### Fixed
