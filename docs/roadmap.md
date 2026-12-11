@@ -4,8 +4,6 @@ This document outlines candidate enhancements and future capabilities for **Tsut
 
 ## 1. Translation Workflow & Quality
 
-- **Custom Glossaries**
-  Define domain-specific terminology, preferred translations, and do-not-translate terms that are automatically injected into translation prompts to keep wording consistent.
 - **Side-by-Side Model Comparison**
   Submit the same source text to two configured models concurrently and display their outputs side by side to evaluate phrasing and accuracy.
 
@@ -20,5 +18,10 @@ This document outlines candidate enhancements and future capabilities for **Tsut
 
 ## 3. Multi-User & Operational Controls
 
-- **Authentication & Per-User History**
-  Introduce user accounts and single sign-on (SSO) integration so each user has isolated translation and Q&A history, with optional team-shared glossaries.
+- **Per-User History & Shared Profiles**
+  Keep translation and Q&A history on the server for each user identity that the authenticating reverse proxy supplies, so history follows a user across browsers, and serve team glossary and rule profiles from the server instead of distributing export files.
+
+## 4. LLM Providers
+
+- **Anthropic Messages API**
+  Add a provider type that speaks the Anthropic Messages API, alongside the chat completions protocol the current providers use.
