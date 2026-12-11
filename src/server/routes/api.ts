@@ -12,6 +12,7 @@ import type {
   ExtractPreferencesStreamEvent,
   FormatStreamEvent,
   ModelInfo,
+  ModelListResponse,
   QAStreamEvent,
   TranslateStreamEvent,
 } from "../../shared/types.ts";
@@ -467,13 +468,18 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
       owned_by: "",
     }));
     if (!provider.discoverModels) {
-      return c.json({ models: staticModels });
+      return c.json<ModelListResponse>({ models: staticModels });
     }
 
     const blocked = await rateLimitGuard.check(provider, MODELS_DISCOVERY_RATE_LIMIT_SCOPE);
     if (blocked) {
       if (staticModels.length > 0) {
-        return c.json({ models: staticModels, warning: buildRateLimitMessage(provider, blocked) });
+        return c.json<ModelListResponse>({
+          models: staticModels,
+          warning: buildRateLimitMessage(provider, blocked),
+          warning_code: "provider_rate_limited",
+          retry_after_seconds: blocked.retryAfterSeconds,
+        });
       }
       c.header("Retry-After", String(blocked.retryAfterSeconds));
       return c.json(
@@ -498,7 +504,12 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
           discoveryCache.getCached(provider)?.ids,
         );
         if (staticModels.length > 0) {
-          return c.json({ models: staticModels, warning: message });
+          return c.json<ModelListResponse>({
+            models: staticModels,
+            warning: message,
+            warning_code: llmErrorCode(err),
+            ...(err.retryAfterSeconds ? { retry_after_seconds: err.retryAfterSeconds } : {}),
+          });
         }
         return c.json(apiError(llmErrorCode(err), message), 502);
       }
@@ -535,7 +546,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
       }
     }
 
-    return c.json({ models: merged });
+    return c.json<ModelListResponse>({ models: merged });
   });
   api.all("/providers/:providerId/models", (c) => methodNotAllowed(c, "GET, HEAD"));
 

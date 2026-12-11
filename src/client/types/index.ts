@@ -21,6 +21,7 @@ export type {
   LLMProvider,
   MarkdownFormatTemplate,
   ModelInfo,
+  ModelListResponse,
   PersonalizationExportBundle,
   PersonalizationMetaRecord,
   PreferenceRuleCategory,

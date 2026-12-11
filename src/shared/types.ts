@@ -23,6 +23,16 @@ export interface ModelInfo {
   owned_by: string;
 }
 
+/** A provider's models. With a warning, discovery failed and only configured models are listed. */
+export interface ModelListResponse {
+  models: ModelInfo[];
+  /** Why discovery failed, in English; the client shows its own text for `warning_code`. */
+  warning?: string;
+  warning_code?: ApiErrorCode;
+  /** With a rate-limit warning: seconds until models can be discovered again. */
+  retry_after_seconds?: number;
+}
+
 /** Public provider metadata served from the backend (URLs and API keys stay backend-only). */
 export interface LLMProvider {
   id: string;

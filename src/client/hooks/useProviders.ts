@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_APP_META } from "../../shared/constants.ts";
 import { api } from "../api/client";
 import { interpolate, useI18n } from "../i18n";
-import { localizeApiError } from "../i18n/apiErrors";
+import { type ApiMessage, localizeApiMessage } from "../i18n/apiErrors";
 import type { AppMeta, LLMProvider, ModelInfo } from "../types";
 import {
   loadSelectedModelPreference,
@@ -11,13 +11,17 @@ import {
   saveSelectedProviderPreference,
 } from "../utils/preferences";
 
+/**
+ * What a notice reports, kept as received so its text follows the display language: an API
+ * message, or "unknown" for a failure that was not an Error.
+ */
+type NoticeCause = ApiMessage | "unknown";
+
 export function useProviders() {
   const { messages } = useI18n();
-  const messagesRef = useRef(messages);
-  messagesRef.current = messages;
 
   const [meta, setMeta] = useState<AppMeta>(DEFAULT_APP_META);
-  const [backendError, setBackendError] = useState<string | null>(null);
+  const [backendErrorCause, setBackendErrorCause] = useState<NoticeCause | null>(null);
   const [initialized, setInitialized] = useState(false);
 
   const [providers, setProviders] = useState<LLMProvider[]>([]);
@@ -25,7 +29,7 @@ export function useProviders() {
   const [selectedModel, setSelectedModel] = useState("");
   const [availableModels, setAvailableModels] = useState<ModelInfo[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
-  const [modelNotice, setModelNotice] = useState<string | null>(null);
+  const [modelNoticeCause, setModelNoticeCause] = useState<NoticeCause | null>(null);
 
   const modelFetchSeqRef = useRef(0);
   const modelAbortRef = useRef<AbortController | null>(null);
@@ -37,6 +41,20 @@ export function useProviders() {
     };
   }, []);
 
+  const backendError = useMemo(() => {
+    if (!backendErrorCause) return null;
+    if (backendErrorCause === "unknown") return messages.app.backendErrorFallback;
+    return interpolate(messages.app.backendErrorWithDetail, {
+      detail: localizeApiMessage(backendErrorCause, messages.apiErrors),
+    });
+  }, [backendErrorCause, messages]);
+
+  const modelNotice = useMemo(() => {
+    if (!modelNoticeCause) return null;
+    if (modelNoticeCause === "unknown") return messages.app.modelFetchFailed;
+    return localizeApiMessage(modelNoticeCause, messages.apiErrors);
+  }, [modelNoticeCause, messages]);
+
   const activeProvider = useMemo(
     () => providers.find((p) => p.id === selectedProviderId) || providers[0] || null,
     [providers, selectedProviderId],
@@ -47,7 +65,7 @@ export function useProviders() {
       const seq = ++modelFetchSeqRef.current;
       modelAbortRef.current?.abort();
       modelAbortRef.current = null;
-      setModelNotice(null);
+      setModelNoticeCause(null);
 
       if (!provider) {
         setAvailableModels([]);
@@ -91,7 +109,11 @@ export function useProviders() {
           saveSelectedModelPreference(provider.id, chosen);
         }
         if (res.warning) {
-          setModelNotice(res.warning);
+          setModelNoticeCause({
+            message: res.warning,
+            code: res.warning_code,
+            retryAfterSeconds: res.retry_after_seconds,
+          });
         }
       } catch (err) {
         if (
@@ -101,11 +123,7 @@ export function useProviders() {
         ) {
           return;
         }
-        setModelNotice(
-          err instanceof Error
-            ? localizeApiError(err, messagesRef.current.apiErrors).message
-            : messagesRef.current.app.modelFetchFailed,
-        );
+        setModelNoticeCause(err instanceof Error ? err : "unknown");
       } finally {
         if (seq === modelFetchSeqRef.current) {
           if (modelAbortRef.current === controller) {
@@ -140,17 +158,11 @@ export function useProviders() {
         const [metaRes] = await Promise.all([api.getMeta(), loadProviders()]);
         if (active) {
           setMeta(metaRes);
-          setBackendError(null);
+          setBackendErrorCause(null);
         }
       } catch (err) {
         if (active) {
-          setBackendError(
-            err instanceof Error
-              ? interpolate(messagesRef.current.app.backendErrorWithDetail, {
-                  detail: localizeApiError(err, messagesRef.current.apiErrors).message,
-                })
-              : messagesRef.current.app.backendErrorFallback,
-          );
+          setBackendErrorCause(err instanceof Error ? err : "unknown");
         }
       } finally {
         if (active) {

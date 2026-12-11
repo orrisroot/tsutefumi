@@ -8,7 +8,7 @@ import type {
   FormatStreamEvent,
   FormatStreamRequest,
   LLMProvider,
-  ModelInfo,
+  ModelListResponse,
   QAStreamEvent,
   QAStreamRequest,
   StreamErrorEvent,
@@ -293,8 +293,8 @@ export const api = {
     providerId: string,
     signal?: AbortSignal,
     options?: { refresh?: boolean },
-  ): Promise<{ models: ModelInfo[]; warning?: string }> {
-    return requestJson<{ models: ModelInfo[]; warning?: string }>(
+  ): Promise<ModelListResponse> {
+    return requestJson<ModelListResponse>(
       `/providers/${encodeURIComponent(providerId)}/models${options?.refresh ? "?refresh=1" : ""}`,
       signal ? { signal } : undefined,
     );

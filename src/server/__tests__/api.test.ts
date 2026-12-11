@@ -164,6 +164,50 @@ describe("Backend-managed provider API", () => {
     expect(resUnknown.status).toBe(404);
   });
 
+  it("tells why discovery failed with a code the client can localize", async () => {
+    const mockFetchModels = vi
+      .fn<(params: FetchModelsParams) => Promise<Array<{ id: string; owned_by: string }>>>()
+      .mockRejectedValueOnce(new LLMClientError("Timed out.", null, "timeout"))
+      .mockRejectedValueOnce(new LLMClientError("Too many requests.", 429, "upstream_http", 30));
+    const app = createApp({
+      registry: {
+        providers: [
+          {
+            id: "dyn",
+            name: "Dyn",
+            base_url: "http://127.0.0.1:9999/v1",
+            models: ["static-model"],
+            discover_models: true,
+          },
+        ],
+      },
+      fetchModels: mockFetchModels,
+    });
+    const listModels = async () => {
+      const res = await app.request("/api/providers/dyn/models");
+      expect(res.status).toBe(200);
+      return (await res.json()) as Record<string, unknown> & { models: unknown[] };
+    };
+
+    // The configured models are still listed
+    const timedOut = await listModels();
+    expect(timedOut.models).toHaveLength(1);
+    expect(timedOut).toMatchObject({ warning: "Timed out.", warning_code: "upstream_timeout" });
+    expect(timedOut).not.toHaveProperty("retry_after_seconds");
+
+    const limited = await listModels();
+    expect(limited).toMatchObject({
+      warning_code: "provider_rate_limited",
+      retry_after_seconds: 30,
+    });
+
+    // While the provider cools down, discovery is not attempted
+    const cooling = await listModels();
+    expect(cooling.warning_code).toBe("provider_rate_limited");
+    expect(cooling.retry_after_seconds).toBeGreaterThan(0);
+    expect(mockFetchModels).toHaveBeenCalledTimes(2);
+  });
+
   it("never leaks internal base_url or api_key in fetchModels error messages", async () => {
     const failingFetch: typeof fetch = vi.fn(async () => {
       const err = new TypeError("fetch failed");

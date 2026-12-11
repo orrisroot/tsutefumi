@@ -33,18 +33,34 @@ function isErrorCode(code: string): code is ErrorCode {
   return Object.hasOwn(MESSAGE_KEYS, code);
 }
 
+/** A message from the API with the code that lets the client word it (an {@link ApiError} is one). */
+export interface ApiMessage {
+  message: string;
+  code?: string;
+  retryAfterSeconds?: number;
+}
+
 /**
- * The same error with its message in the user's language. Errors without a known code (other
- * errors, or codes from a newer server) keep their own message.
+ * The text for a coded message from the API in the user's language, or `message` itself when
+ * the code is missing or unknown (such as a code from a newer server).
  */
-export function localizeApiError(err: Error, messages: ApiErrorMessages): Error {
-  if (!(err instanceof ApiError) || !err.code || !isErrorCode(err.code)) return err;
-  const seconds = err.retryAfterSeconds;
+export function localizeApiMessage(
+  { message, code, retryAfterSeconds }: ApiMessage,
+  messages: ApiErrorMessages,
+): string {
+  if (!code || !isErrorCode(code)) return message;
   const key =
-    err.code === "provider_rate_limited" && !seconds
+    code === "provider_rate_limited" && !retryAfterSeconds
       ? "providerRateLimitedShortly"
-      : MESSAGE_KEYS[err.code];
-  const message = interpolate(messages[key], { seconds: seconds ?? "", detail: err.message });
+      : MESSAGE_KEYS[code];
+  return interpolate(messages[key], { seconds: retryAfterSeconds ?? "", detail: message });
+}
+
+/** The same error with its message in the user's language; other errors are returned as is. */
+export function localizeApiError(err: Error, messages: ApiErrorMessages): Error {
+  if (!(err instanceof ApiError)) return err;
+  const message = localizeApiMessage(err, messages);
+  if (message === err.message) return err;
   return new ApiError(message, {
     status: err.status,
     retryAfterSeconds: err.retryAfterSeconds,
