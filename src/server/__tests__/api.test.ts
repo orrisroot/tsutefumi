@@ -2041,4 +2041,142 @@ describe("Personalization & preference extraction API", () => {
     expect(localLm?.consecutive_failures).toBe(0);
     expect(localLm?.status).toBe("healthy");
   });
+
+  it("extracts mixed preference + glossary candidates while deduplicating existing_glossary, and consolidates rules via /api/preferences/consolidate/stream", async () => {
+    const app = createApp({
+      registry: { providers: TEST_PROVIDERS },
+      streamChatCompletion: async function* (params: StreamChatCompletionParams) {
+        const promptText = params.messages.map((m) => m.content).join("\n");
+        if (promptText.includes("consolidate") || promptText.includes("propose merge groups")) {
+          yield { kind: "reasoning", text: "Comparing rules..." };
+          yield {
+            kind: "content",
+            text: JSON.stringify({
+              groups: [
+                {
+                  source_rule_ids: ["r1", "r2"],
+                  merged_rule: "Avoid loanwords and prefer natural Japanese phrasing",
+                  category: "style",
+                  reason: "Both target natural Japanese over loanwords",
+                },
+              ],
+            }),
+          };
+        } else {
+          yield {
+            kind: "content",
+            text: JSON.stringify({
+              candidates: [
+                {
+                  kind: "glossary",
+                  source_term: "Tenant",
+                  target_term: "組織",
+                  do_not_translate: false,
+                  reason: "Duplicate of existing glossary",
+                },
+                {
+                  kind: "glossary",
+                  source_term: "TsuteFumi",
+                  target_term: "",
+                  do_not_translate: true,
+                  note: "Product name",
+                  reason: "User asked to keep brand name untranslated",
+                },
+              ],
+            }),
+          };
+        }
+        yield { kind: "finish", finishReason: "stop" };
+      },
+    });
+
+    // Extract with include_glossary=true & existing_glossary deduplication
+    const extractRes = await app.request("/api/preferences/extract/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "local-lm",
+        source_text: "Tenant uses TsuteFumi",
+        translated_text: "組織はTsuteFumiを利用します",
+        source_lang: "en",
+        target_lang: "ja",
+        tone: "standard",
+        qa_messages: [
+          { role: "user", content: "Keep TsuteFumi untranslated always." },
+          { role: "assistant", content: "Sure." },
+        ],
+        include_glossary: true,
+        existing_glossary: [{ source_term: "Tenant", target_term: "組織" }],
+        ui_lang: "en",
+      }),
+    });
+    expect(extractRes.status).toBe(200);
+    const extractEvents = await parseSseResponse(extractRes);
+    const extractDone = extractEvents.find((e) => e.type === "done") as
+      | { type: "done"; result: { candidates: Array<{ kind: string; source_term?: string }> } }
+      | undefined;
+    expect(extractDone?.result.candidates).toHaveLength(1);
+    expect(extractDone?.result.candidates[0]).toMatchObject({
+      kind: "glossary",
+      source_term: "TsuteFumi",
+    });
+
+    // Consolidate route rejects GET (405) and <2 rules (400)
+    expect((await app.request("/api/preferences/consolidate/stream")).status).toBe(405);
+    const tooFewRes = await app.request("/api/preferences/consolidate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "local-lm",
+        rules: [
+          {
+            id: "r1",
+            category: "style",
+            rule: "Only one rule",
+            applies_to: ["translate"],
+            scope: { source_lang: null, target_lang: "ja", tones: [] },
+          },
+        ],
+      }),
+    });
+    expect(tooFewRes.status).toBe(400);
+
+    // Valid consolidation stream returns parsed groups without emitting content deltas
+    const consRes = await app.request("/api/preferences/consolidate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "local-lm",
+        rules: [
+          {
+            id: "r1",
+            category: "style",
+            rule: "Avoid loanwords",
+            applies_to: ["translate"],
+            scope: { source_lang: "en", target_lang: "ja", tones: [] },
+          },
+          {
+            id: "r2",
+            category: "style",
+            rule: "Prefer natural Japanese",
+            applies_to: ["translate", "qa"],
+            scope: { source_lang: "en", target_lang: "ja", tones: [] },
+          },
+        ],
+        ui_lang: "en",
+      }),
+    });
+    expect(consRes.status).toBe(200);
+    const consEvents = await parseSseResponse(consRes);
+    expect(consEvents.some((e) => e.type === "content")).toBe(false);
+    expect(consEvents.some((e) => e.type === "reasoning")).toBe(true);
+    const consDone = consEvents.find((e) => e.type === "done") as
+      | {
+          type: "done";
+          result: { groups: Array<{ source_rule_ids: string[]; merged_rule: string }> };
+        }
+      | undefined;
+    expect(consDone?.result.groups).toHaveLength(1);
+    expect(consDone?.result.groups[0]?.source_rule_ids).toEqual(["r1", "r2"]);
+  });
 });

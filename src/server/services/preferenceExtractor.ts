@@ -4,6 +4,7 @@
  */
 
 import {
+  MAX_CONSOLIDATE_GROUPS,
   MAX_EXTRACT_CANDIDATES,
   MAX_EXTRACT_REASON_CHARS,
   MAX_GLOSSARY_NOTE_CHARS,
@@ -12,16 +13,21 @@ import {
   VALID_PREFERENCE_CATEGORIES,
 } from "../../shared/constants.ts";
 import {
+  areRuleScopesMergeable,
+  deriveMergedRuleScope,
   normalizeDedupeText,
   normalizeRuleAppliesTo,
   normalizeRuleScope,
   sanitizeSingleLineText,
 } from "../../shared/personalization.ts";
 import type {
+  ConsolidatedRuleGroup,
+  ConsolidateRuleInput,
   ExtractedGlossaryCandidate,
   ExtractedPreferenceCandidate,
   ExtractedRuleCandidate,
   PreferenceRuleCategory,
+  PromptGlossaryEntry,
   PromptPreferenceRule,
 } from "../../shared/types.ts";
 
@@ -30,6 +36,7 @@ export { normalizeDedupeText };
 export interface ParseExtractedCandidatesOptions {
   includeGlossary: boolean;
   existingPreferences?: readonly PromptPreferenceRule[];
+  existingGlossary?: readonly PromptGlossaryEntry[];
   defaultTargetLang?: string;
 }
 
@@ -189,6 +196,14 @@ export function parseExtractedRuleCandidates(
     if (norm) seenRules.add(norm);
   }
   const seenGlossaryKeys = new Set<string>();
+  for (const existing of options.existingGlossary ?? []) {
+    const srcNorm = normalizeDedupeText(existing.source_term);
+    if (!srcNorm) continue;
+    const tgtNorm = existing.do_not_translate
+      ? "__DNT__"
+      : normalizeDedupeText(existing.target_term ?? "");
+    seenGlossaryKeys.add(`${srcNorm}=>${tgtNorm}`);
+  }
 
   const candidates: ExtractedRuleCandidate[] = [];
 
@@ -269,4 +284,119 @@ export function parseExtractedRuleCandidates(
   }
 
   return { ok: true, candidates };
+}
+
+export type ParseConsolidatedGroupsResult =
+  | { ok: true; groups: ConsolidatedRuleGroup[] }
+  | { ok: false; error: string };
+
+export function parseConsolidatedRuleGroups(
+  rawOutput: string,
+  inputRules: readonly ConsolidateRuleInput[],
+): ParseConsolidatedGroupsResult {
+  const parsed = parseJsonLoose(rawOutput);
+  if (!parsed.ok) {
+    return {
+      ok: false,
+      error:
+        "The model returned an unexpected format while consolidating rules. Please retry or try another model.",
+    };
+  }
+
+  let rawGroups: unknown[] | null = null;
+  if (Array.isArray(parsed.value)) {
+    rawGroups = parsed.value;
+  } else if (parsed.value && typeof parsed.value === "object") {
+    const obj = parsed.value as Record<string, unknown>;
+    if (Array.isArray(obj.groups)) {
+      rawGroups = obj.groups;
+    } else if (Array.isArray(obj.merges)) {
+      rawGroups = obj.merges;
+    }
+  }
+
+  if (!rawGroups) {
+    return {
+      ok: false,
+      error:
+        "The model returned an unexpected format while consolidating rules. Please retry or try another model.",
+    };
+  }
+
+  const inputById = new Map<string, ConsolidateRuleInput>();
+  for (const rule of inputRules) {
+    inputById.set(rule.id, rule);
+  }
+
+  const usedSourceIds = new Set<string>();
+  const groups: ConsolidatedRuleGroup[] = [];
+
+  for (const item of rawGroups) {
+    if (groups.length >= MAX_CONSOLIDATE_GROUPS) break;
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+
+    const rawIds = Array.isArray(rec.source_rule_ids)
+      ? rec.source_rule_ids
+      : Array.isArray(rec.rule_ids)
+        ? rec.rule_ids
+        : null;
+    if (!rawIds) continue;
+
+    const validIds: string[] = [];
+    const seenInGroup = new Set<string>();
+    for (const rawId of rawIds) {
+      if (typeof rawId !== "string") continue;
+      const cleanId = rawId.trim();
+      if (!cleanId || seenInGroup.has(cleanId) || usedSourceIds.has(cleanId)) continue;
+      if (!inputById.has(cleanId)) continue;
+      seenInGroup.add(cleanId);
+      validIds.push(cleanId);
+    }
+    if (validIds.length < 2) continue;
+
+    const sourceRules = validIds
+      .map((id) => inputById.get(id))
+      .filter((r): r is ConsolidateRuleInput => Boolean(r));
+    if (sourceRules.length < 2) continue;
+
+    const sourceScopes = sourceRules.map((r) => r.scope);
+    if (!areRuleScopesMergeable(sourceScopes)) {
+      continue;
+    }
+
+    const mergedRule = sanitizeSingleLineText(
+      rec.merged_rule ?? rec.rule,
+      MAX_USER_PREFERENCE_RULE_CHARS,
+    );
+    if (!mergedRule) continue;
+
+    const rawCategory = typeof rec.category === "string" ? rec.category.trim().toLowerCase() : "";
+    const category: PreferenceRuleCategory = VALID_PREFERENCE_CATEGORIES.has(rawCategory)
+      ? (rawCategory as PreferenceRuleCategory)
+      : (sourceRules[0]?.category ?? "style");
+
+    // Targets and scope come from the source rules, never from model output, so a
+    // merge can neither drop a target a source rule had nor retarget its languages/tones.
+    const appliesTo = normalizeRuleAppliesTo(
+      sourceRules.flatMap((r) => r.applies_to),
+      category,
+    );
+    const scope = deriveMergedRuleScope(sourceScopes);
+    const reason = sanitizeSingleLineText(rec.reason, MAX_EXTRACT_REASON_CHARS);
+
+    for (const id of validIds) {
+      usedSourceIds.add(id);
+    }
+    groups.push({
+      source_rule_ids: validIds,
+      merged_rule: mergedRule,
+      category,
+      applies_to: appliesTo,
+      scope,
+      reason,
+    });
+  }
+
+  return { ok: true, groups };
 }

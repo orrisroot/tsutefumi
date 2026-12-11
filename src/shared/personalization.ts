@@ -112,6 +112,53 @@ export function normalizeRuleAppliesTo(
   return category === "qa" ? ["qa"] : ["translate", "qa"];
 }
 
+function canonicalToneKey(tones: readonly string[]): string {
+  return Array.from(new Set(tones)).sort().join(",");
+}
+
+/**
+ * Whether rules with these scopes can be merged into one rule without contradicting
+ * each other: on every axis (source language, target language, tone set) all restricted
+ * scopes must agree. Wildcards (null language / empty tone list) are compatible with
+ * any restriction.
+ */
+export function areRuleScopesMergeable(scopes: readonly RuleScope[]): boolean {
+  let sourceLang: string | null = null;
+  let targetLang: string | null = null;
+  let toneKey: string | null = null;
+  for (const scope of scopes) {
+    if (scope.source_lang !== null) {
+      if (sourceLang !== null && sourceLang !== scope.source_lang) return false;
+      sourceLang = scope.source_lang;
+    }
+    if (scope.target_lang !== null) {
+      if (targetLang !== null && targetLang !== scope.target_lang) return false;
+      targetLang = scope.target_lang;
+    }
+    if (scope.tones.length > 0) {
+      const key = canonicalToneKey(scope.tones);
+      if (toneKey !== null && toneKey !== key) return false;
+      toneKey = key;
+    }
+  }
+  return true;
+}
+
+/**
+ * Deterministically derive the scope of a merged rule from its source rule scopes.
+ * The shared restriction on each axis wins over wildcards. Callers must check
+ * areRuleScopesMergeable() first; the result is never taken from LLM output so a
+ * merge cannot silently retarget where rules apply.
+ */
+export function deriveMergedRuleScope(scopes: readonly RuleScope[]): RuleScope {
+  const restrictedTones = scopes.find((s) => s.tones.length > 0)?.tones ?? [];
+  return {
+    source_lang: scopes.find((s) => s.source_lang !== null)?.source_lang ?? null,
+    target_lang: scopes.find((s) => s.target_lang !== null)?.target_lang ?? null,
+    tones: restrictedTones.length > 0 ? canonicalToneKey(restrictedTones).split(",") : [],
+  };
+}
+
 /** Canonical scope string used in deduplication keys so scope-distinct rules do not collide. */
 export function buildRuleScopeKey(scope: RuleScope): string {
   const src = scope.source_lang ?? "*";

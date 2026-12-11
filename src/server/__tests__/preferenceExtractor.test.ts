@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { MAX_EXTRACT_CANDIDATES } from "../../shared/constants.ts";
-import { parseExtractedRuleCandidates } from "../services/preferenceExtractor.ts";
+import {
+  parseConsolidatedRuleGroups,
+  parseExtractedRuleCandidates,
+} from "../services/preferenceExtractor.ts";
 
 describe("preferenceExtractor parser", () => {
   it("parses valid JSON objects, fenced JSON blocks, and prose-wrapped JSON", () => {
@@ -158,5 +161,175 @@ describe("preferenceExtractor parser", () => {
         reason: "Explicit user request",
       });
     }
+  });
+
+  it("deduplicates extracted glossary candidates against existingGlossary", () => {
+    const raw = JSON.stringify({
+      candidates: [
+        {
+          kind: "glossary",
+          source_term: "Tenant",
+          target_term: "組織",
+          do_not_translate: false,
+          reason: "Already saved",
+        },
+        {
+          kind: "glossary",
+          source_term: "TsuteFumi",
+          target_term: "",
+          do_not_translate: true,
+          reason: "New brand name",
+        },
+      ],
+    });
+    const res = parseExtractedRuleCandidates(raw, {
+      includeGlossary: true,
+      existingGlossary: [{ source_term: "tenant", target_term: "組織" }],
+      defaultTargetLang: "ja",
+    });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.candidates).toHaveLength(1);
+      expect(res.candidates[0]).toMatchObject({
+        kind: "glossary",
+        source_term: "TsuteFumi",
+        do_not_translate: true,
+      });
+    }
+  });
+
+  it("parses consolidated rule groups while enforcing valid IDs, disjointness, and scope compatibility", () => {
+    const inputRules = [
+      {
+        id: "r1",
+        category: "style" as const,
+        rule: "Avoid loanwords",
+        applies_to: ["translate" as const],
+        scope: { source_lang: "en", target_lang: "ja", tones: [] },
+      },
+      {
+        id: "r2",
+        category: "style" as const,
+        rule: "Prefer natural Japanese over katakana",
+        applies_to: ["translate" as const, "qa" as const],
+        scope: { source_lang: "en", target_lang: "ja", tones: [] },
+      },
+      {
+        id: "r3",
+        category: "tone" as const,
+        rule: "Keep English concise",
+        applies_to: ["translate" as const],
+        scope: { source_lang: "ja", target_lang: "en", tones: [] },
+      },
+    ];
+
+    const raw = JSON.stringify({
+      groups: [
+        {
+          source_rule_ids: ["r1", "r2", "nonexistent"],
+          merged_rule: "Avoid excessive loanwords and prefer natural Japanese",
+          category: "style",
+          reason: "Overlapping loanword rules",
+        },
+        {
+          // Overlaps with already-claimed r2 -> must be rejected
+          source_rule_ids: ["r2", "r3"],
+          merged_rule: "Conflicting reuse",
+          category: "style",
+        },
+        {
+          // Conflicting target_lang scopes (ja vs en) -> must be rejected
+          source_rule_ids: ["r1", "r3"],
+          merged_rule: "Cross-language unsafe merge",
+          category: "style",
+        },
+      ],
+    });
+
+    const parsed = parseConsolidatedRuleGroups(raw, inputRules);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.groups).toHaveLength(1);
+      expect(parsed.groups[0]).toMatchObject({
+        source_rule_ids: ["r1", "r2"],
+        merged_rule: "Avoid excessive loanwords and prefer natural Japanese",
+        category: "style",
+        applies_to: ["translate", "qa"],
+        scope: { source_lang: "en", target_lang: "ja", tones: [] },
+      });
+    }
+
+    // Explicit cross-language conflict without overlap is also rejected
+    const crossLang = parseConsolidatedRuleGroups(
+      JSON.stringify({
+        groups: [
+          {
+            source_rule_ids: ["r1", "r3"],
+            merged_rule: "Unsafe cross-language merge",
+            category: "style",
+          },
+        ],
+      }),
+      inputRules,
+    );
+    expect(crossLang).toEqual({ ok: true, groups: [] });
+  });
+
+  it("derives merged scope and targets from source rules and rejects tone conflicts", () => {
+    const inputRules = [
+      {
+        id: "a",
+        category: "tone" as const,
+        rule: "Keep business emails polite",
+        applies_to: ["translate" as const],
+        scope: { source_lang: null, target_lang: "ja", tones: ["business"] },
+      },
+      {
+        id: "b",
+        category: "tone" as const,
+        rule: "Avoid overly deferential phrasing",
+        applies_to: ["qa" as const],
+        scope: { source_lang: null, target_lang: null, tones: ["business"] },
+      },
+      {
+        id: "c",
+        category: "tone" as const,
+        rule: "Sound friendly",
+        applies_to: ["translate" as const],
+        scope: { source_lang: null, target_lang: "ja", tones: ["casual"] },
+      },
+    ];
+
+    const parsed = parseConsolidatedRuleGroups(
+      JSON.stringify({
+        groups: [
+          {
+            source_rule_ids: ["a", "b"],
+            merged_rule: "Polite but not overly deferential business tone",
+            category: "tone",
+            // Model attempts to widen/retarget the merged rule: must be ignored
+            applies_to: ["qa"],
+            scope: { source_lang: "en", target_lang: "en", tones: [] },
+          },
+        ],
+      }),
+      inputRules,
+    );
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.groups).toHaveLength(1);
+      expect(parsed.groups[0]).toMatchObject({
+        applies_to: ["translate", "qa"],
+        scope: { source_lang: null, target_lang: "ja", tones: ["business"] },
+      });
+    }
+
+    const conflict = parseConsolidatedRuleGroups(
+      JSON.stringify({
+        groups: [{ source_rule_ids: ["a", "c"], merged_rule: "Mixed tones", category: "tone" }],
+      }),
+      inputRules,
+    );
+    expect(conflict).toEqual({ ok: true, groups: [] });
   });
 });

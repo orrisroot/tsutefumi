@@ -8,6 +8,7 @@ import {
   MAX_STREAM_OUTPUT_CHARS,
 } from "../../shared/constants.ts";
 import type {
+  ConsolidatePreferencesStreamEvent,
   ExtractPreferencesStreamEvent,
   FormatStreamEvent,
   ModelInfo,
@@ -39,9 +40,13 @@ import {
   ModelDiscoveryCache,
   redactProviderModelIds,
 } from "../services/modelDiscoveryCache.ts";
-import { parseExtractedRuleCandidates } from "../services/preferenceExtractor.ts";
+import {
+  parseConsolidatedRuleGroups,
+  parseExtractedRuleCandidates,
+} from "../services/preferenceExtractor.ts";
 import {
   buildMarkdownFormatMessages,
+  buildPreferenceConsolidationMessages,
   buildPreferenceExtractionMessages,
   buildQaMessages,
   buildTranslationMessages,
@@ -64,6 +69,7 @@ import {
   type RateLimitStore,
 } from "../stores/interfaces.ts";
 import {
+  validateConsolidatePreferencesRequest,
   validateExtractPreferencesRequest,
   validateFormatRequest,
   validateQaRequest,
@@ -128,6 +134,7 @@ function classifyApiRoute(pathname: string): TelemetryRouteKind {
   if (rel === "/qa/stream") return "qa";
   if (rel === "/format/stream") return "format";
   if (rel === "/preferences/extract/stream") return "extract";
+  if (rel === "/preferences/consolidate/stream") return "consolidate";
   if (MODELS_ROUTE_RE.test(rel)) return "models";
   if (rel === "/meta") return "meta";
   if (rel === "/health") return "health";
@@ -649,6 +656,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
           customInstruction: data.custom_instruction,
           qaMessages: data.qa_messages.slice(-MAX_QA_CONTEXT_MESSAGES),
           existingPreferences: data.existing_preferences,
+          existingGlossary: data.existing_glossary,
           includeGlossary: data.include_glossary,
           uiLang: data.ui_lang,
         }),
@@ -657,6 +665,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
       getCompletedLogFields: (data) => ({
         qa_message_count: Math.min(data.qa_messages.length, MAX_QA_CONTEXT_MESSAGES),
         existing_preferences_count: data.existing_preferences.length,
+        existing_glossary_count: data.existing_glossary.length,
         include_glossary: data.include_glossary,
       }),
       buildDoneEvent: ({
@@ -669,6 +678,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
         const parsed = parseExtractedRuleCandidates(content, {
           includeGlossary: data.include_glossary,
           existingPreferences: data.existing_preferences,
+          existingGlossary: data.existing_glossary,
           defaultTargetLang: data.target_lang,
         });
         if (!parsed.ok) {
@@ -688,6 +698,53 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
     }),
   );
   api.all("/preferences/extract/stream", (c) => methodNotAllowed(c, "POST"));
+
+  api.post(
+    "/preferences/consolidate/stream",
+    enforcePostGuards,
+    enforceBodyLimit,
+    createLlmStreamHandler(streamDeps, {
+      kind: "consolidate",
+      emptyKind: "consolidate",
+      emitContentDeltas: false,
+      unexpectedErrorMessage: "An unexpected error occurred while consolidating preference rules.",
+      validate: validateConsolidatePreferencesRequest,
+      getProviderSelection: (data) => ({ providerId: data.provider_id, model: data.model }),
+      buildMessages: (data) =>
+        buildPreferenceConsolidationMessages({
+          rules: data.rules,
+          uiLang: data.ui_lang,
+        }),
+      getTemperature: (provider) => Math.min(Math.max(provider.temperature, 0.0), 0.2),
+      getMaxTokens: (provider) => provider.qaMaxTokens ?? provider.maxTokens,
+      getCompletedLogFields: (data) => ({
+        input_rule_count: data.rules.length,
+      }),
+      buildDoneEvent: ({
+        provider,
+        model,
+        content,
+        reasoning,
+        data,
+      }): ConsolidatePreferencesStreamEvent => {
+        const parsed = parseConsolidatedRuleGroups(content, data.rules);
+        if (!parsed.ok) {
+          return { type: "error", message: parsed.error };
+        }
+        return {
+          type: "done",
+          result: {
+            provider_id: provider.id,
+            provider_name: provider.name,
+            model_name: model,
+            groups: parsed.groups,
+            reasoning_text: reasoning,
+          },
+        };
+      },
+    }),
+  );
+  api.all("/preferences/consolidate/stream", (c) => methodNotAllowed(c, "POST"));
 
   // Return JSON 404 for unmatched /api/* routes
   api.all("*", (c) => c.json({ detail: "Not Found" }, 404));

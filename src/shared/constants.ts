@@ -123,6 +123,14 @@ export const MAX_EXTRACT_CANDIDATES = 5;
 export const MAX_EXTRACT_REASON_CHARS = 240;
 export const MAX_EXISTING_PREFERENCES_FOR_EXTRACT = 40;
 export const MAX_EXISTING_PREFERENCES_TOTAL_CHARS = 4000;
+export const MAX_EXISTING_GLOSSARY_FOR_EXTRACT = 60;
+export const MAX_EXISTING_GLOSSARY_TOTAL_CHARS = 4000;
+export const MAX_CONSOLIDATE_INPUT_RULES = 60;
+export const MAX_CONSOLIDATE_TOTAL_CHARS = 12000;
+export const MAX_CONSOLIDATE_GROUPS = 20;
+export const MAX_DISMISSED_SUGGESTIONS = 200;
+/** Upper bound for client-generated record ids (profiles, rules, glossary entries, meta keys). */
+export const MAX_RECORD_ID_CHARS = 128;
 export const MAX_RULE_SNIPPET_CHARS = 240;
 export const MAX_PROFILE_NAME_CHARS = 80;
 export const MAX_PROFILE_DESC_CHARS = 300;

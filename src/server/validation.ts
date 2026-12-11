@@ -1,5 +1,9 @@
 import {
+  MAX_CONSOLIDATE_INPUT_RULES,
+  MAX_CONSOLIDATE_TOTAL_CHARS,
   MAX_CUSTOM_INSTRUCTION_CHARS,
+  MAX_EXISTING_GLOSSARY_FOR_EXTRACT,
+  MAX_EXISTING_GLOSSARY_TOTAL_CHARS,
   MAX_EXISTING_PREFERENCES_FOR_EXTRACT,
   MAX_EXISTING_PREFERENCES_TOTAL_CHARS,
   MAX_FORMAT_INSTRUCTION_CHARS,
@@ -14,6 +18,7 @@ import {
   MAX_QA_PAST_MESSAGES_INPUT,
   MAX_QA_PAST_MESSAGES_TOTAL_CHARS,
   MAX_QA_QUESTION_CHARS,
+  MAX_RECORD_ID_CHARS,
   MAX_SOURCE_TEXT_CHARS,
   MAX_TRANSLATED_TEXT_CHARS,
   MAX_USER_PREFERENCE_RULE_CHARS,
@@ -21,12 +26,18 @@ import {
   MAX_USER_PREFERENCE_TOTAL_CHARS,
   VALID_FORMAT_TEMPLATES,
   VALID_PREFERENCE_CATEGORIES,
+  VALID_RULE_APPLY_TARGETS,
   VALID_SOURCE_LANGS,
   VALID_TARGET_LANGS,
   VALID_TONES,
 } from "../shared/constants.ts";
-import { hasDisallowedInvisibleChars } from "../shared/personalization.ts";
+import {
+  hasDisallowedInvisibleChars,
+  normalizeRuleAppliesTo,
+  normalizeRuleScope,
+} from "../shared/personalization.ts";
 import type {
+  ConsolidateRuleInput,
   MarkdownFormatTemplate,
   PreferenceRuleCategory,
   PromptGlossaryEntry,
@@ -84,7 +95,15 @@ export interface ValidatedExtractPreferencesRequest {
   custom_instruction: string;
   qa_messages: QAPastMessage[];
   existing_preferences: PromptPreferenceRule[];
+  existing_glossary: PromptGlossaryEntry[];
   include_glossary: boolean;
+  provider_id: string;
+  model: string;
+  ui_lang: string;
+}
+
+export interface ValidatedConsolidatePreferencesRequest {
+  rules: ConsolidateRuleInput[];
   provider_id: string;
   model: string;
   ui_lang: string;
@@ -322,6 +341,10 @@ function parseGlossaryTermsField(
   record: Record<string, unknown>,
   field: string,
   errors: Record<string, string[]>,
+  limits: { maxItems: number; maxTotalChars: number } = {
+    maxItems: MAX_GLOSSARY_TERMS_PER_REQUEST,
+    maxTotalChars: MAX_GLOSSARY_TOTAL_CHARS,
+  },
 ): PromptGlossaryEntry[] {
   const raw = record[field];
   if (raw === undefined) {
@@ -331,12 +354,8 @@ function parseGlossaryTermsField(
     addError(errors, field, `${field} must be an array.`);
     return [];
   }
-  if (raw.length > MAX_GLOSSARY_TERMS_PER_REQUEST) {
-    addError(
-      errors,
-      field,
-      `${field} must contain at most ${MAX_GLOSSARY_TERMS_PER_REQUEST} items.`,
-    );
+  if (raw.length > limits.maxItems) {
+    addError(errors, field, `${field} must contain at most ${limits.maxItems} items.`);
     return [];
   }
 
@@ -420,11 +439,11 @@ function parseGlossaryTermsField(
 
     const sourceTerm = entry.source_term.trim();
     totalChars += sourceTerm.length + targetTerm.length + note.length;
-    if (totalChars > MAX_GLOSSARY_TOTAL_CHARS) {
+    if (totalChars > limits.maxTotalChars) {
       addError(
         errors,
         field,
-        `${field} must be at most ${MAX_GLOSSARY_TOTAL_CHARS} characters in total.`,
+        `${field} must be at most ${limits.maxTotalChars} characters in total.`,
       );
       return [];
     }
@@ -688,6 +707,10 @@ export function validateExtractPreferencesRequest(
     maxItems: MAX_EXISTING_PREFERENCES_FOR_EXTRACT,
     maxTotalChars: MAX_EXISTING_PREFERENCES_TOTAL_CHARS,
   });
+  const existing_glossary = parseGlossaryTermsField(record, "existing_glossary", errors, {
+    maxItems: MAX_EXISTING_GLOSSARY_FOR_EXTRACT,
+    maxTotalChars: MAX_EXISTING_GLOSSARY_TOTAL_CHARS,
+  });
 
   if (record.include_glossary !== undefined && typeof record.include_glossary !== "boolean") {
     addError(errors, "include_glossary", "include_glossary must be a boolean.");
@@ -709,7 +732,150 @@ export function validateExtractPreferencesRequest(
       custom_instruction,
       qa_messages,
       existing_preferences,
+      existing_glossary,
       include_glossary,
+      provider_id,
+      model,
+      ui_lang,
+    },
+  };
+}
+
+export function validateConsolidatePreferencesRequest(
+  raw: unknown,
+): ValidationResult<ValidatedConsolidatePreferencesRequest> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, errors: { detail: ["Request body must be a JSON object."] } };
+  }
+  const record = raw as Record<string, unknown>;
+  const errors: Record<string, string[]> = {};
+
+  const provider_id = asOptionalString(
+    record,
+    "provider_id",
+    {
+      allowNull: true,
+      defaultValue: "",
+      maxLength: MAX_PROVIDER_ID_CHARS,
+      forbidControlChars: true,
+    },
+    errors,
+  );
+  const model = asOptionalString(
+    record,
+    "model",
+    { defaultValue: "", maxLength: MAX_MODEL_NAME_CHARS, forbidControlChars: true },
+    errors,
+  );
+  const uiLangRaw = asOptionalString(
+    record,
+    "ui_lang",
+    { defaultValue: "en", maxLength: MAX_SHORT_TOKEN_CHARS, forbidControlChars: true },
+    errors,
+  );
+  const ui_lang = uiLangRaw.trim() || "en";
+  if (!errors.ui_lang && !SAFE_UI_LANG_RE.test(ui_lang)) {
+    addError(errors, "ui_lang", "Invalid UI language tag.");
+  }
+
+  const rawRules = record.rules;
+  const parsedRules: ConsolidateRuleInput[] = [];
+  if (!Array.isArray(rawRules)) {
+    addError(errors, "rules", "rules must be an array.");
+  } else if (rawRules.length < 2) {
+    addError(errors, "rules", "At least 2 rules are required for consolidation.");
+  } else if (rawRules.length > MAX_CONSOLIDATE_INPUT_RULES) {
+    addError(errors, "rules", `rules must contain at most ${MAX_CONSOLIDATE_INPUT_RULES} items.`);
+  } else {
+    const seenIds = new Set<string>();
+    let totalChars = 0;
+
+    for (const item of rawRules) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) {
+        addError(errors, "rules", "Each rule must be an object.");
+        break;
+      }
+      const entry = item as Record<string, unknown>;
+      if (typeof entry.id !== "string" || !entry.id.trim()) {
+        addError(errors, "rules", "Each rule must have a non-empty id.");
+        break;
+      }
+      if (entry.id.length > MAX_RECORD_ID_CHARS || hasDisallowedControlChars(entry.id)) {
+        addError(errors, "rules", "Rule id is invalid.");
+        break;
+      }
+      const id = entry.id.trim();
+      if (seenIds.has(id)) {
+        addError(errors, "rules", "Rule ids must be unique.");
+        break;
+      }
+      seenIds.add(id);
+
+      if (typeof entry.category !== "string" || !VALID_PREFERENCE_CATEGORIES.has(entry.category)) {
+        addError(errors, "rules", "Unsupported preference category.");
+        break;
+      }
+      if (typeof entry.rule !== "string" || !entry.rule.trim()) {
+        addError(errors, "rules", "Preference rule text cannot be empty.");
+        break;
+      }
+      if (
+        entry.rule.length > MAX_USER_PREFERENCE_RULE_CHARS ||
+        hasDisallowedControlChars(entry.rule)
+      ) {
+        addError(errors, "rules", "Preference rule text is invalid or too long.");
+        break;
+      }
+
+      if (entry.applies_to !== undefined) {
+        if (
+          !Array.isArray(entry.applies_to) ||
+          entry.applies_to.some((t) => typeof t !== "string" || !VALID_RULE_APPLY_TARGETS.has(t))
+        ) {
+          addError(errors, "rules", "Invalid applies_to target.");
+          break;
+        }
+      }
+
+      if (
+        entry.scope !== undefined &&
+        entry.scope !== null &&
+        (typeof entry.scope !== "object" || Array.isArray(entry.scope))
+      ) {
+        addError(errors, "rules", "Rule scope must be an object.");
+        break;
+      }
+
+      const trimmedRule = entry.rule.trim();
+      totalChars += trimmedRule.length;
+      if (totalChars > MAX_CONSOLIDATE_TOTAL_CHARS) {
+        addError(
+          errors,
+          "rules",
+          `rules must be at most ${MAX_CONSOLIDATE_TOTAL_CHARS} characters in total.`,
+        );
+        break;
+      }
+
+      const category = entry.category as PreferenceRuleCategory;
+      parsedRules.push({
+        id,
+        category,
+        rule: trimmedRule,
+        applies_to: normalizeRuleAppliesTo(entry.applies_to, category),
+        scope: normalizeRuleScope(entry.scope as Record<string, unknown> | null | undefined),
+      });
+    }
+  }
+
+  if (Object.keys(errors).length > 0) {
+    return { ok: false, errors };
+  }
+
+  return {
+    ok: true,
+    data: {
+      rules: parsedRules,
       provider_id,
       model,
       ui_lang,

@@ -5,6 +5,7 @@
 import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import type {
+  ConsolidatePreferencesStreamEvent,
   ExtractPreferencesStreamEvent,
   FormatStreamEvent,
   QAStreamEvent,
@@ -49,13 +50,14 @@ export type ApiBindings = {
 
 export type ApiContext = Context<ApiBindings>;
 
-export type StreamKind = "translate" | "qa" | "format" | "extract";
-export type EmptyResponseKind = "translation" | "qa" | "format" | "extract";
+export type StreamKind = "translate" | "qa" | "format" | "extract" | "consolidate";
+export type EmptyResponseKind = "translation" | "qa" | "format" | "extract" | "consolidate";
 export type AnyStreamEvent =
   | TranslateStreamEvent
   | QAStreamEvent
   | FormatStreamEvent
-  | ExtractPreferencesStreamEvent;
+  | ExtractPreferencesStreamEvent
+  | ConsolidatePreferencesStreamEvent;
 
 export interface StreamEndpointSpec<TData, TEvent extends AnyStreamEvent> {
   kind: StreamKind;
@@ -124,6 +126,15 @@ const EMPTY_RESPONSE_MESSAGES: Record<
     reasoningOnly:
       "The model only returned reasoning output without extracted preferences. Please retry or try another model.",
     empty: "The model returned an empty response while extracting preferences.",
+  },
+  consolidate: {
+    lengthWithReasoning:
+      "The model reached the token limit while reasoning before consolidating rules. Increase or clear qa_max_tokens / max_tokens in providers.json, or try another model.",
+    lengthWithoutReasoning:
+      "The model reached the token limit before consolidating rules. Increase or clear qa_max_tokens / max_tokens in providers.json, or try another model.",
+    reasoningOnly:
+      "The model only returned reasoning output without consolidated rules. Please retry or try another model.",
+    empty: "The model returned an empty response while consolidating rules.",
   },
 };
 

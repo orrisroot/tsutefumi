@@ -7,6 +7,7 @@ export type TelemetryRouteKind =
   | "qa"
   | "format"
   | "extract"
+  | "consolidate"
   | "models"
   | "meta"
   | "health"
@@ -254,6 +255,7 @@ export class TelemetryCollector {
     qa: 0,
     format: 0,
     extract: 0,
+    consolidate: 0,
     models: 0,
     meta: 0,
     health: 0,

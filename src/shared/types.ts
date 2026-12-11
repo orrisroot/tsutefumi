@@ -258,6 +258,10 @@ export interface ExtractedGlossaryCandidate {
 
 export type ExtractedRuleCandidate = ExtractedPreferenceCandidate | ExtractedGlossaryCandidate;
 
+export interface AutoSuggestConfig {
+  enabled: boolean;
+}
+
 export interface ExtractPreferencesStreamRequest {
   source_text: string;
   translated_text: string;
@@ -267,6 +271,7 @@ export interface ExtractPreferencesStreamRequest {
   custom_instruction?: string;
   qa_messages: QAPastMessage[];
   existing_preferences?: PromptPreferenceRule[];
+  existing_glossary?: PromptGlossaryEntry[];
   include_glossary?: boolean;
   provider_id?: string | null;
   model?: string;
@@ -286,4 +291,43 @@ export type ExtractPreferencesStreamEvent =
   | { type: "reasoning"; delta: string }
   | { type: "promote_to_reasoning"; delta: string }
   | { type: "done"; result: ExtractPreferencesStreamResult }
+  | { type: "error"; message: string };
+
+export interface ConsolidateRuleInput {
+  id: string;
+  category: PreferenceRuleCategory;
+  rule: string;
+  applies_to: RuleApplyTarget[];
+  scope: RuleScope;
+}
+
+export interface ConsolidatedRuleGroup {
+  source_rule_ids: string[];
+  merged_rule: string;
+  category: PreferenceRuleCategory;
+  applies_to: RuleApplyTarget[];
+  scope: RuleScope;
+  reason: string;
+}
+
+export interface ConsolidatePreferencesStreamRequest {
+  rules: ConsolidateRuleInput[];
+  provider_id?: string | null;
+  model?: string;
+  ui_lang?: string;
+}
+
+export interface ConsolidatePreferencesStreamResult {
+  provider_id: string;
+  provider_name: string;
+  model_name: string;
+  groups: ConsolidatedRuleGroup[];
+  reasoning_text: string;
+}
+
+export type ConsolidatePreferencesStreamEvent =
+  | { type: "start"; provider_id: string; provider_name: string; model: string }
+  | { type: "reasoning"; delta: string }
+  | { type: "promote_to_reasoning"; delta: string }
+  | { type: "done"; result: ConsolidatePreferencesStreamResult }
   | { type: "error"; message: string };
