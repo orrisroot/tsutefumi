@@ -31,6 +31,7 @@ import {
 import { api } from "../api/client";
 import { interpolate, useI18n } from "../i18n";
 import type { MarkdownFormatTemplate } from "../types";
+import { neutralizeRemoteImages } from "../utils/markdownImages";
 import {
   buildDirectMarkdown,
   type DirectSaveVariant,
@@ -110,24 +111,28 @@ export function SaveMarkdownModal({
   const [directVariant, setDirectVariant] = useState<DirectSaveVariant>("translation");
   const buildDirectForVariant = useCallback(
     (variant: DirectSaveVariant) =>
-      buildDirectMarkdown({
-        variant,
-        translatedText,
+      // The translation is model output: remote images it added become links (see the AI tab)
+      neutralizeRemoteImages(
+        buildDirectMarkdown({
+          variant,
+          translatedText,
+          sourceText,
+          sourceLangLabel,
+          targetLangLabel,
+          toneLabel,
+          modelLabel: activeModelLabel,
+          labels: {
+            docTitle: s.directDocTitle,
+            translationHeading: s.directTranslationHeading,
+            sourceHeading: s.directSourceHeading,
+            metaLang: s.directMetaLang,
+            metaTone: s.directMetaTone,
+            metaModel: s.directMetaModel,
+            metaSavedAt: s.directMetaSavedAt,
+          },
+        }),
         sourceText,
-        sourceLangLabel,
-        targetLangLabel,
-        toneLabel,
-        modelLabel: activeModelLabel,
-        labels: {
-          docTitle: s.directDocTitle,
-          translationHeading: s.directTranslationHeading,
-          sourceHeading: s.directSourceHeading,
-          metaLang: s.directMetaLang,
-          metaTone: s.directMetaTone,
-          metaModel: s.directMetaModel,
-          metaSavedAt: s.directMetaSavedAt,
-        },
-      }),
+      ),
     [
       translatedText,
       sourceText,
@@ -279,6 +284,10 @@ export function SaveMarkdownModal({
         streamBatcher.cancel();
         if (abortRef.current === controller) {
           abortRef.current = null;
+          // Before the result can be copied or saved, remote images the model added (not found in
+          // the source or the instruction) become links. Later hand edits are left alone.
+          const userText = `${sourceText}\n${customInstruction}`;
+          setAiMarkdown((current) => neutralizeRemoteImages(current, userText));
           setIsFormatting(false);
         }
       }

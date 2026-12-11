@@ -608,6 +608,96 @@ describe.each([
     expect(Number.isFinite(Date.parse(rules[0]?.created_at ?? ""))).toBe(true);
   });
 
+  it("keeps merge imports out of read-only profiles that already exist", async () => {
+    const store = createPersonalizationStore({
+      dbName: "test_import_read_only",
+      idbFactory: factoryBuilder(),
+      now: makeClock(),
+      generateId: makeIdGenerator("ro"),
+    });
+    const teamBundle = {
+      format: PERSONALIZATION_BUNDLE_FORMAT,
+      schema_version: 1,
+      exported_at: "2026-12-09T00:00:00.000Z",
+      profiles: [{ id: "team", name: "Team", ownership: "team", read_only: true }],
+      preference_rules: [{ id: "t1", profile_id: "team", rule: "Team rule" }],
+      glossary_entries: [],
+    };
+    const first = await store.importBundle(teamBundle, { mode: "merge" });
+    expect(first.preferenceRulesImported).toBe(1);
+
+    // A later backup cannot slip entries into the read-only profile
+    const res = await store.importBundle(
+      {
+        ...teamBundle,
+        profiles: [],
+        preference_rules: [{ id: "x1", profile_id: "team", rule: "Injected rule" }],
+        glossary_entries: [
+          { id: "x2", profile_id: "team", source_term: "API", do_not_translate: true },
+        ],
+      },
+      { mode: "merge" },
+    );
+    expect(res.preferenceRulesImported).toBe(0);
+    expect(res.glossaryEntriesImported).toBe(0);
+    expect(res.skipped).toBe(2);
+    expect((await store.listPreferenceRules()).map((r) => r.rule)).toEqual(["Team rule"]);
+    expect(await store.listGlossaryEntries()).toEqual([]);
+
+    // The user can still remove the imported read-only profile
+    expect(await store.deleteProfile("team")).toBe(true);
+    expect(await store.listPreferenceRules()).toEqual([]);
+  });
+
+  it("forgets provenance that points at deleted histories and keeps the entries", async () => {
+    const store = createPersonalizationStore({
+      dbName: "test_forget_histories",
+      idbFactory: factoryBuilder(),
+      now: makeClock(),
+      generateId: makeIdGenerator("fh"),
+    });
+    const fromDeleted = await store.upsertPreferenceRule({
+      category: "style",
+      rule: "Rule from a deleted history",
+      origin: "qa_extract",
+      provenance: { history_id: "h-gone", qa_message_ids: ["q1"], snippet: "secret excerpt" },
+    });
+    const fromKept = await store.upsertPreferenceRule({
+      category: "style",
+      rule: "Rule from a kept history",
+      origin: "qa_extract",
+      provenance: { history_id: "h-kept", snippet: "kept excerpt" },
+    });
+    const merged = await store.upsertPreferenceRule({
+      category: "style",
+      rule: "Merged rule",
+      origin: "merged",
+      provenance: { history_id: "h-gone", merged_from_ids: ["a", "b"] },
+    });
+    const term = await store.upsertGlossaryEntry({
+      source_term: "Tenant",
+      target_term: "テナント",
+      provenance: { history_id: "h-gone", snippet: "another excerpt" },
+    });
+
+    expect(await store.forgetHistories(["h-gone", "h-unrelated"])).toBe(3);
+
+    const rules = new Map((await store.listPreferenceRules()).map((r) => [r.id, r]));
+    expect(rules.get(fromDeleted.id)?.provenance).toBeNull();
+    expect(rules.get(fromDeleted.id)?.updated_at).toBe(fromDeleted.updated_at);
+    expect(rules.get(fromKept.id)?.provenance).toEqual({
+      history_id: "h-kept",
+      snippet: "kept excerpt",
+    });
+    expect(rules.get(merged.id)?.provenance).toEqual({ merged_from_ids: ["a", "b"] });
+    const glossary = await store.listGlossaryEntries();
+    expect(glossary.find((g) => g.id === term.id)?.provenance).toBeNull();
+
+    // Nothing left to forget
+    expect(await store.forgetHistories(["h-gone"])).toBe(0);
+    expect(await store.forgetHistories([])).toBe(0);
+  });
+
   it("exports and imports versioned JSON bundles across merge and replace modes while preserving glossary entries", async () => {
     const sourceStore = createPersonalizationStore({
       dbName: "test_export_src",

@@ -11,17 +11,31 @@ export interface HistoryExportPayload {
 
 // Neutralize leading control chars and whitespace-prefixed spreadsheet formulas.
 const FORMULA_PREFIX_RE = /^[\t\r\n]|^\s*[=+\-@]/;
+const LEADING_QUOTES_RE = /^'*/;
+
+/**
+ * Whether a cell gets a `'` in front on export. Values that already start with quotes before a
+ * formula character get one more, so that {@link removeCsvFormulaGuard} can undo it exactly.
+ */
+function needsFormulaGuard(value: string): boolean {
+  return FORMULA_PREFIX_RE.test(value.replace(LEADING_QUOTES_RE, ""));
+}
 
 /**
  * Escape a CSV field per RFC 4180 and neutralize spreadsheet formula injection
  * when cells start with =, +, -, @, tab, or CR.
  */
 export function escapeCsvCell(value: string): string {
-  const safe = FORMULA_PREFIX_RE.test(value) ? `'${value}` : value;
+  const safe = needsFormulaGuard(value) ? `'${value}` : value;
   if (/[",\r\n]/.test(safe)) {
     return `"${safe.replace(/"/g, '""')}"`;
   }
   return safe;
+}
+
+/** Removes the `'` that {@link escapeCsvCell} put in front of a formula-like cell. */
+export function removeCsvFormulaGuard(cell: string): string {
+  return cell.startsWith("'") && needsFormulaGuard(cell.slice(1)) ? cell.slice(1) : cell;
 }
 
 function formatQaTranscript(record: TranslationHistoryRecord): string {
@@ -110,9 +124,16 @@ export function formatHistoriesAsCsv(records: readonly TranslationHistoryRecord[
   return `\uFEFF${[headers.join(","), ...rows].join("\r\n")}\r\n`;
 }
 
+/**
+ * Rewrites model-written Markdown before export, given the text the user wrote themselves
+ * (`neutralizeRemoteImages` from markdownImages.ts, passed in so this module stays light).
+ */
+export type MarkdownExportFilter = (markdown: string, userText: string) => string;
+
 export function formatHistoriesAsMarkdown(
   records: readonly TranslationHistoryRecord[],
   exportedAt = new Date().toISOString(),
+  filterAnswer?: MarkdownExportFilter,
 ): string {
   const lines: string[] = [
     "# TsuteFumi Translation History",
@@ -158,11 +179,21 @@ export function formatHistoriesAsMarkdown(
     if (record.qa_messages.length > 0) {
       lines.push("### Follow-up Q&A");
       lines.push("");
+      // Answers are the only Markdown here that is not inside a code fence
+      const userText = [
+        record.source_text,
+        record.custom_instruction,
+        ...record.qa_messages.filter((msg) => msg.role === "user").map((msg) => msg.content),
+      ].join("\n");
       for (const msg of record.qa_messages) {
         const speaker = msg.role === "user" ? "**User**" : "**Assistant**";
         lines.push(`${speaker}:`);
         lines.push("");
-        lines.push(msg.content);
+        lines.push(
+          msg.role === "assistant" && filterAnswer
+            ? filterAnswer(msg.content, userText)
+            : msg.content,
+        );
         lines.push("");
       }
     }
@@ -179,7 +210,7 @@ export function formatHistoriesAsMarkdown(
 export function buildHistoryExport(
   records: readonly TranslationHistoryRecord[],
   format: HistoryExportFormat,
-  options?: { now?: Date; favoritesOnly?: boolean },
+  options?: { now?: Date; favoritesOnly?: boolean; filterMarkdownAnswer?: MarkdownExportFilter },
 ): HistoryExportPayload {
   const now = options?.now ?? new Date();
   const iso = now.toISOString();
@@ -203,7 +234,7 @@ export function buildHistoryExport(
       return {
         filename: `tsutefumi-history${scope}-${slug}.md`,
         mimeType: "text/markdown;charset=utf-8",
-        content: formatHistoriesAsMarkdown(records, iso),
+        content: formatHistoriesAsMarkdown(records, iso, options?.filterMarkdownAnswer),
       };
   }
 }

@@ -12,7 +12,7 @@ import {
 import { sanitizeSingleLineText } from "../../shared/personalization.ts";
 import type { CreateGlossaryEntryInput } from "../storage/personalizationStore";
 import type { GlossaryEntryRecord } from "../types";
-import { escapeCsvCell } from "./historyExport";
+import { escapeCsvCell, removeCsvFormulaGuard } from "./historyExport";
 
 export interface ParseGlossaryCsvDefaults {
   profileId?: string;
@@ -244,7 +244,9 @@ export function parseGlossaryCsv(
   for (const cols of dataRows) {
     const getCol = (key: ColumnKey, positionalIndex: number): string => {
       const idx = hasHeader ? headerMap.get(key) : positionalIndex;
-      return idx !== undefined && idx >= 0 && idx < cols.length ? (cols[idx] ?? "") : "";
+      const cell = idx !== undefined && idx >= 0 && idx < cols.length ? (cols[idx] ?? "") : "";
+      // Our own export puts "'" before cells such as "-v" or "@user": read them back unchanged
+      return removeCsvFormulaGuard(cell);
     };
 
     const sourceTerm = sanitizeSingleLineText(getCol("source_term", 0), MAX_GLOSSARY_TERM_CHARS);

@@ -125,4 +125,21 @@ describe("glossaryCsv utilities", () => {
     expect(csv).toContain('"Contains, comma"');
     expect(csv).toContain("TsuteFumi,,true,true,,en,ja");
   });
+
+  it("reads its own export back without the formula guard quotes", () => {
+    const terms = ["-v", "@user", "=SUM(A1)", " +1", "'=quoted", "''@two", "it's", "'plain"];
+    const csv = formatGlossaryAsCsv(
+      terms.map((term, i) =>
+        makeGlossaryEntry({ id: `g-${i}`, source_term: term, target_term: term, note: term }),
+      ),
+    );
+    const parsed = parseGlossaryCsv(csv);
+    expect(parsed.entries.map((e) => [e.source_term, e.target_term, e.note])).toEqual(
+      terms.map((term) => {
+        // Cells are trimmed on import, so only the leading space of " +1" is lost
+        const trimmed = term.trim();
+        return [trimmed, trimmed, trimmed];
+      }),
+    );
+  });
 });

@@ -12,6 +12,20 @@ interface MarkdownBlock {
 
 const HEADING_RE = /^\s{0,3}#{1,6}\s+\S/;
 const FENCE_OPEN_RE = /^(\s{0,3})(`{3,}|~{3,})/;
+/**
+ * How many "\n" a string starts or ends with. A loop rather than `/\n+$/`, which retries from
+ * every newline in a long run that does not reach the end and so takes quadratic time.
+ */
+function countEdgeNewlines(text: string, edge: "start" | "end"): number {
+  let count = 0;
+  if (edge === "start") {
+    while (count < text.length && text.charCodeAt(count) === 10) count += 1;
+  } else {
+    while (count < text.length && text.charCodeAt(text.length - 1 - count) === 10) count += 1;
+  }
+  return count;
+}
+
 const HR_RE = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
 
 /**
@@ -181,10 +195,10 @@ export function parseMarkdownDocument(
       continue;
     }
 
-    const leadingMatch = /^\n+/.exec(block.content);
-    const trailingMatch = /\n+$/.exec(block.content);
-    const leading = leadingMatch?.[0] ?? "";
-    const trailing = trailingMatch?.[0] ?? "";
+    const leading = block.content.slice(0, countEdgeNewlines(block.content, "start"));
+    const trailing = block.content.slice(
+      block.content.length - countEdgeNewlines(block.content, "end"),
+    );
     const core = block.content.slice(
       leading.length,
       trailing.length ? block.content.length - trailing.length : block.content.length,
@@ -241,10 +255,16 @@ export function parseMarkdownDocument(
           rebuiltLines.push(`${slot.leadingNewlines}${text}${slot.trailingNewlines}`);
         }
       }
-      const finalMarkdown = `${rebuiltLines
-        .join("\n")
-        .replace(/\n{3,}/g, "\n\n")
-        .trimEnd()}\n`;
+      // Remote images the model added to the translation (absent from the source document) are
+      // saved as links. Loaded on demand to keep the Markdown parser out of the main bundle.
+      const { neutralizeRemoteImages } = await import("../markdownImages");
+      const finalMarkdown = neutralizeRemoteImages(
+        `${rebuiltLines
+          .join("\n")
+          .replace(/\n{3,}/g, "\n\n")
+          .trimEnd()}\n`,
+        normalized,
+      );
       return {
         filename: buildTranslatedFilename(filename, targetLang, ".md"),
         mimeType: "text/markdown;charset=utf-8",

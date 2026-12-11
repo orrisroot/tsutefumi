@@ -98,7 +98,15 @@ export const HistorySidebar = memo(function HistorySidebar({
     try {
       const fullRecords = await onFetchFullHistories();
       if (fullRecords.length === 0) return;
-      const payload = buildHistoryExport(fullRecords, format, { favoritesOnly: onlyFavorites });
+      // Remote images in Q&A answers are saved as links (parser loaded only for Markdown)
+      const filterMarkdownAnswer =
+        format === "markdown"
+          ? (await import("../utils/markdownImages")).neutralizeRemoteImages
+          : undefined;
+      const payload = buildHistoryExport(fullRecords, format, {
+        favoritesOnly: onlyFavorites,
+        filterMarkdownAnswer,
+      });
       triggerFileDownload(payload);
       setExportMenuOpen(false);
       const label =

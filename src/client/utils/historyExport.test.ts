@@ -119,4 +119,23 @@ describe("historyExport", () => {
     expect(csvPayload.filename).toBe("tsutefumi-history-favorites-20261207-153045.csv");
     expect(mdPayload.filename).toBe("tsutefumi-history-20261207-153045.md");
   });
+
+  it("passes only Q&A answers through the Markdown filter, with the user's own text", () => {
+    const seen: Array<{ markdown: string; userText: string }> = [];
+    const md = formatHistoriesAsMarkdown(
+      SAMPLE_RECORDS.slice(0, 1),
+      "2026-12-07T07:00:00.000Z",
+      (markdown, userText) => {
+        seen.push({ markdown, userText });
+        return "[filtered answer]";
+      },
+    );
+    const record = SAMPLE_RECORDS[0];
+    const answers = record?.qa_messages.filter((msg) => msg.role === "assistant") ?? [];
+    expect(seen.map((call) => call.markdown)).toEqual(answers.map((msg) => msg.content));
+    expect(seen[0]?.userText).toContain(record?.source_text);
+    expect(seen[0]?.userText).toContain("Is this polite enough?");
+    expect(md).toContain("[filtered answer]");
+    expect(md).toContain("Is this polite enough?");
+  });
 });

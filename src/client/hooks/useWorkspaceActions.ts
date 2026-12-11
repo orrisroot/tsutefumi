@@ -3,12 +3,14 @@ import { MAX_SOURCE_TEXT_CHARS } from "../../shared/constants.ts";
 import type { QAPanelHandle } from "../components/QAPanel";
 import type { WorkspaceMode } from "../components/TranslatorWorkspace";
 import { useI18n } from "../i18n";
+import { documentCheckpointStore } from "../storage/documentCheckpointStore";
 import {
   generateHistoryId,
   historyStore,
   isPrivateHistoryId,
   PRIVATE_HISTORY_ID_PREFIX,
 } from "../storage/historyStore";
+import { personalizationStore } from "../storage/personalizationStore";
 import type {
   HistorySummaryRecord,
   LLMProvider,
@@ -21,6 +23,15 @@ import {
   type TranslationSettingsSnapshot,
 } from "../utils/translationSettings";
 import type { ExecuteTranslationOptions } from "./useTextTranslation";
+
+/**
+ * Rules and glossary entries keep only their own text once the history they were taken from is
+ * deleted: the excerpt and ids pointing at it go too. Failure leaves them as they were.
+ */
+function forgetDeletedHistories(historyIds: readonly string[]): void {
+  if (historyIds.length === 0) return;
+  void personalizationStore.forgetHistories(historyIds).catch(() => {});
+}
 
 export interface UseWorkspaceActionsParams {
   workspaceMode: WorkspaceMode;
@@ -423,6 +434,7 @@ export function useWorkspaceActions({
     async (id: string) => {
       try {
         await historyStore.delete(id);
+        forgetDeletedHistories([id]);
         if (currentHistory?.id === id) {
           handleNewTranslation();
         }
@@ -437,7 +449,10 @@ export function useWorkspaceActions({
   const handleClearHistories = useCallback(
     async (keepFavorites: boolean) => {
       try {
-        await historyStore.clear(keepFavorites);
+        const { deletedIds } = await historyStore.clear(keepFavorites);
+        forgetDeletedHistories(deletedIds);
+        // Saved progress of unfinished document translations holds document text too
+        documentCheckpointStore.clearAll();
         if (
           currentHistory &&
           !isPrivateHistoryId(currentHistory.id) &&

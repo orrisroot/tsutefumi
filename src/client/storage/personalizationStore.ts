@@ -198,10 +198,30 @@ export interface PersonalizationStore {
   getActiveProfileIds(): Promise<string[]>;
   setActiveProfileIds(profileIds: readonly string[]): Promise<string[]>;
 
+  /**
+   * Removes what rules and glossary entries remember about deleted translation histories (the
+   * history id, its Q&A message ids and the text excerpt taken from it). The entries themselves
+   * stay. Returns how many entries changed.
+   */
+  forgetHistories(historyIds: readonly string[]): Promise<number>;
+
   exportBundle(): Promise<PersonalizationExportBundle>;
   importBundle(raw: unknown, options?: { mode?: "merge" | "replace" }): Promise<ImportBundleResult>;
 
   subscribe(listener: () => void): () => void;
+}
+
+/**
+ * The provenance without what came from one of `historyIds`, or the same object when nothing
+ * refers to them. Provenance left with nothing to say becomes null.
+ */
+function withoutHistoryProvenance(
+  provenance: RuleProvenance | null | undefined,
+  historyIds: ReadonlySet<string>,
+): RuleProvenance | null | undefined {
+  if (!provenance?.history_id || !historyIds.has(provenance.history_id)) return provenance;
+  const { history_id: _historyId, qa_message_ids: _qaIds, snippet: _snippet, ...rest } = provenance;
+  return Object.keys(rest).length > 0 ? rest : null;
 }
 
 export interface CreatePersonalizationStoreOptions {
@@ -1295,6 +1315,34 @@ export function createPersonalizationStore(
       return next;
     },
 
+    async forgetHistories(historyIds: readonly string[]): Promise<number> {
+      const targets = new Set(historyIds.filter((id) => typeof id === "string" && id));
+      if (targets.size === 0) return 0;
+
+      // updated_at is left alone: this is cleanup, not an edit, and it must not reorder entries.
+      // Read-only profiles are included: the excerpt is the user's own text either way.
+      const changed = await withTables(["rules", "glossary"], "readwrite", async (t) => {
+        const [rules, glossary] = await Promise.all([t.rules.getAll(), t.glossary.getAll()]);
+        let count = 0;
+        for (const rule of rules) {
+          const provenance = withoutHistoryProvenance(rule.provenance, targets);
+          if (provenance === rule.provenance) continue;
+          t.rules.put({ ...rule, provenance: provenance ?? null });
+          count += 1;
+        }
+        for (const entry of glossary) {
+          const provenance = withoutHistoryProvenance(entry.provenance, targets);
+          if (provenance === entry.provenance) continue;
+          t.glossary.put({ ...entry, provenance: provenance ?? null });
+          count += 1;
+        }
+        return count;
+      });
+
+      if (changed > 0) tabSync.notify();
+      return changed;
+    },
+
     async exportBundle(): Promise<PersonalizationExportBundle> {
       const [profiles, preference_rules, glossary_entries] = await Promise.all([
         listProfiles(),
@@ -1440,10 +1488,13 @@ export function createPersonalizationStore(
 
           const knownProfileIds = new Set<string>([DEFAULT_PROFILE_ID]);
           const existingProfileMap = new Map<string, RuleProfileRecord>();
+          // A merge must not add to a read-only profile already here, the same as any other edit.
+          const lockedProfileIds = new Set<string>();
           if (mode === "merge") {
             for (const p of existingProfiles) {
               knownProfileIds.add(p.id);
               existingProfileMap.set(p.id, p);
+              if (p.read_only && p.id !== DEFAULT_PROFILE_ID) lockedProfileIds.add(p.id);
             }
           }
 
@@ -1509,6 +1560,10 @@ export function createPersonalizationStore(
             const safeProfileId = knownProfileIds.has(rec.profile_id)
               ? rec.profile_id
               : DEFAULT_PROFILE_ID;
+            if (lockedProfileIds.has(safeProfileId)) {
+              skipped += 1;
+              continue;
+            }
             const dedupeKey = makePreferenceRuleDedupeKey({
               profile_id: safeProfileId,
               rule: rec.rule,
@@ -1550,6 +1605,10 @@ export function createPersonalizationStore(
             const safeProfileId = knownProfileIds.has(rec.profile_id)
               ? rec.profile_id
               : DEFAULT_PROFILE_ID;
+            if (lockedProfileIds.has(safeProfileId)) {
+              skipped += 1;
+              continue;
+            }
             const candidate: GlossaryEntryRecord = {
               ...rec,
               profile_id: safeProfileId,

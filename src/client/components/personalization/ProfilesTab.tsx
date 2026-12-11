@@ -255,16 +255,20 @@ export function ProfilesTab({
                   </p>
                 </div>
 
-                {!privateMode && !profile.read_only && (
+                {/* A read-only profile cannot be edited, but it can still be removed: otherwise one
+                    that arrived in an imported backup could never be taken out again. */}
+                {!privateMode && (!profile.read_only || !profile.is_default) && (
                   <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => openEditForm(profile)}
-                      aria-label={p.editAria}
-                      className={iconButtonClass("ghost", "sm")}
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
+                    {!profile.read_only && (
+                      <button
+                        type="button"
+                        onClick={() => openEditForm(profile)}
+                        aria-label={p.editAria}
+                        className={iconButtonClass("ghost", "sm")}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                     {!profile.is_default && (
                       <button
                         type="button"

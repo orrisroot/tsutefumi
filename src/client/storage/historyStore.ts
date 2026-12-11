@@ -66,7 +66,8 @@ export interface HistoryStore {
   ): Promise<TranslationHistoryRecord | null>;
   clearQA(id: string): Promise<TranslationHistoryRecord | null>;
   delete(id: string): Promise<void>;
-  clear(keepFavorites?: boolean): Promise<{ deleted: number }>;
+  /** Deletes all histories (or all but favorites) and reports which ids were removed. */
+  clear(keepFavorites?: boolean): Promise<{ deleted: number; deletedIds: string[] }>;
   subscribe(listener: () => void): () => void;
 }
 
@@ -568,18 +569,18 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
       notifyOtherTabs();
     },
 
-    async clear(keepFavorites = true): Promise<{ deleted: number }> {
+    async clear(keepFavorites = true): Promise<{ deleted: number; deletedIds: string[] }> {
       const db = await openDb();
       if (!db) {
-        let deleted = 0;
+        const deletedIds: string[] = [];
         for (const [key, item] of memoryFallback.entries()) {
           if (!keepFavorites || !item.is_favorite) {
             memoryFallback.delete(key);
-            deleted += 1;
+            deletedIds.push(key);
           }
         }
         notifyOtherTabs();
-        return { deleted };
+        return { deleted: deletedIds.length, deletedIds };
       }
 
       const tx = db.transaction(STORE_NAME, "readwrite");
@@ -587,18 +588,18 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
       const store = tx.objectStore(STORE_NAME);
       const all = await requestToPromise<TranslationHistoryRecord[]>(store.getAll());
 
-      let deleted = 0;
+      const deletedIds: string[] = [];
       for (const raw of all) {
         const item = normalizeRecord(raw);
         if (!keepFavorites || !item.is_favorite) {
           store.delete(item.id);
-          deleted += 1;
+          deletedIds.push(item.id);
         }
       }
       await done;
 
       notifyOtherTabs();
-      return { deleted };
+      return { deleted: deletedIds.length, deletedIds };
     },
 
     subscribe(listener: () => void): () => void {

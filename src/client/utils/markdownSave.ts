@@ -164,6 +164,8 @@ export function buildDirectMarkdown({
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
+const MAX_FILENAME_HEADING_SCAN_CHARS = 1000;
+
 function stripInlineMarkdown(text: string): string {
   return text
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
@@ -193,7 +195,11 @@ export function suggestMarkdownFilename(
     if (!line) continue;
     const match = /^#{1,3}\s+(.+)$/.exec(line);
     if (match?.[1]) {
-      const slug = sanitizeFilenameBase(stripInlineMarkdown(match[1]));
+      // The slug keeps at most 48 characters: cap the text first, since the inline-Markdown
+      // regexes can take quadratic time on one very long crafted heading line.
+      const slug = sanitizeFilenameBase(
+        stripInlineMarkdown(match[1].slice(0, MAX_FILENAME_HEADING_SCAN_CHARS)),
+      );
       if (slug) {
         return `${slug}.md`;
       }

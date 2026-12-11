@@ -370,7 +370,7 @@ describe.each([
 
     // Clear histories keeping favorites removes only h2
     const clearResult = await store.clear(true);
-    expect(clearResult.deleted).toBe(1);
+    expect(clearResult).toEqual({ deleted: 1, deletedIds: [h2.id] });
     expect(await store.get(h1.id)).not.toBeNull();
     expect(await store.get(h2.id)).toBeNull();
 

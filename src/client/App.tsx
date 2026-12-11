@@ -43,6 +43,7 @@ import {
   loadThemePreference,
   loadTonePreference,
   loadWorkspaceModePreference,
+  STORAGE_KEYS,
   saveCustomInstructionPreference,
   savePrivateModePreference,
   saveSidebarOpenPreference,
@@ -78,6 +79,8 @@ export function App() {
   const [darkMode, setDarkMode] = useState<boolean>(() => loadThemePreference());
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => loadSidebarOpenPreference());
   const [privateMode, setPrivateMode] = useState<boolean>(() => loadPrivateModePreference());
+  const privateModeRef = useRef(privateMode);
+  privateModeRef.current = privateMode;
 
   // Providers & backend metadata
   const {
@@ -185,6 +188,18 @@ export function App() {
     }
   }, [privateMode]);
 
+  // Private mode is one setting for the whole browser: follow changes made in other tabs, so a
+  // tab left open does not keep saving history after private mode was turned on elsewhere.
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === STORAGE_KEYS.privateMode || event.key === null) {
+        setPrivateMode(loadPrivateModePreference());
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, []);
+
   useEffect(() => {
     saveWorkspaceModePreference(workspaceMode);
   }, [workspaceMode]);
@@ -201,11 +216,13 @@ export function App() {
     saveTonePreference(selectedTone);
   }, [selectedTone]);
 
+  // Saves only edits made outside private mode: reading the mode through a ref keeps text typed
+  // during private mode from being saved when private mode is turned off.
   useEffect(() => {
-    if (!privateMode) {
+    if (!privateModeRef.current) {
       saveCustomInstructionPreference(customInstruction);
     }
-  }, [customInstruction, privateMode]);
+  }, [customInstruction]);
 
   const handleToggleSidebar = useCallback(() => {
     setSidebarOpen((prev) => !prev);
@@ -1030,6 +1047,7 @@ export function App() {
               <QAPanel
                 ref={qaPanelRef}
                 historyId={currentHistory?.id ?? null}
+                sourceText={currentHistory?.source_text ?? ""}
                 messages={qaMessages}
                 suggestions={localizedQaSuggestions}
                 isStreaming={isQaStreaming}

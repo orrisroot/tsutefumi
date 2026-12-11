@@ -94,6 +94,58 @@ function detectHeadingLevel(paragraphXml: string): number | null {
   return null;
 }
 
+const WHITESPACE_CHAR_RE = /\s/;
+const TEXT_CLOSE_TAG = "</w:t>";
+
+/** Whether `xml` has `name` at `at`, followed by `>` or whitespace (so `<w:p` is not `<w:pPr`). */
+function startsElement(xml: string, at: number, name: string): boolean {
+  if (!xml.startsWith(name, at)) return false;
+  const next = xml.charAt(at + name.length);
+  return next === ">" || (next !== "" && WHITESPACE_CHAR_RE.test(next));
+}
+
+/**
+ * The `<w:p …>`, `</w:p>` and `<w:t …>…</w:t>` tokens of `xml`, in order, found in linear time.
+ * It yields what `/<\/?w:p(?:\s[^>]*)?>|<w:t(?:\s[^>]*)?>[\s\S]*?<\/w:t>/g` would match, but the
+ * regex rescans the rest of the part for every `<w:t>` left unclosed, which a crafted .docx can
+ * use to freeze the page. Here each `>` and `</w:t>` search starts where the last one ended.
+ */
+function* scanDocxTokens(xml: string): Generator<{ token: string; start: number }> {
+  let pos = 0;
+  // Next ">" at or after the current "<" (-1: none left, so no further tag can complete)
+  let nextGt = -2;
+  // Next "</w:t>" after the current <w:t> open tag (-1: none left)
+  let nextTextClose = -2;
+  while (pos < xml.length) {
+    const lt = xml.indexOf("<", pos);
+    if (lt === -1) return;
+    pos = lt + 1;
+
+    const isParagraph = startsElement(xml, lt, "<w:p") || startsElement(xml, lt, "</w:p");
+    const isText = !isParagraph && startsElement(xml, lt, "<w:t");
+    if (!isParagraph && !isText) continue;
+
+    if (nextGt !== -1 && nextGt <= lt) nextGt = xml.indexOf(">", lt + 1);
+    if (nextGt === -1) return;
+    const gt = nextGt;
+
+    if (isParagraph) {
+      yield { token: xml.slice(lt, gt + 1), start: lt };
+      pos = gt + 1;
+      continue;
+    }
+
+    if (nextTextClose !== -1 && nextTextClose <= gt) {
+      nextTextClose = xml.indexOf(TEXT_CLOSE_TAG, gt + 1);
+    }
+    // Unclosed: like the regex, skip this <w:t> and keep looking for paragraph tags
+    if (nextTextClose === -1) continue;
+    const end = nextTextClose + TEXT_CLOSE_TAG.length;
+    yield { token: xml.slice(lt, end), start: lt };
+    pos = end;
+  }
+}
+
 /**
  * Extract translatable `<w:p>` paragraph units from an OOXML part (e.g.
  * `word/document.xml`), handling nested paragraphs inside textboxes cleanly by
@@ -105,14 +157,10 @@ export function extractDocxParagraphs(xml: string, xmlPartName: string): DocxPar
     runs: DocxTextRunSpan[];
   }
 
-  const tagRe = /<\/?w:p(?:\s[^>]*)?>|<w:t(?:\s[^>]*)?>[\s\S]*?<\/w:t>/g;
   const stack: OpenParagraph[] = [];
   const paragraphs: DocxParagraphUnit[] = [];
 
-  for (const match of xml.matchAll(tagRe)) {
-    const token = match[0];
-    const start = match.index ?? 0;
-
+  for (const { token, start } of scanDocxTokens(xml)) {
     if (token.startsWith("<w:t")) {
       const top = stack[stack.length - 1];
       if (!top) continue;

@@ -73,6 +73,8 @@ export interface QAPersonalizationProps {
 
 interface QAPanelProps {
   historyId: string | null;
+  /** Source text of the translation the Q&A is about; its image URLs are kept on save. */
+  sourceText?: string;
   messages: QAMessage[];
   suggestions: string[];
   isStreaming: boolean;
@@ -89,6 +91,7 @@ interface QAPanelProps {
 
 export const QAPanel = memo(function QAPanel({
   historyId,
+  sourceText = "",
   messages,
   suggestions,
   isStreaming,
@@ -203,10 +206,23 @@ export const QAPanel = memo(function QAPanel({
     }
   };
 
-  const handleSaveMarkdown = (id: string, text: string) => {
+  const handleSaveMarkdown = async (id: string, text: string) => {
     const clean = unwrapOuterMarkdownFence(text);
     const filename = suggestMarkdownFilename(clean, "tsutefumi-qa");
-    downloadMarkdownFile(`${clean}\n`, filename);
+    let content: string;
+    try {
+      // Loaded on demand to keep the Markdown parser out of the main bundle
+      const { neutralizeRemoteImages } = await import("../utils/markdownImages");
+      const userText = [
+        sourceText,
+        ...messages.filter((msg) => msg.role === "user").map((msg) => msg.content),
+      ].join("\n");
+      // Remote images the model added (not in the source or the questions) are saved as links
+      content = neutralizeRemoteImages(clean, userText);
+    } catch {
+      return;
+    }
+    downloadMarkdownFile(`${content}\n`, filename);
     setSavedId(id);
     window.setTimeout(() => setSavedId((curr) => (curr === id ? null : curr)), 1800);
   };
@@ -363,7 +379,7 @@ export const QAPanel = memo(function QAPanel({
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => handleSaveMarkdown(msg.id, msg.content)}
+                                onClick={() => void handleSaveMarkdown(msg.id, msg.content)}
                                 title={qa.saveMdTitle}
                                 className={buttonClass("ghost", "xs")}
                               >

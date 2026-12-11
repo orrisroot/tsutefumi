@@ -142,6 +142,30 @@ describe("React component rendering & security invariants", () => {
     expect(html).toContain("overflow-x-auto");
   });
 
+  it("shows where MarkdownPreview links lead unless the link text already says so", () => {
+    const html = renderToStaticMarkup(
+      <MarkdownPreview
+        content={[
+          "[Official docs](https://phish.example/login)",
+          "",
+          "<https://example.com/guide>",
+          "",
+          "[Write to us](mailto:help@example.org)",
+          "",
+          "[Look-alike](https://exаmple.com/)",
+        ].join("\n")}
+      />,
+    );
+    expect(html).toContain('title="https://phish.example/login"');
+    expect(html).toContain("Official docs</a><span");
+    expect(html).toContain("(phish.example)");
+    // An autolink already shows its destination
+    expect(html).not.toContain("(example.com)");
+    expect(html).toContain("(help@example.org)");
+    // International look-alike host names are shown in punycode
+    expect(html).toContain("(xn--exmple-4nf.com)");
+  });
+
   it("renders children normally in ErrorBoundary and displays an accessible fallback on error state", () => {
     const okHtml = renderToStaticMarkup(
       <ErrorBoundary>

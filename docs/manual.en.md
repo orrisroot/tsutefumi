@@ -174,6 +174,7 @@ Once a translation is complete, the Follow-up Q&A panel below lets you ask about
 - **Quick questions**: Suggested question chips appear above the input. Clicking one sends it immediately.
 - **Stopping generation**: Click "Stop" while an answer is streaming.
 - **Per-answer actions**: "Save .md" under each answer downloads that answer as a Markdown file; "Copy" copies it.
+- **Links in answers**: The destination (host name) is shown in parentheses after a link unless the link text already shows it. Hover over the link to see the full address.
 - **Extract preferences**: The button at the top right of the panel; see [9.3 Extracting Preferences from a Conversation](#93-extracting-preferences-from-a-conversation).
 - **Clear Q&A**: Clears the Q&A history for this translation.
 
@@ -214,6 +215,8 @@ Build Markdown directly from the current source and translation, without AI form
 | Translation only     | Saves only the translation.                           |
 | Source + Translation | Includes both the source text and the translation.    |
 | With metadata        | Also includes language, tone, model, saved time, etc. |
+
+In both tabs, images on other servers that do not appear in the source text (or in the formatting instruction) are saved as ordinary links. Viewers such as GitHub load images as soon as a file is opened, which would contact those servers. Raw HTML that points to such addresses is kept as plain text. The same applies to "Save .md" on Q&A answers, Markdown output from document translation, and Markdown history export.
 
 ---
 
@@ -275,7 +278,7 @@ _Figure 11: The history sidebar, with search, a favorites filter, and export._
 - Each entry shows the language direction, tone, Q&A exchange count, model name, and relative time. Clicking an entry restores that translation, including its Q&A.
 - **Search**: Search by source text, translation, or model name.
 - **Filter**: Switch between "All" and "Favorites". The ☆ icon toggles favorite status.
-- **Delete**: The trash icon deletes one record. "Clear history" at the bottom of the sidebar deletes all non-favorite records after a confirmation dialog.
+- **Delete**: The trash icon deletes one record. "Clear history" at the bottom of the sidebar deletes all non-favorite records after a confirmation dialog. Rules and glossary terms created from deleted records stay, but the excerpt they kept as their source is removed. Clearing history also discards the saved progress of unfinished document translations.
 - **New**: Starts a fresh translation. This resets the source, translation, and Q&A, and also resets the tone and additional instruction.
 - **Export**: Downloads the currently displayed records (after search/filtering) as JSON, CSV, or Markdown, including Q&A transcripts.
 
