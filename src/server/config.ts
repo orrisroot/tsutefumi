@@ -183,11 +183,15 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerCo
     warnings.push("ALLOWED_HOSTS=* disables Host header validation (DNS rebinding defense).");
   } else if (rawAllowedHosts.length > 0) {
     allowedHosts = rawAllowedHosts.map((entry) => entry.toLowerCase());
-  } else if (!trustProxy && LOOPBACK_BIND_HOSTS.has(host.toLowerCase())) {
-    // Protect local loopback deployments against DNS rebinding out of the box.
-    allowedHosts = [...DEFAULT_LOOPBACK_ALLOWED_HOSTS];
   } else {
-    allowedHosts = [];
+    // DNS rebinding defense is on by default, whatever the bind address: containers bind
+    // 0.0.0.0 inside the network namespace but are published on loopback by default.
+    allowedHosts = [...DEFAULT_LOOPBACK_ALLOWED_HOSTS];
+    if (trustProxy || !LOOPBACK_BIND_HOSTS.has(host.toLowerCase())) {
+      warnings.push(
+        `ALLOWED_HOSTS is not set, so only the Host headers ${DEFAULT_LOOPBACK_ALLOWED_HOSTS.join(", ")} are accepted. Set ALLOWED_HOSTS to the host names clients use (or "*" to disable the check).`,
+      );
+    }
   }
 
   const rateLimitWindowSeconds = Math.max(

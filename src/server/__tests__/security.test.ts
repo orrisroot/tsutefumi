@@ -935,6 +935,20 @@ describe("API security controls", () => {
     expect(defaultCfg.allowedHosts).toEqual(["localhost", "127.0.0.1", "[::1]"]);
     expect(defaultCfg.warnings).toEqual([]);
 
+    // Containers bind 0.0.0.0 and proxies rewrite Host: the loopback allowlist still applies
+    // (DNS rebinding defense) and a warning asks for ALLOWED_HOSTS.
+    for (const env of [{ HOST: "0.0.0.0" }, { TRUST_PROXY: "true" }]) {
+      const cfg = loadServerConfig(env);
+      expect(cfg.allowedHosts).toEqual(["localhost", "127.0.0.1", "[::1]"]);
+      expect(cfg.warnings.some((w) => w.startsWith("ALLOWED_HOSTS is not set"))).toBe(true);
+    }
+    const explicitHostsCfg = loadServerConfig({
+      HOST: "0.0.0.0",
+      ALLOWED_HOSTS: "Translate.Example.com",
+    });
+    expect(explicitHostsCfg.allowedHosts).toEqual(["translate.example.com"]);
+    expect(explicitHostsCfg.warnings).toEqual([]);
+
     const riskyCfg = loadServerConfig({
       PORT: "8000abc",
       RATE_LIMIT_WINDOW_SECONDS: "5m",

@@ -167,6 +167,7 @@ TSUTEFUMI_IMAGE=tsutefumi:local podman compose up -d
 Container configuration notes:
 
 - **Bind Address & Port**: By default `compose.yml` binds `127.0.0.1:${PORT:-8000}:8000` so the service listens on loopback only (Docker bypasses host UFW rules when binding `0.0.0.0`). Override with `PORT=8080` or `BIND_HOST=0.0.0.0` only on a trusted private network.
+- **Allowed Host Headers**: Without `ALLOWED_HOSTS`, only `localhost`, `127.0.0.1`, and `[::1]` are accepted as the `Host` header (DNS rebinding defense), whatever the bind address. When clients reach the service by another name, such as a LAN address with `BIND_HOST=0.0.0.0` or a reverse proxy host name, set `ALLOWED_HOSTS` to those names; other requests get `403 Host header is not allowed`.
 - **SELinux Hosts (Podman)**: Append `,Z` to the read-only directory mount in `compose.yml`:
   `./config:/app/config:ro,Z`.
 - **Provider Secrets**: Prefer mounting `./config/providers.json` (or Docker/Podman secrets referenced by `LLM_PROVIDERS_FILE`) over `LLM_PROVIDERS_JSON` so API keys stay out of container environment metadata (`docker inspect` / `/proc`).

@@ -21,7 +21,8 @@ services:
       PORT: "8000"
       # Optional subpath prefix when serving under a subdirectory (e.g., /translate) without stripping it at the proxy:
       # BASE_PATH: "/translate"
-      # Restrict allowed Host headers to mitigate DNS rebinding (recommended when exposing behind a proxy):
+      # Allowed Host headers (DNS rebinding defense). Defaults to localhost,127.0.0.1,[::1];
+      # required when clients use another name (BIND_HOST=0.0.0.0 on a LAN, or a reverse proxy):
       # ALLOWED_HOSTS: "translate.example.com"
       # Enable when running behind a trusted reverse proxy (Caddy/Nginx/Apache):
       # TRUST_PROXY: "true"

@@ -160,7 +160,7 @@ Copy `.env.example` to `.env` if needed (`.env` is loaded automatically at serve
 | `HOST`                          | `127.0.0.1`                | Bind address for the HTTP server (container image sets `0.0.0.0` internally while `compose.yml` binds `127.0.0.1`)  |
 | `PORT`                          | `8000`                     | Listen port for `/` and `/api/*`                                                                                    |
 | `BASE_PATH`                     | _(empty)_                  | Optional URL subpath prefix (e.g. `/translate`) when a reverse proxy preserves the prefix                           |
-| `ALLOWED_HOSTS`                 | _(loopback when local)_    | Comma-separated allowed `Host` headers for DNS rebinding defense (`*` disables; loopback `/api/health` is exempt)   |
+| `ALLOWED_HOSTS`                 | _(loopback names)_         | Comma-separated allowed `Host` headers for DNS rebinding defense (`*` disables; loopback `/api/health` is exempt)   |
 | `LLM_PROVIDERS_FILE`            | `./providers.json`         | Path to the JSON provider configuration file (hot-reloaded on change)                                               |
 | `LLM_PROVIDERS_JSON`            | _(empty)_                  | Inline JSON array taking precedence over `LLM_PROVIDERS_FILE` (cached; prefer mounted files or secrets in prod)     |
 | `MODEL_ID_SECRET`               | _(random per process)_     | Optional HMAC secret for stable opaque model IDs (`m_...`) across server restarts and multiple replicas             |
