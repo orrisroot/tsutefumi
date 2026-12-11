@@ -10,7 +10,7 @@ import {
 import { api } from "../api/client";
 import { releaseAbortController, replaceAbortController, runLlmStream } from "../api/llmStream";
 import { useI18n } from "../i18n";
-import { isPrivateHistoryId } from "../storage/historyStore";
+import { isPrivateContext } from "../storage/historyStore";
 import {
   type ApplyConsolidationGroupInput,
   type ConsolidatePreferenceRulesResult,
@@ -39,6 +39,7 @@ import type {
 import { triggerBlobDownload } from "../utils/download";
 import { formatGlossaryAsCsv, parseGlossaryCsv } from "../utils/glossaryCsv";
 import {
+  isPersonalizationActive,
   selectExistingGlossaryForExtraction,
   selectExistingPreferencesForExtraction,
 } from "../utils/personalizationPrompt";
@@ -132,6 +133,42 @@ export interface ImportGlossaryCsvResult {
   /** Subset of `skipped`: rows with an unsupported language code. */
   invalidLanguage: number;
 }
+
+const NOTHING_SAVED: SaveExtractedCandidatesResult = {
+  rulesSaved: 0,
+  glossarySaved: 0,
+  totalSaved: 0,
+};
+const NOTHING_CONSOLIDATED: ConsolidatePreferenceRulesResult = {
+  created: [],
+  removedIds: [],
+  skippedGroups: 0,
+};
+
+// Private Mode makes personalization read-only: the hook hands out these in place of the actions
+// that write, so the actions themselves do not check the mode.
+const writeNothing = async (): Promise<void> => {};
+const READ_ONLY_PROFILE_ACTIONS: ProfileActions = {
+  add: async () => null,
+  update: async () => null,
+  remove: async () => false,
+  toggleActive: writeNothing,
+};
+const READ_ONLY_RULE_ACTIONS: PreferenceRuleActions = {
+  add: async () => null,
+  update: async () => null,
+  toggle: writeNothing,
+  remove: writeNothing,
+  clear: writeNothing,
+};
+// Exporting only reads, so it stays available
+const READ_ONLY_GLOSSARY_WRITES: Omit<GlossaryActions, "exportCsv" | "importCsv"> = {
+  add: async () => null,
+  update: async () => null,
+  toggle: writeNothing,
+  remove: writeNothing,
+  clear: writeNothing,
+};
 
 export function usePersonalization({
   activeProvider,
@@ -315,7 +352,6 @@ export function usePersonalization({
   // Profile management
   const addProfile = useCallback(
     async (input: UpsertProfileInput): Promise<RuleProfileRecord | null> => {
-      if (privateMode) return null;
       const saved = await personalizationStore.upsertProfile({
         ...input,
         sort_order: input.sort_order ?? profiles.length,
@@ -326,22 +362,20 @@ export function usePersonalization({
       await reloadRules();
       return saved;
     },
-    [privateMode, profiles.length, activeProfileIds, reloadRules],
+    [profiles.length, activeProfileIds, reloadRules],
   );
 
   const updateProfile = useCallback(
     async (input: UpsertProfileInput): Promise<RuleProfileRecord | null> => {
-      if (privateMode) return null;
       const saved = await personalizationStore.upsertProfile(input);
       await reloadRules();
       return saved;
     },
-    [privateMode, reloadRules],
+    [reloadRules],
   );
 
   const deleteProfile = useCallback(
     async (id: string): Promise<boolean> => {
-      if (privateMode) return false;
       const deleted = await personalizationStore.deleteProfile(id);
       if (deleted) {
         clearConsolidation();
@@ -349,12 +383,11 @@ export function usePersonalization({
       }
       return deleted;
     },
-    [privateMode, clearConsolidation, reloadRules],
+    [clearConsolidation, reloadRules],
   );
 
   const toggleActiveProfile = useCallback(
     async (profileId: string): Promise<void> => {
-      if (privateMode) return;
       const isCurrentlyActive = activeProfileIds.includes(profileId);
       if (isCurrentlyActive && activeProfileIds.length <= 1) {
         // Keep at least one profile active so personalization remains predictable.
@@ -366,13 +399,12 @@ export function usePersonalization({
       await personalizationStore.setActiveProfileIds(nextIds);
       await reloadRules();
     },
-    [privateMode, activeProfileIds, reloadRules],
+    [activeProfileIds, reloadRules],
   );
 
   // Preference rules CRUD
   const addRule = useCallback(
     async (input: CreatePreferenceRuleInput): Promise<PreferenceRuleRecord | null> => {
-      if (privateMode) return null;
       const saved = await personalizationStore.upsertPreferenceRule({
         ...input,
         profile_id: resolveWritableProfileId(input.profile_id),
@@ -380,53 +412,48 @@ export function usePersonalization({
       await reloadRules();
       return saved;
     },
-    [privateMode, resolveWritableProfileId, reloadRules],
+    [resolveWritableProfileId, reloadRules],
   );
 
   const updateRule = useCallback(
     async (input: UpsertPreferenceRuleInput): Promise<PreferenceRuleRecord | null> => {
-      if (privateMode) return null;
       const saved = await personalizationStore.upsertPreferenceRule(input);
       await reloadRules();
       return saved;
     },
-    [privateMode, reloadRules],
+    [reloadRules],
   );
 
   const toggleRule = useCallback(
     async (id: string, enabled: boolean): Promise<void> => {
-      if (privateMode) return;
       await personalizationStore.togglePreferenceRule(id, enabled);
       await reloadRules();
     },
-    [privateMode, reloadRules],
+    [reloadRules],
   );
 
   const deleteRule = useCallback(
     async (id: string): Promise<void> => {
-      if (privateMode) return;
       await personalizationStore.deletePreferenceRule(id);
       await reloadRules();
     },
-    [privateMode, reloadRules],
+    [reloadRules],
   );
 
   const clearRules = useCallback(
     async (profileIds?: readonly string[]): Promise<void> => {
-      if (privateMode) return;
       await personalizationStore.clearPreferenceRules({
         profileIds: profileIds && profileIds.length > 0 ? profileIds : activeProfileIds,
       });
       clearConsolidation();
       await reloadRules();
     },
-    [privateMode, activeProfileIds, clearConsolidation, reloadRules],
+    [activeProfileIds, clearConsolidation, reloadRules],
   );
 
   // Glossary CRUD & CSV import/export
   const addGlossaryEntry = useCallback(
     async (input: CreateGlossaryEntryInput): Promise<GlossaryEntryRecord | null> => {
-      if (privateMode) return null;
       const saved = await personalizationStore.upsertGlossaryEntry({
         ...input,
         profile_id: resolveWritableProfileId(input.profile_id),
@@ -434,46 +461,42 @@ export function usePersonalization({
       await reloadRules();
       return saved;
     },
-    [privateMode, resolveWritableProfileId, reloadRules],
+    [resolveWritableProfileId, reloadRules],
   );
 
   const updateGlossaryEntry = useCallback(
     async (input: UpsertGlossaryEntryInput): Promise<GlossaryEntryRecord | null> => {
-      if (privateMode) return null;
       const saved = await personalizationStore.upsertGlossaryEntry(input);
       await reloadRules();
       return saved;
     },
-    [privateMode, reloadRules],
+    [reloadRules],
   );
 
   const toggleGlossaryEntry = useCallback(
     async (id: string, enabled: boolean): Promise<void> => {
-      if (privateMode) return;
       await personalizationStore.toggleGlossaryEntry(id, enabled);
       await reloadRules();
     },
-    [privateMode, reloadRules],
+    [reloadRules],
   );
 
   const deleteGlossaryEntry = useCallback(
     async (id: string): Promise<void> => {
-      if (privateMode) return;
       await personalizationStore.deleteGlossaryEntry(id);
       await reloadRules();
     },
-    [privateMode, reloadRules],
+    [reloadRules],
   );
 
   const clearGlossaryEntries = useCallback(
     async (profileIds?: readonly string[]): Promise<void> => {
-      if (privateMode) return;
       await personalizationStore.clearGlossaryEntries({
         profileIds: profileIds && profileIds.length > 0 ? profileIds : activeProfileIds,
       });
       await reloadRules();
     },
-    [privateMode, activeProfileIds, reloadRules],
+    [activeProfileIds, reloadRules],
   );
 
   const exportGlossaryCsv = useCallback(async (profileIds?: readonly string[]): Promise<void> => {
@@ -494,9 +517,6 @@ export function usePersonalization({
       rawText: string,
       options?: ImportGlossaryCsvOptions,
     ): Promise<ImportGlossaryCsvResult> => {
-      if (privateMode) {
-        throw new Error(messagesRef.current.personalization.privateModeReadOnly);
-      }
       if (rawText.length > MAX_PERSONALIZATION_IMPORT_BYTES) {
         throw new Error(messagesRef.current.personalization.importTooLarge);
       }
@@ -515,28 +535,27 @@ export function usePersonalization({
         invalidLanguage: parsed.invalidLanguage,
       };
     },
-    [privateMode, resolveWritableProfileId, reloadRules],
+    [resolveWritableProfileId, reloadRules],
   );
 
   // Opt-in auto-suggest config & dismissals
   const setAutoSuggestEnabled = useCallback(
     async (enabled: boolean): Promise<void> => {
-      if (privateMode) return;
       const next: AutoSuggestConfig = { enabled };
       await personalizationStore.setMeta(AUTO_SUGGEST_CONFIG_META_KEY, next);
       await reloadRules();
     },
-    [privateMode, reloadRules],
+    [reloadRules],
   );
 
   const dismissAutoSuggestKey = useCallback(
     async (key: string): Promise<void> => {
-      if (privateMode || !key.trim()) return;
+      if (!key.trim()) return;
       const next = appendDismissedSuggestion(dismissedSuggestions, key);
       setDismissedSuggestions(next);
       await personalizationStore.setMeta(DISMISSED_SUGGESTIONS_META_KEY, next);
     },
-    [privateMode, dismissedSuggestions],
+    [dismissedSuggestions],
   );
 
   // Save unified extracted candidates (both preferences and glossary entries)
@@ -550,12 +569,12 @@ export function usePersonalization({
       },
     ): Promise<SaveExtractedCandidatesResult> => {
       const historyId = options?.historyId ?? null;
-      if (privateMode || isPrivateHistoryId(historyId) || candidates.length === 0) {
-        return { rulesSaved: 0, glossarySaved: 0, totalSaved: 0 };
+      // Nothing is learned from a record kept out of storage
+      if (isPrivateContext(privateMode, historyId) || candidates.length === 0) {
+        return NOTHING_SAVED;
       }
 
       const profileId = resolveWritableProfileId(options?.profileId);
-      const safeHistoryId = historyId && !isPrivateHistoryId(historyId) ? historyId : null;
       const resolvedOrigin = options?.origin ?? extractOrigin;
 
       const prefInputs: CreatePreferenceRuleInput[] = [];
@@ -563,7 +582,7 @@ export function usePersonalization({
 
       for (const cand of candidates) {
         const provenance = {
-          ...(safeHistoryId ? { history_id: safeHistoryId } : {}),
+          ...(historyId ? { history_id: historyId } : {}),
           ...(cand.reason ? { snippet: cand.reason } : {}),
         };
         if (cand.kind === "glossary") {
@@ -636,9 +655,6 @@ export function usePersonalization({
 
   const importBundleFromText = useCallback(
     async (rawText: string, mode: "merge" | "replace" = "merge"): Promise<ImportBundleResult> => {
-      if (privateMode) {
-        throw new Error(messagesRef.current.personalization.privateModeReadOnly);
-      }
       if (rawText.length > MAX_PERSONALIZATION_IMPORT_BYTES) {
         throw new Error(messagesRef.current.personalization.importTooLarge);
       }
@@ -653,7 +669,7 @@ export function usePersonalization({
       await reloadRules();
       return result;
     },
-    [privateMode, clearConsolidation, reloadRules],
+    [clearConsolidation, reloadRules],
   );
 
   // Q&A extraction stream (now includes glossary candidates too)
@@ -663,7 +679,7 @@ export function usePersonalization({
       qaMessages: readonly QAMessage[],
       options?: { origin?: "qa_extract" | "qa_auto" },
     ) => {
-      if (!targetHistory || privateMode || isPrivateHistoryId(targetHistory.id) || isExtracting) {
+      if (!targetHistory || isPrivateContext(privateMode, targetHistory.id) || isExtracting) {
         return;
       }
       const pairs = buildValidPastMessages(qaMessages);
@@ -742,7 +758,7 @@ export function usePersonalization({
   // AI rule consolidation stream (within a single writable profile)
   const runConsolidation = useCallback(
     async (profileId?: string) => {
-      if (privateMode || isConsolidating || !activeProvider) return;
+      if (isConsolidating || !activeProvider) return;
       const targetProfileId = resolveWritableProfileId(profileId);
       // Disabled rules are intentionally inactive; merging them would revive their guidance.
       const profileRules = preferenceRules.filter(
@@ -807,7 +823,6 @@ export function usePersonalization({
       }
     },
     [
-      privateMode,
       isConsolidating,
       activeProvider,
       resolveWritableProfileId,
@@ -821,9 +836,7 @@ export function usePersonalization({
     async (
       groups: readonly ApplyConsolidationGroupInput[],
     ): Promise<ConsolidatePreferenceRulesResult> => {
-      if (privateMode || groups.length === 0) {
-        return { created: [], removedIds: [], skippedGroups: 0 };
-      }
+      if (groups.length === 0) return NOTHING_CONSOLIDATED;
       const snapshot = consolidateSnapshotRef.current;
       const res = await personalizationStore.consolidatePreferenceRules(
         groups.map((group) => ({
@@ -839,41 +852,60 @@ export function usePersonalization({
       }
       return res;
     },
-    [privateMode, reloadRules, clearConsolidation],
+    [reloadRules, clearConsolidation],
   );
 
+  // Imports report why nothing was imported, in the user's language
+  const refuseImport = useCallback(async (): Promise<never> => {
+    throw new Error(messagesRef.current.personalization.privateModeReadOnly);
+  }, []);
+
   const profileActions = useMemo<ProfileActions>(
-    () => ({
-      add: addProfile,
-      update: updateProfile,
-      remove: deleteProfile,
-      toggleActive: toggleActiveProfile,
-    }),
-    [addProfile, updateProfile, deleteProfile, toggleActiveProfile],
+    () =>
+      privateMode
+        ? READ_ONLY_PROFILE_ACTIONS
+        : {
+            add: addProfile,
+            update: updateProfile,
+            remove: deleteProfile,
+            toggleActive: toggleActiveProfile,
+          },
+    [privateMode, addProfile, updateProfile, deleteProfile, toggleActiveProfile],
   );
 
   const ruleActions = useMemo<PreferenceRuleActions>(
-    () => ({
-      add: addRule,
-      update: updateRule,
-      toggle: toggleRule,
-      remove: deleteRule,
-      clear: clearRules,
-    }),
-    [addRule, updateRule, toggleRule, deleteRule, clearRules],
+    () =>
+      privateMode
+        ? READ_ONLY_RULE_ACTIONS
+        : {
+            add: addRule,
+            update: updateRule,
+            toggle: toggleRule,
+            remove: deleteRule,
+            clear: clearRules,
+          },
+    [privateMode, addRule, updateRule, toggleRule, deleteRule, clearRules],
   );
 
   const glossaryActions = useMemo<GlossaryActions>(
-    () => ({
-      add: addGlossaryEntry,
-      update: updateGlossaryEntry,
-      toggle: toggleGlossaryEntry,
-      remove: deleteGlossaryEntry,
-      clear: clearGlossaryEntries,
-      exportCsv: exportGlossaryCsv,
-      importCsv: importGlossaryCsvFromText,
-    }),
+    () =>
+      privateMode
+        ? {
+            ...READ_ONLY_GLOSSARY_WRITES,
+            exportCsv: exportGlossaryCsv,
+            importCsv: refuseImport,
+          }
+        : {
+            add: addGlossaryEntry,
+            update: updateGlossaryEntry,
+            toggle: toggleGlossaryEntry,
+            remove: deleteGlossaryEntry,
+            clear: clearGlossaryEntries,
+            exportCsv: exportGlossaryCsv,
+            importCsv: importGlossaryCsvFromText,
+          },
     [
+      privateMode,
       addGlossaryEntry,
       updateGlossaryEntry,
       toggleGlossaryEntry,
@@ -881,12 +913,16 @@ export function usePersonalization({
       clearGlossaryEntries,
       exportGlossaryCsv,
       importGlossaryCsvFromText,
+      refuseImport,
     ],
   );
 
   const backupActions = useMemo<BackupActions>(
-    () => ({ exportJson: exportBundle, importJson: importBundleFromText }),
-    [exportBundle, importBundleFromText],
+    () => ({
+      exportJson: exportBundle,
+      importJson: privateMode ? refuseImport : importBundleFromText,
+    }),
+    [privateMode, exportBundle, importBundleFromText, refuseImport],
   );
 
   const consolidation = useMemo<ConsolidationController>(
@@ -896,12 +932,13 @@ export function usePersonalization({
       groups: consolidateGroups,
       error: consolidateError,
       completed: consolidateCompleted,
-      run: runConsolidation,
+      run: privateMode ? () => {} : runConsolidation,
       stop: stopConsolidation,
       clear: clearConsolidation,
-      apply: applyConsolidationGroups,
+      apply: privateMode ? async () => NOTHING_CONSOLIDATED : applyConsolidationGroups,
     }),
     [
+      privateMode,
       isConsolidating,
       consolidateReasoning,
       consolidateGroups,
@@ -924,6 +961,8 @@ export function usePersonalization({
     loadingRules,
     usingMemoryFallback,
     personalizationEnabled,
+    /** Whether personalization shapes requests: switched on, and Private Mode off. */
+    personalizationActive: isPersonalizationActive(personalizationEnabled, privateMode),
     togglePersonalizationEnabled,
     reloadRules,
     profileActions,
@@ -931,8 +970,8 @@ export function usePersonalization({
     glossaryActions,
     backupActions,
     consolidation,
-    setAutoSuggestEnabled,
-    dismissAutoSuggestKey,
+    setAutoSuggestEnabled: privateMode ? writeNothing : setAutoSuggestEnabled,
+    dismissAutoSuggestKey: privateMode ? writeNothing : dismissAutoSuggestKey,
     saveExtractedCandidates,
     isExtracting,
     extractReasoning,

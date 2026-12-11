@@ -73,7 +73,8 @@ export interface PreferenceExtractPanelProps {
   activeProfileIds?: readonly string[];
   languages: readonly LanguageOption[];
   tones: readonly TonePreset[];
-  privateMode: boolean;
+  /** Saving is unavailable: Private Mode is on or the record was made in it. */
+  readOnly: boolean;
   onStop: () => void;
   onRetry: () => void;
   onClose: () => void;
@@ -131,7 +132,7 @@ export function PreferenceExtractPanel({
   activeProfileIds = [DEFAULT_PROFILE_ID],
   languages,
   tones,
-  privateMode,
+  readOnly,
   onStop,
   onRetry,
   onClose,
@@ -197,7 +198,7 @@ export function PreferenceExtractPanel({
   const selectedDrafts = drafts.filter(isDraftSubmittable);
 
   const handleSave = async () => {
-    if (privateMode || saving || selectedDrafts.length === 0) return;
+    if (saving || selectedDrafts.length === 0) return;
     setSaving(true);
     setSaveFeedback(null);
     try {
@@ -312,7 +313,7 @@ export function PreferenceExtractPanel({
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">{p.extractEmptyHint}</p>
             </div>
-            {!privateMode && (
+            {!readOnly && (
               <button type="button" onClick={onOpenManualAdd} className={buttonClass("ai", "sm")}>
                 <Plus className="h-3.5 w-3.5" />
                 <span>{p.extractAddManual}</span>
@@ -629,7 +630,7 @@ export function PreferenceExtractPanel({
               </button>
               <button
                 type="button"
-                disabled={privateMode || saving || selectedDrafts.length === 0}
+                disabled={readOnly || saving || selectedDrafts.length === 0}
                 onClick={() => void handleSave()}
                 className={buttonClass("primary", "md")}
               >

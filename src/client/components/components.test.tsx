@@ -536,7 +536,7 @@ describe("React component rendering & security invariants", () => {
         streamingReasoning=""
         error={null}
         personalization={{
-          privateMode: false,
+          isPrivate: false,
           isExtracting: false,
           extractReasoning: "",
           extractCandidates: [
@@ -601,7 +601,7 @@ describe("React component rendering & security invariants", () => {
         streamingReasoning=""
         error={null}
         personalization={{
-          privateMode: false,
+          isPrivate: false,
           isExtracting: false,
           extractReasoning: "",
           extractCandidates: [
@@ -707,7 +707,8 @@ describe("React component rendering & security invariants", () => {
     expect(glossaryModalHtml).toContain("Tech Docs");
     expect(glossaryModalHtml).toContain("From selection");
 
-    // Private-origin ephemeral history must keep preference extraction disabled even if privateMode is toggled off
+    // A record made in Private Mode stays private after the mode is switched off (App derives
+    // isPrivate with isPrivateContext): preference extraction stays disabled
     const privateOriginHtml = renderWithI18n(
       <QAPanel
         historyId="private:temp-1"
@@ -735,7 +736,7 @@ describe("React component rendering & security invariants", () => {
         streamingReasoning=""
         error={null}
         personalization={{
-          privateMode: false,
+          isPrivate: true,
           isExtracting: false,
           extractReasoning: "",
           extractCandidates: [],

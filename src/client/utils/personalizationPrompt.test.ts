@@ -10,6 +10,7 @@ import {
   buildPersonalizationSignature,
   containsGlossaryTerm,
   indexContainsGlossaryTerm,
+  isPersonalizationActive,
   selectApplicablePreferenceRules,
   selectExistingGlossaryForExtraction,
   selectExistingPreferencesForExtraction,
@@ -68,8 +69,7 @@ describe("personalizationPrompt utilities", () => {
         sourceLang: "en",
         targetLang: "ja",
         tone: "standard",
-        enabled: false,
-        privateMode: false,
+        enabled: isPersonalizationActive(false, false),
       }),
     ).toEqual([]);
 
@@ -80,10 +80,20 @@ describe("personalizationPrompt utilities", () => {
         sourceLang: "en",
         targetLang: "ja",
         tone: "standard",
-        enabled: true,
-        privateMode: true,
+        enabled: isPersonalizationActive(true, true),
       }),
     ).toEqual([]);
+
+    expect(
+      selectApplicablePreferenceRules({
+        rules,
+        target: "translate",
+        sourceLang: "en",
+        targetLang: "ja",
+        tone: "standard",
+        enabled: isPersonalizationActive(true, false),
+      }),
+    ).toHaveLength(1);
   });
 
   it("filters rules by target, language pair (including auto-detected source text), tone, profile, and enabled state", () => {
@@ -127,7 +137,6 @@ describe("personalizationPrompt utilities", () => {
       sourceText: "Please deploy the update tomorrow.",
       tone: "business",
       enabled: true,
-      privateMode: false,
     });
     expect(trBusiness.map((r) => r.rule)).toEqual(["英→日はカタカナ控えめ", "敬語は簡潔に"]);
 
@@ -327,7 +336,6 @@ describe("personalizationPrompt utilities", () => {
       sourceText: src,
       tone: "business",
       enabled: true,
-      privateMode: false,
     });
 
     // Higher-priority "Tenant -> 組織" wins collision; TsuteFumi matched; unmatched/wrong-lang/disabled excluded
@@ -350,8 +358,7 @@ describe("personalizationPrompt utilities", () => {
         sourceLang: "en",
         targetLang: "ja",
         sourceText: src,
-        enabled: true,
-        privateMode: true,
+        enabled: isPersonalizationActive(true, true),
       }),
     ).toEqual([]);
   });

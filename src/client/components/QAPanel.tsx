@@ -15,7 +15,6 @@ import {
 import { memo, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { MAX_QA_QUESTION_CHARS } from "../../shared/constants.ts";
 import { interpolate, useI18n } from "../i18n";
-import { isPrivateHistoryId } from "../storage/historyStore";
 import type {
   ExtractedRuleCandidate,
   LanguageOption,
@@ -48,7 +47,8 @@ type PendingPanelAction = {
 };
 
 export interface QAPersonalizationProps {
-  privateMode: boolean;
+  /** Private Mode is on or the record was made in it: nothing is learned from the exchange. */
+  isPrivate: boolean;
   isExtracting: boolean;
   extractReasoning: string;
   extractCandidates: readonly ExtractedRuleCandidate[];
@@ -228,9 +228,7 @@ export const QAPanel = memo(function QAPanel({
   };
 
   const exchangeCount = Math.ceil(messages.length / 2);
-  const extractionBlockedByPrivacy = Boolean(
-    personalization?.privateMode || isPrivateHistoryId(historyId),
-  );
+  const extractionBlockedByPrivacy = Boolean(personalization?.isPrivate);
 
   return (
     <section
@@ -477,7 +475,7 @@ export const QAPanel = memo(function QAPanel({
                     activeProfileIds={personalization.activeProfileIds}
                     languages={personalization.languages}
                     tones={personalization.tones}
-                    privateMode={extractionBlockedByPrivacy}
+                    readOnly={extractionBlockedByPrivacy}
                     onStop={personalization.onStopExtract}
                     onRetry={personalization.onExtract}
                     onClose={personalization.onDismissExtract}

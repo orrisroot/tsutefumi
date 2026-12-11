@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import { isPrivateHistoryId } from "../storage/historyStore";
+import { isPrivateContext } from "../storage/historyStore";
 import type { QAMessage, TranslationHistoryRecord } from "../types";
 import { findAutoSuggestCandidateKey } from "../utils/qaAutoSuggest";
 
@@ -41,7 +41,7 @@ export function useQaAutoSuggest({
   startExtraction,
 }: UseQaAutoSuggestParams): QaAutoSuggestController {
   const candidateKey = useMemo(() => {
-    if (!enabled || privateMode || busy || !history || isPrivateHistoryId(history.id)) {
+    if (!enabled || busy || !history || isPrivateContext(privateMode, history.id)) {
       return null;
     }
     return findAutoSuggestCandidateKey(history.id, qaMessages, dismissedKeys);

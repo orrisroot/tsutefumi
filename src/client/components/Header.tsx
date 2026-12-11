@@ -48,6 +48,14 @@ export const Header = memo(function Header({
   const { locale, setLocale, messages } = useI18n();
   const h = messages.header;
 
+  // Private Mode pauses personalization, whatever its own switch says
+  const personalizationLabel = privateMode
+    ? h.personalizationTitlePrivate
+    : personalizationEnabled
+      ? interpolate(h.personalizationTitle, { count: personalizationActiveCount })
+      : h.personalizationTitleOff;
+  const showsActiveCount = !privateMode && personalizationEnabled && personalizationActiveCount > 0;
+
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/75 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/75">
       <div className="flex h-12 w-full items-center justify-between gap-2 px-4 sm:gap-3 sm:px-6 lg:px-8 2xl:px-10">
@@ -101,28 +109,12 @@ export const Header = memo(function Header({
               type="button"
               aria-haspopup="dialog"
               onClick={onOpenPersonalization}
-              aria-label={
-                privateMode
-                  ? h.personalizationTitlePrivate
-                  : personalizationEnabled
-                    ? interpolate(h.personalizationTitle, {
-                        count: personalizationActiveCount,
-                      })
-                    : h.personalizationTitleOff
-              }
-              title={
-                privateMode
-                  ? h.personalizationTitlePrivate
-                  : personalizationEnabled
-                    ? interpolate(h.personalizationTitle, {
-                        count: personalizationActiveCount,
-                      })
-                    : h.personalizationTitleOff
-              }
-              className={`${buttonClass(!privateMode && personalizationEnabled && personalizationActiveCount > 0 ? "selected" : "secondary", "md")} max-sm:px-2`}
+              aria-label={personalizationLabel}
+              title={personalizationLabel}
+              className={`${buttonClass(showsActiveCount ? "selected" : "secondary", "md")} max-sm:px-2`}
             >
               <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
-              {!privateMode && personalizationEnabled && personalizationActiveCount > 0 && (
+              {showsActiveCount && (
                 <span className="rounded-full bg-emerald-600/15 px-1.5 py-0.25 text-[10px] font-semibold tabular-nums dark:bg-emerald-400/20">
                   {personalizationActiveCount}
                 </span>

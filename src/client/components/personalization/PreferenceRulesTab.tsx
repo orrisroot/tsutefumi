@@ -90,7 +90,8 @@ export interface PreferenceRulesTabProps {
   activeProfileIds: readonly string[];
   selectedProfileFilter: string;
   defaultWritableProfileId: string;
-  privateMode: boolean;
+  /** Nothing can be changed: personalization is read-only in Private Mode. */
+  readOnly: boolean;
   hasProvider: boolean;
   languages: readonly LanguageOption[];
   tones: readonly TonePreset[];
@@ -147,7 +148,7 @@ export function PreferenceRulesTab({
   activeProfileIds,
   selectedProfileFilter,
   defaultWritableProfileId,
-  privateMode,
+  readOnly,
   hasProvider,
   languages,
   tones,
@@ -184,7 +185,7 @@ export function PreferenceRulesTab({
 
   const [categoryFilter, setCategoryFilter] = useState<"all" | PreferenceRuleCategory>("all");
   const [formOpen, setFormOpen] = useState(
-    (initialOpenAddForm || Boolean(initialPrefill)) && !privateMode,
+    (initialOpenAddForm || Boolean(initialPrefill)) && !readOnly,
   );
   const [form, setForm] = useState<RuleFormState>(() =>
     makeEmptyForm(defaultTargetLang, defaultWritableProfileId, initialPrefill),
@@ -203,10 +204,10 @@ export function PreferenceRulesTab({
   }, [consolidateGroups]);
 
   useEffect(() => {
-    if (formOpen && !privateMode) {
+    if (formOpen && !readOnly) {
       ruleInputRef.current?.focus();
     }
-  }, [formOpen, privateMode]);
+  }, [formOpen, readOnly]);
 
   const specificLanguages = getSpecificLanguages(languages);
   const writableProfiles = profiles.filter((prof) => !prof.read_only);
@@ -236,14 +237,13 @@ export function PreferenceRulesTab({
   const rulesById = new Map(rules.map((r) => [r.id, r]));
 
   const openAddForm = () => {
-    if (privateMode) return;
     setForm(makeEmptyForm(defaultTargetLang, consolidateTargetProfileId));
     setFormError(null);
     setFormOpen(true);
   };
 
   const openEditForm = (rule: PreferenceRuleRecord) => {
-    if (privateMode || profileById.get(rule.profile_id)?.read_only) return;
+    if (profileById.get(rule.profile_id)?.read_only) return;
     setForm({
       id: rule.id,
       profile_id: rule.profile_id,
@@ -279,7 +279,7 @@ export function PreferenceRulesTab({
 
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (privateMode || submitting) return;
+    if (submitting) return;
     const trimmed = form.rule.trim();
     if (!trimmed) return;
 
@@ -316,7 +316,6 @@ export function PreferenceRulesTab({
   };
 
   const handleToggleRule = async (id: string, nextEnabled: boolean) => {
-    if (privateMode) return;
     try {
       await onToggleRule(id, nextEnabled);
     } catch (err) {
@@ -328,7 +327,6 @@ export function PreferenceRulesTab({
   };
 
   const handleDeleteRule = async (id: string) => {
-    if (privateMode) return;
     try {
       await onDeleteRule(id);
       if (formOpen && form.id === id) {
@@ -344,7 +342,6 @@ export function PreferenceRulesTab({
   };
 
   const handleConfirmClearAll = async () => {
-    if (privateMode) return;
     try {
       const clearProfileIds =
         selectedProfileFilter === "all"
@@ -368,7 +365,7 @@ export function PreferenceRulesTab({
   const selectedGroups = groupDrafts.filter((g) => g.selected && g.merged_rule.trim().length > 0);
 
   const handleApplySelectedGroups = async () => {
-    if (privateMode || applyingMerge || selectedGroups.length === 0) return;
+    if (applyingMerge || selectedGroups.length === 0) return;
     setApplyingMerge(true);
     try {
       const result = await onApplyConsolidation(
@@ -439,7 +436,7 @@ export function PreferenceRulesTab({
           })}
         </div>
 
-        {!privateMode && (
+        {!readOnly && (
           <div className="flex flex-wrap items-center gap-1.5">
             {hasProvider && consolidatableRuleCount >= 2 && (
               <button
@@ -469,7 +466,7 @@ export function PreferenceRulesTab({
       </div>
 
       {/* AI Rule Consolidation Panel */}
-      {showConsolidationPanel && !privateMode && (
+      {showConsolidationPanel && !readOnly && (
         <section aria-label={p.consolidatePanelTitle} className={AI_PANEL_CLASS}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
@@ -669,7 +666,7 @@ export function PreferenceRulesTab({
       )}
 
       {/* Add / Edit Rule Form */}
-      {formOpen && !privateMode && (
+      {formOpen && !readOnly && (
         <form onSubmit={(e) => void handleSubmitForm(e)} className={FORM_PANEL_CLASS}>
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-100">
@@ -868,7 +865,7 @@ export function PreferenceRulesTab({
           {filteredRules.map((rule) => {
             const ruleTextId = `${ruleIdPrefix}-${rule.id}`;
             const profile = profileById.get(rule.profile_id);
-            const isReadOnly = Boolean(profile?.read_only);
+            const editable = !readOnly && !profile?.read_only;
             return (
               <li
                 key={rule.id}
@@ -878,7 +875,7 @@ export function PreferenceRulesTab({
                   checked={rule.enabled}
                   aria-label={p.toggleRuleAria}
                   aria-describedby={ruleTextId}
-                  disabled={privateMode || isReadOnly}
+                  disabled={!editable}
                   onCheckedChange={() => void handleToggleRule(rule.id, !rule.enabled)}
                   className="mt-0.5"
                 />
@@ -921,7 +918,7 @@ export function PreferenceRulesTab({
                   </div>
                 </div>
 
-                {!privateMode && !isReadOnly && (
+                {editable && (
                   <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
@@ -948,7 +945,7 @@ export function PreferenceRulesTab({
       )}
 
       {/* Clear all rules control */}
-      {!privateMode && visibleByProfile.length > 0 && (
+      {!readOnly && visibleByProfile.length > 0 && (
         <div className="flex items-center justify-end pt-1">
           {confirmingClear ? (
             <div className="flex flex-wrap items-center gap-2 text-xs">

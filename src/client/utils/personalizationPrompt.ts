@@ -27,6 +27,11 @@ import type {
 import { inferLanguageCodeFromText } from "./languageDetect";
 import { normalizeTonePreset } from "./translationSettings";
 
+/** Personalization shapes requests only while it is switched on and Private Mode is off. */
+export function isPersonalizationActive(enabled: boolean, privateMode: boolean): boolean {
+  return enabled && !privateMode;
+}
+
 export interface SelectApplicablePreferencesParams {
   rules: readonly PreferenceRuleRecord[];
   activeProfileIds?: readonly string[];
@@ -35,8 +40,8 @@ export interface SelectApplicablePreferencesParams {
   targetLang: string;
   sourceText?: string;
   tone?: string;
+  /** From `isPersonalizationActive`: nothing is selected while it is false. */
   enabled: boolean;
-  privateMode?: boolean;
 }
 
 function compareRulePriority(a: PreferenceRuleRecord, b: PreferenceRuleRecord): number {
@@ -54,9 +59,8 @@ export function selectApplicablePreferenceRules({
   sourceText = "",
   tone,
   enabled,
-  privateMode = false,
 }: SelectApplicablePreferencesParams): PromptPreferenceRule[] {
-  if (!enabled || privateMode || rules.length === 0) {
+  if (!enabled || rules.length === 0) {
     return [];
   }
 
@@ -186,8 +190,8 @@ export interface SelectMatchingGlossaryParams {
   targetLang: string;
   sourceText: string;
   tone?: string;
+  /** From `isPersonalizationActive`: nothing is selected while it is false. */
   enabled: boolean;
-  privateMode?: boolean;
 }
 
 function isAsciiWordCharCode(code: number): boolean {
@@ -330,9 +334,8 @@ export function selectMatchingGlossaryTerms({
   sourceText,
   tone,
   enabled,
-  privateMode = false,
 }: SelectMatchingGlossaryParams): PromptGlossaryEntry[] {
-  if (!enabled || privateMode || entries.length === 0 || !sourceText.trim()) {
+  if (!enabled || entries.length === 0 || !sourceText.trim()) {
     return [];
   }
 

@@ -222,7 +222,7 @@ export function PersonalizationModal({
   const handleImportFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (!file || privateMode) return;
+    if (!file) return;
 
     if (file.size > MAX_PERSONALIZATION_IMPORT_BYTES) {
       setStatusNotice({ kind: "error", text: p.importTooLarge });
@@ -258,7 +258,6 @@ export function PersonalizationModal({
   };
 
   const handleToggleAutoSuggest = async () => {
-    if (privateMode) return;
     try {
       await actions.toggleAutoSuggest(!autoSuggestEnabled);
     } catch (err) {
@@ -543,7 +542,7 @@ export function PersonalizationModal({
             activeProfileIds={activeProfileIds}
             selectedProfileFilter={selectedProfileFilter}
             defaultWritableProfileId={defaultWritableProfileId}
-            privateMode={privateMode}
+            readOnly={privateMode}
             hasProvider={hasProvider}
             languages={languages}
             tones={tones}
@@ -563,7 +562,7 @@ export function PersonalizationModal({
             activeProfileIds={activeProfileIds}
             selectedProfileFilter={selectedProfileFilter}
             defaultWritableProfileId={defaultWritableProfileId}
-            privateMode={privateMode}
+            readOnly={privateMode}
             languages={languages}
             tones={tones}
             defaultTargetLang={defaultTargetLang}
@@ -581,7 +580,7 @@ export function PersonalizationModal({
             activeProfileIds={activeProfileIds}
             rules={rules}
             glossaryEntries={glossaryEntries}
-            privateMode={privateMode}
+            readOnly={privateMode}
             actions={actions.profiles}
             onStatusNotice={setStatusNotice}
           />

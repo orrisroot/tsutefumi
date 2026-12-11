@@ -20,7 +20,7 @@ import { useTextTranslation } from "./hooks/useTextTranslation";
 import { useWorkspaceActions } from "./hooks/useWorkspaceActions";
 import { useI18n } from "./i18n";
 import { documentCheckpointStore } from "./storage/documentCheckpointStore";
-import { isPrivateHistoryId } from "./storage/historyStore";
+import { isPrivateContext, isPrivateHistoryId } from "./storage/historyStore";
 import type {
   ExtractedRuleCandidate,
   PromptGlossaryEntry,
@@ -261,6 +261,7 @@ export function App() {
     loadingRules,
     usingMemoryFallback: personalizationMemoryFallback,
     personalizationEnabled,
+    personalizationActive,
     togglePersonalizationEnabled,
     profileActions,
     ruleActions,
@@ -286,8 +287,12 @@ export function App() {
   });
 
   const activeHistoryId = currentHistory?.id ?? null;
+  // Nothing is learned from the current record while it is kept out of storage
+  const currentHistoryIsPrivate = isPrivateContext(privateMode, activeHistoryId);
   const extractSavedNoticeCount =
-    !privateMode && extractSavedNotice && extractSavedNotice.historyId === activeHistoryId
+    !currentHistoryIsPrivate &&
+    extractSavedNotice &&
+    extractSavedNotice.historyId === activeHistoryId
       ? extractSavedNotice.count
       : 0;
 
@@ -310,10 +315,9 @@ export function App() {
         targetLang: params.targetLang,
         sourceText: params.sourceText,
         tone: params.tone,
-        enabled: personalizationEnabled,
-        privateMode,
+        enabled: personalizationActive,
       }),
-    [preferenceRules, activeProfileIds, personalizationEnabled, privateMode],
+    [preferenceRules, activeProfileIds, personalizationActive],
   );
 
   const resolveTranslateGlossary = useCallback(
@@ -325,10 +329,9 @@ export function App() {
         targetLang: params.targetLang,
         sourceText: params.sourceText,
         tone: params.tone,
-        enabled: personalizationEnabled,
-        privateMode,
+        enabled: personalizationActive,
       }),
-    [glossaryEntries, activeProfileIds, personalizationEnabled, privateMode],
+    [glossaryEntries, activeProfileIds, personalizationActive],
   );
 
   const computeTranslatePersonalizationSignature = useCallback(
@@ -358,10 +361,9 @@ export function App() {
       targetLang: currentHistory.target_lang,
       sourceText: currentHistory.source_text,
       tone: currentHistory.tone,
-      enabled: personalizationEnabled,
-      privateMode,
+      enabled: personalizationActive,
     });
-  }, [currentHistory, preferenceRules, activeProfileIds, personalizationEnabled, privateMode]);
+  }, [currentHistory, preferenceRules, activeProfileIds, personalizationActive]);
 
   const activeQaGlossary = useMemo(() => {
     if (!currentHistory) return EMPTY_PROMPT_GLOSSARY;
@@ -372,10 +374,9 @@ export function App() {
       targetLang: currentHistory.target_lang,
       sourceText: currentHistory.source_text,
       tone: currentHistory.tone,
-      enabled: personalizationEnabled,
-      privateMode,
+      enabled: personalizationActive,
     });
-  }, [currentHistory, glossaryEntries, activeProfileIds, personalizationEnabled, privateMode]);
+  }, [currentHistory, glossaryEntries, activeProfileIds, personalizationActive]);
 
   const enabledPersonalizationItemCount = useMemo(() => {
     const activeSet = new Set(activeProfileIds);
@@ -748,7 +749,7 @@ export function App() {
 
   const handleRememberSelection = useCallback(
     (excerpt: string) => {
-      if (privateMode || isPrivateHistoryId(currentHistory?.id)) return;
+      if (currentHistoryIsPrivate) return;
       const refSource = currentHistory?.source_text ?? sourceText;
       const normalizedRef = refSource.normalize("NFKC");
       const appearsInSource = containsGlossaryTerm(
@@ -762,8 +763,6 @@ export function App() {
           ? null
           : (currentHistory?.source_lang ?? sourceLang);
       const effectiveTargetLang = currentHistory?.target_lang ?? targetLang;
-      const safeHistoryId =
-        currentHistory?.id && !isPrivateHistoryId(currentHistory.id) ? currentHistory.id : null;
 
       openPersonalizationModal(true, {
         tab: "glossary",
@@ -775,13 +774,20 @@ export function App() {
           targetLang: effectiveTargetLang,
           origin: "selection",
           provenance: {
-            ...(safeHistoryId ? { history_id: safeHistoryId } : {}),
+            ...(currentHistory ? { history_id: currentHistory.id } : {}),
             snippet: excerpt,
           },
         },
       });
     },
-    [privateMode, currentHistory, sourceText, sourceLang, targetLang, openPersonalizationModal],
+    [
+      currentHistoryIsPrivate,
+      currentHistory,
+      sourceText,
+      sourceLang,
+      targetLang,
+      openPersonalizationModal,
+    ],
   );
 
   // Opt-in auto-suggest banner for the latest completed Q&A exchange
@@ -804,7 +810,7 @@ export function App() {
 
   const qaPersonalizationProps = useMemo<QAPersonalizationProps>(
     () => ({
-      privateMode,
+      isPrivate: currentHistoryIsPrivate,
       isExtracting,
       extractReasoning,
       extractCandidates,
@@ -827,7 +833,7 @@ export function App() {
       onOpenManage: openPersonalizationModal,
     }),
     [
-      privateMode,
+      currentHistoryIsPrivate,
       isExtracting,
       extractReasoning,
       extractCandidates,
@@ -997,10 +1003,9 @@ export function App() {
                   onOpenSaveModal: () => setSaveModalOpen(true),
                   onAskSelection: handleAskSelection,
                   onPrefillSelectionQA: prefillDraftQuestion,
-                  onRememberSelection:
-                    !privateMode && !isPrivateHistoryId(currentHistory?.id)
-                      ? handleRememberSelection
-                      : undefined,
+                  onRememberSelection: currentHistoryIsPrivate
+                    ? undefined
+                    : handleRememberSelection,
                 }}
                 style={{
                   tones: localizedTones,

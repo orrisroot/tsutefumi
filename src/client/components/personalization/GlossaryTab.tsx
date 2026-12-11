@@ -65,7 +65,8 @@ export interface GlossaryTabProps {
   activeProfileIds: readonly string[];
   selectedProfileFilter: string;
   defaultWritableProfileId: string;
-  privateMode: boolean;
+  /** Nothing can be changed: personalization is read-only in Private Mode. */
+  readOnly: boolean;
   languages: readonly LanguageOption[];
   tones: readonly TonePreset[];
   defaultTargetLang: string;
@@ -107,7 +108,7 @@ export function GlossaryTab({
   activeProfileIds,
   selectedProfileFilter,
   defaultWritableProfileId,
-  privateMode,
+  readOnly,
   languages,
   tones,
   defaultTargetLang,
@@ -134,7 +135,7 @@ export function GlossaryTab({
 
   const [searchQuery, setSearchQuery] = useState("");
   const [formOpen, setFormOpen] = useState(
-    (initialOpenAddForm || Boolean(initialPrefill)) && !privateMode,
+    (initialOpenAddForm || Boolean(initialPrefill)) && !readOnly,
   );
   const [form, setForm] = useState<GlossaryFormState>(() =>
     makeEmptyGlossaryForm(defaultTargetLang, defaultWritableProfileId, initialPrefill),
@@ -144,10 +145,10 @@ export function GlossaryTab({
   const [confirmingClear, setConfirmingClear] = useState(false);
 
   useEffect(() => {
-    if (formOpen && !privateMode) {
+    if (formOpen && !readOnly) {
       sourceInputRef.current?.focus();
     }
-  }, [formOpen, privateMode]);
+  }, [formOpen, readOnly]);
 
   const specificLanguages = getSpecificLanguages(languages);
   const writableProfiles = profiles.filter((prof) => !prof.read_only);
@@ -178,14 +179,13 @@ export function GlossaryTab({
       : defaultWritableProfileId;
 
   const openAddForm = () => {
-    if (privateMode) return;
     setForm(makeEmptyGlossaryForm(defaultTargetLang, targetWriteProfileId));
     setFormError(null);
     setFormOpen(true);
   };
 
   const openEditForm = (entry: GlossaryEntryRecord) => {
-    if (privateMode || profileById.get(entry.profile_id)?.read_only) return;
+    if (profileById.get(entry.profile_id)?.read_only) return;
     setForm({
       id: entry.id,
       profile_id: entry.profile_id,
@@ -209,7 +209,7 @@ export function GlossaryTab({
 
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (privateMode || submitting || !canSubmit) return;
+    if (submitting || !canSubmit) return;
 
     setSubmitting(true);
     setFormError(null);
@@ -246,7 +246,6 @@ export function GlossaryTab({
   };
 
   const handleToggleEntry = async (id: string, nextEnabled: boolean) => {
-    if (privateMode) return;
     try {
       await onToggleEntry(id, nextEnabled);
     } catch (err) {
@@ -258,7 +257,6 @@ export function GlossaryTab({
   };
 
   const handleDeleteEntry = async (id: string) => {
-    if (privateMode) return;
     try {
       await onDeleteEntry(id);
       if (formOpen && form.id === id) {
@@ -274,7 +272,6 @@ export function GlossaryTab({
   };
 
   const handleConfirmClearAll = async () => {
-    if (privateMode) return;
     try {
       const clearProfileIds =
         selectedProfileFilter === "all"
@@ -316,7 +313,7 @@ export function GlossaryTab({
   const handleImportCsvFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (!file || privateMode) return;
+    if (!file) return;
 
     if (file.size > MAX_PERSONALIZATION_IMPORT_BYTES) {
       onStatusNotice({ kind: "error", text: p.importTooLarge });
@@ -381,7 +378,7 @@ export function GlossaryTab({
             </button>
           )}
 
-          {!privateMode && (
+          {!readOnly && (
             <>
               <button
                 type="button"
@@ -415,7 +412,7 @@ export function GlossaryTab({
       </div>
 
       {/* Add / Edit Glossary Form */}
-      {formOpen && !privateMode && (
+      {formOpen && !readOnly && (
         <form onSubmit={(e) => void handleSubmitForm(e)} className={FORM_PANEL_CLASS}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-100">
@@ -629,7 +626,7 @@ export function GlossaryTab({
           {filteredEntries.map((entry) => {
             const termLabelId = `${entryIdPrefix}-${entry.id}`;
             const profile = profileById.get(entry.profile_id);
-            const isReadOnly = Boolean(profile?.read_only);
+            const editable = !readOnly && !profile?.read_only;
             return (
               <li
                 key={entry.id}
@@ -639,7 +636,7 @@ export function GlossaryTab({
                   checked={entry.enabled}
                   aria-label={p.glossaryToggleAria}
                   aria-describedby={termLabelId}
-                  disabled={privateMode || isReadOnly}
+                  disabled={!editable}
                   onCheckedChange={() => void handleToggleEntry(entry.id, !entry.enabled)}
                   className="mt-0.5"
                 />
@@ -694,7 +691,7 @@ export function GlossaryTab({
                   </div>
                 </div>
 
-                {!privateMode && !isReadOnly && (
+                {editable && (
                   <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
@@ -721,7 +718,7 @@ export function GlossaryTab({
       )}
 
       {/* Clear all glossary entries control */}
-      {!privateMode && visibleByProfile.length > 0 && (
+      {!readOnly && visibleByProfile.length > 0 && (
         <div className="flex items-center justify-end pt-1">
           {confirmingClear ? (
             <div className="flex flex-wrap items-center gap-2 text-xs">

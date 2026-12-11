@@ -28,7 +28,8 @@ export interface ProfilesTabProps {
   activeProfileIds: readonly string[];
   rules: readonly PreferenceRuleRecord[];
   glossaryEntries: readonly GlossaryEntryRecord[];
-  privateMode: boolean;
+  /** Nothing can be changed: personalization is read-only in Private Mode. */
+  readOnly: boolean;
   actions: ProfileActions;
   onStatusNotice: (notice: StatusNotice) => void;
 }
@@ -38,7 +39,7 @@ export function ProfilesTab({
   activeProfileIds,
   rules,
   glossaryEntries,
-  privateMode,
+  readOnly,
   actions,
   onStatusNotice,
 }: ProfilesTabProps) {
@@ -59,20 +60,19 @@ export function ProfilesTab({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (formOpen && !privateMode) {
+    if (formOpen && !readOnly) {
       nameInputRef.current?.focus();
     }
-  }, [formOpen, privateMode]);
+  }, [formOpen, readOnly]);
 
   const openAddForm = () => {
-    if (privateMode) return;
     setForm({ name: "", description: "" });
     setFormError(null);
     setFormOpen(true);
   };
 
   const openEditForm = (profile: RuleProfileRecord) => {
-    if (privateMode || profile.read_only) return;
+    if (profile.read_only) return;
     setForm({
       id: profile.id,
       name: profile.is_default && profile.name === "Default" ? p.defaultProfileName : profile.name,
@@ -84,7 +84,7 @@ export function ProfilesTab({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (privateMode || submitting || !form.name.trim()) return;
+    if (submitting || !form.name.trim()) return;
 
     setSubmitting(true);
     setFormError(null);
@@ -108,7 +108,6 @@ export function ProfilesTab({
   };
 
   const handleConfirmDelete = async (id: string) => {
-    if (privateMode) return;
     try {
       await onDeleteProfile(id);
       if (formOpen && form.id === id) {
@@ -128,7 +127,7 @@ export function ProfilesTab({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-slate-500 dark:text-slate-400">{p.profilesDescription}</p>
-        {!privateMode && !formOpen && (
+        {!readOnly && !formOpen && (
           <button type="button" onClick={openAddForm} className={buttonClass("primary", "md")}>
             <Plus className="h-3.5 w-3.5" />
             <span>{p.profileAddButton}</span>
@@ -136,7 +135,7 @@ export function ProfilesTab({
         )}
       </div>
 
-      {formOpen && !privateMode && (
+      {formOpen && !readOnly && (
         <form onSubmit={(e) => void handleSubmit(e)} className={FORM_PANEL_CLASS}>
           <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-100">
             {form.id ? p.profileEditTitle : p.profileNewTitle}
@@ -219,7 +218,7 @@ export function ProfilesTab({
                 <Switch
                   checked={isActive}
                   aria-label={interpolate(p.profileToggleActiveAria, { name: displayName })}
-                  disabled={privateMode || isLastActive}
+                  disabled={readOnly || isLastActive}
                   onCheckedChange={() => void onToggleActiveProfile(profile.id)}
                   className="mt-0.5"
                 />
@@ -257,7 +256,7 @@ export function ProfilesTab({
 
                 {/* A read-only profile cannot be edited, but it can still be removed: otherwise one
                     that arrived in an imported backup could never be taken out again. */}
-                {!privateMode && (!profile.read_only || !profile.is_default) && (
+                {!readOnly && (!profile.read_only || !profile.is_default) && (
                   <div className="flex shrink-0 items-center gap-1">
                     {!profile.read_only && (
                       <button
@@ -283,7 +282,7 @@ export function ProfilesTab({
                 )}
               </div>
 
-              {confirmDeleteId === profile.id && !privateMode && !profile.is_default && (
+              {confirmDeleteId === profile.id && !readOnly && !profile.is_default && (
                 <div role="alert" className={`${DANGER_BOX_CLASS} mt-2.5`}>
                   <span>{interpolate(p.profileConfirmDeleteMessage, { name: displayName })}</span>
                   <div className="flex shrink-0 items-center gap-1.5">
