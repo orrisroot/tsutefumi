@@ -18,6 +18,12 @@ export interface ServerConfig {
   trustProxy: boolean;
   trustedProxyHops: number;
   trustedProxyIps: string[];
+  /**
+   * Peers whose TRUSTED_AUTH_USER_HEADER is believed: TRUSTED_PROXY_IPS when set, otherwise
+   * loopback only. Never the private-network default, so another host on the LAN or container
+   * network cannot sign in as anyone by sending the header itself.
+   */
+  trustedAuthProxyIps: string[];
   trustedAuthUserHeader: string;
   trustedAuthRequired: boolean;
   rateLimitWindowSeconds: number;
@@ -35,6 +41,7 @@ const BASE_PATH_SEGMENT_RE = /^[A-Za-z0-9._~-]+$/;
 const STRICT_NON_NEGATIVE_INT_RE = /^\d+$/;
 const LOOPBACK_BIND_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 const DEFAULT_LOOPBACK_ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+const LOOPBACK_PROXY_IPS = ["127.0.0.1/8", "::1/128"];
 
 /**
  * Normalize a configured reverse-proxy subpath (e.g. `translate`, `/translate/`,
@@ -168,12 +175,24 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerCo
   const configuredProxyIps = parseCsvList(env.TRUSTED_PROXY_IPS);
   const trustedProxyIps =
     configuredProxyIps.length > 0 ? configuredProxyIps : [...DEFAULT_TRUSTED_PROXY_IPS];
+  const trustedAuthProxyIps =
+    configuredProxyIps.length > 0 ? configuredProxyIps : [...LOOPBACK_PROXY_IPS];
   const trustedAuthUserHeader = (env.TRUSTED_AUTH_USER_HEADER || "").trim();
   const trustedAuthRequired = parseBool(env.TRUSTED_AUTH_REQUIRED, false);
   if (trustedAuthUserHeader && !trustProxy) {
     warnings.push(
       "TRUSTED_AUTH_USER_HEADER is set while TRUST_PROXY=false; proxy auth header will be ignored until TRUST_PROXY=true.",
     );
+  }
+  if (trustProxy && configuredProxyIps.length === 0) {
+    warnings.push(
+      `TRUST_PROXY=true without TRUSTED_PROXY_IPS trusts X-Forwarded-For from any private-network peer (${DEFAULT_TRUSTED_PROXY_IPS.join(", ")}), so hosts on those networks can pick their rate-limit bucket. Set TRUSTED_PROXY_IPS to your reverse proxy's address.`,
+    );
+    if (trustedAuthUserHeader) {
+      warnings.push(
+        `TRUSTED_AUTH_USER_HEADER is only accepted from loopback peers (${LOOPBACK_PROXY_IPS.join(", ")}) until TRUSTED_PROXY_IPS lists your authenticating proxy.`,
+      );
+    }
   }
 
   const rawAllowedHosts = parseCsvList(env.ALLOWED_HOSTS);
@@ -252,6 +271,7 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerCo
     trustProxy,
     trustedProxyHops,
     trustedProxyIps,
+    trustedAuthProxyIps,
     trustedAuthUserHeader,
     trustedAuthRequired,
     rateLimitWindowSeconds,

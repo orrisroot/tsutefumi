@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import os from "node:os";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
+import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../app.ts";
 import { loadServerConfig } from "../config.ts";
-import { normalizeIpForRateLimit } from "../security.ts";
+import { isTrustedProxyRequest, normalizeIpForRateLimit } from "../security.ts";
 import {
   fetchModels,
   LLMClientError,
@@ -929,7 +930,7 @@ describe("API security controls", () => {
     expect(capturedHeaders[0]?.["X-Custom-Auth"]).toBe("header-secret-xyz");
   });
 
-  it("applies safe defaults, strict integer validation, and security warnings in loadServerConfig", () => {
+  it("applies safe defaults, strict integer validation, and security warnings in loadServerConfig", async () => {
     const defaultCfg = loadServerConfig({});
     expect(defaultCfg.host).toBe("127.0.0.1");
     expect(defaultCfg.allowedHosts).toEqual(["localhost", "127.0.0.1", "[::1]"]);
@@ -972,6 +973,49 @@ describe("API security controls", () => {
     expect(authWithoutProxyCfg.warnings.some((w) => w.includes("TRUSTED_AUTH_USER_HEADER"))).toBe(
       true,
     );
+
+    // Without TRUSTED_PROXY_IPS, forwarded client addresses keep the private-network default but
+    // the identity header is believed only from loopback peers, and both choices are warned about.
+    const authDefaultProxyCfg = loadServerConfig({
+      TRUST_PROXY: "true",
+      TRUSTED_AUTH_USER_HEADER: "X-Forwarded-User",
+    });
+    expect(authDefaultProxyCfg.trustedProxyIps).toContain("192.168.0.0/16");
+    expect(authDefaultProxyCfg.trustedAuthProxyIps).toEqual(["127.0.0.1/8", "::1/128"]);
+    expect(authDefaultProxyCfg.warnings.some((w) => w.startsWith("TRUST_PROXY=true without"))).toBe(
+      true,
+    );
+    expect(
+      authDefaultProxyCfg.warnings.some((w) => w.includes("only accepted from loopback peers")),
+    ).toBe(true);
+    const lanProxy = new Hono().get("/", (c) =>
+      c.json({
+        lanPeer: isTrustedProxyRequest(c, {
+          trustProxy: true,
+          trustedProxyIps: authDefaultProxyCfg.trustedAuthProxyIps,
+          socketIp: "192.168.1.20",
+        }),
+        loopbackPeer: isTrustedProxyRequest(c, {
+          trustProxy: true,
+          trustedProxyIps: authDefaultProxyCfg.trustedAuthProxyIps,
+          socketIp: "127.0.0.1",
+        }),
+      }),
+    );
+    expect(await (await lanProxy.request("/")).json()).toEqual({
+      lanPeer: false,
+      loopbackPeer: true,
+    });
+
+    const authExplicitProxyCfg = loadServerConfig({
+      TRUST_PROXY: "true",
+      TRUSTED_PROXY_IPS: "172.18.0.5/32",
+      TRUSTED_AUTH_USER_HEADER: "X-Forwarded-User",
+    });
+    expect(authExplicitProxyCfg.trustedAuthProxyIps).toEqual(["172.18.0.5/32"]);
+    expect(authExplicitProxyCfg.warnings).toEqual([
+      expect.stringMatching(/^ALLOWED_HOSTS is not set/),
+    ]);
   });
 
   it("supports static asset ETag/304 conditional requests, gzip compression, and Allow header on 405", async () => {

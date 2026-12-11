@@ -170,7 +170,7 @@ Copy `.env.example` to `.env` if needed (`.env` is loaded automatically at serve
 | `TRUST_PROXY`                   | `false`                    | Set `true` behind a trusted reverse proxy so client IP detection reads `X-Forwarded-For` / `X-Real-IP`              |
 | `TRUST_PROXY_HOPS`              | `1`                        | Number of trusted reverse proxies in front of TsuteFumi (selects rightmost untrusted `X-Forwarded-For` IP)          |
 | `TRUSTED_PROXY_IPS`             | _(loopback + RFC1918/ULA)_ | Comma-separated proxy IPs/CIDRs permitted to supply `X-Forwarded-For` / `X-Forwarded-Proto` when `TRUST_PROXY=true` |
-| `TRUSTED_AUTH_USER_HEADER`      | _(empty)_                  | Optional reverse-proxy identity header (e.g. `X-Forwarded-User`) for per-user rate/concurrency scoping and logs     |
+| `TRUSTED_AUTH_USER_HEADER`      | _(empty)_                  | Proxy identity header (e.g. `X-Forwarded-User`), believed only from `TRUSTED_PROXY_IPS` (loopback when unset)       |
 | `TRUSTED_AUTH_REQUIRED`         | `false`                    | Set `true` (with `TRUST_PROXY=true` and `TRUSTED_AUTH_USER_HEADER`) to reject unauthenticated `/api/*` with `401`   |
 | `RATE_LIMIT_WINDOW_SECONDS`     | `60`                       | Sliding window duration in seconds for API rate limiting (IPv6 clients are bucketed by `/64` prefix)                |
 | `RATE_LIMIT_MAX_REQUESTS`       | `60`                       | Maximum rate-limited `/api/*` requests per client key per window (`0` disables)                                     |
