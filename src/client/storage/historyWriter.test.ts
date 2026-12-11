@@ -119,21 +119,14 @@ describe("private history writer", () => {
     );
   });
 
-  it("adds and clears Q&A on a copy of the record", async () => {
+  it("stores no Q&A, leaving the change to the record shown", async () => {
     const writer = privateWriter();
     const original = record({ id: "private:r", qa_messages: [message("q0", "user")] });
 
-    const appended = await writer.appendQaExchange(
-      original,
-      message("q1", "user"),
-      message("a1", "assistant"),
-    );
-    expect(appended?.qa_messages.map((m) => m.id)).toEqual(["q0", "q1", "a1"]);
-    expect(appended?.updated_at).toBe(T1);
-    expect(original.qa_messages).toHaveLength(1);
-
-    const cleared = await writer.clearQa(original);
-    expect(cleared).toEqual({ ...original, qa_messages: [] });
+    expect(
+      await writer.appendQaExchange(original, message("q1", "user"), message("a1", "assistant")),
+    ).toBeNull();
+    expect(await writer.clearQa(original)).toBeNull();
     expect(original.qa_messages).toHaveLength(1);
   });
 });

@@ -168,7 +168,10 @@ export function useWorkspaceActions({
       });
       // Opening another record (or starting anew) while this one was saved wins
       if (loadSeq === historyLoadSeqRef.current) {
-        dispatch({ type: "historyRecorded", record: saved });
+        dispatch({
+          type: historyWriter.persistent ? "historyRecorded" : "historyKeptInMemory",
+          record: saved,
+        });
       }
       if (historyWriter.persistent) void loadHistories();
     } catch {

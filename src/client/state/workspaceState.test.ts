@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_SOURCE_TEXT_CHARS } from "../../shared/constants.ts";
+import { createPrivateHistoryWriter, type SaveTranslationInput } from "../storage/historyWriter";
 import type { QAMessage, TranslationHistoryRecord } from "../types";
 import type { TranslationSettingsSnapshot } from "../utils/translationSettings";
 import { createWorkspaceState, type WorkspaceState, workspaceReducer } from "./workspaceState";
@@ -244,5 +245,98 @@ describe("workspaceReducer", () => {
       ...state(),
       mode: "document",
     });
+  });
+});
+
+describe("records kept only in memory", () => {
+  const T1 = "2026-01-02T00:00:00.000Z";
+  const privateRecord = record({
+    id: "private:p",
+    qa_messages: [message("q0", "user"), message("a0", "assistant")],
+  });
+
+  /** Saves a retranslation the way useTextTranslation does in private mode. */
+  function retranslate(existing: TranslationHistoryRecord) {
+    const input: SaveTranslationInput = {
+      existing,
+      saveAsNew: false,
+      provider_id: "p",
+      provider_name: "Provider",
+      model_name: "model-b",
+      source_lang: existing.source_lang,
+      target_lang: existing.target_lang,
+      source_text: existing.source_text,
+      translated_text: "やあ",
+      reasoning_text: "",
+      tone: "business",
+      custom_instruction: "",
+    };
+    return createPrivateHistoryWriter({ now: () => T1 }).saveTranslation(input);
+  }
+
+  const qaIds = (next: WorkspaceState) => next.currentHistory?.qa_messages.map((m) => m.id);
+  const exchange = (historyId: string, n: number) =>
+    ({
+      type: "qaExchangeAdded",
+      historyId,
+      question: message(`q${n}`, "user"),
+      answer: message(`a${n}`, "assistant"),
+      updatedAt: T1,
+    }) as const;
+
+  it("keeps an exchange answered while a translation of the record streamed", async () => {
+    const shown = showing(privateRecord);
+    const atStart = shown.currentHistory as TranslationHistoryRecord;
+    let next = workspaceReducer(shown, { type: "translationStarted", keepsHistory: true });
+    next = workspaceReducer(next, exchange("private:p", 1));
+    next = workspaceReducer(next, {
+      type: "historyKeptInMemory",
+      record: await retranslate(atStart),
+    });
+
+    expect(qaIds(next)).toEqual(["q0", "a0", "q1", "a1"]);
+    expect(next.currentHistory?.translated_text).toBe("やあ");
+  });
+
+  it("adds an exchange answered after the translation to the new translation", async () => {
+    const shown = showing(privateRecord);
+    let next = workspaceReducer(shown, {
+      type: "historyKeptInMemory",
+      record: await retranslate(privateRecord),
+    });
+    next = workspaceReducer(next, exchange("private:p", 1));
+
+    expect(qaIds(next)).toEqual(["q0", "a0", "q1", "a1"]);
+    expect(next.currentHistory?.translated_text).toBe("やあ");
+    expect(next.currentHistory?.updated_at).toBe(T1);
+  });
+
+  it("keeps the Q&A cleared while a translation of the record streamed", async () => {
+    const shown = showing(privateRecord);
+    let next = workspaceReducer(shown, { type: "qaCleared", historyId: "private:p" });
+    next = workspaceReducer(next, {
+      type: "historyKeptInMemory",
+      record: await retranslate(privateRecord),
+    });
+
+    expect(qaIds(next)).toEqual([]);
+    expect(next.currentHistory?.translated_text).toBe("やあ");
+  });
+
+  it("takes a new record as it is", async () => {
+    const stored = record({ qa_messages: [message("q0", "user"), message("a0", "assistant")] });
+    const saved = await retranslate(stored);
+    const next = workspaceReducer(showing(stored), { type: "historyKeptInMemory", record: saved });
+
+    expect(saved.id).not.toBe(stored.id);
+    expect(next.currentHistory).toBe(saved);
+  });
+
+  it("leaves a record no longer shown alone", () => {
+    const shown = showing(privateRecord);
+    expect(workspaceReducer(shown, exchange("private:other", 1))).toBe(shown);
+    expect(workspaceReducer(shown, { type: "qaCleared", historyId: "private:other" })).toBe(shown);
+    const empty = state();
+    expect(workspaceReducer(empty, exchange("private:p", 1))).toBe(empty);
   });
 });

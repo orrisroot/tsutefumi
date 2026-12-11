@@ -250,7 +250,12 @@ export function useTextTranslation({
               custom_instruction: instructionToUse,
             });
             if (controller.signal.aborted) return;
-            dispatch({ type: "historyRecorded", record: saved });
+            dispatch(
+              historyWriter.persistent
+                ? { type: "historyRecorded", record: saved }
+                : // Q&A on the record while this streamed is not in `historyAtStart`
+                  { type: "historyKeptInMemory", record: saved },
+            );
             if (historyWriter.persistent) onRefreshHistories();
           } catch {
             // Do not overwrite a completed translation with an IndexedDB storage error

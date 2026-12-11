@@ -11,7 +11,7 @@ import { releaseAbortController, replaceAbortController, runLlmStream } from "..
 import { useI18n } from "../i18n";
 import type { WorkspaceAction } from "../state/workspaceState";
 import { generateHistoryId } from "../storage/historyStore";
-import { historyWriterFor, withQaExchange } from "../storage/historyWriter";
+import { historyWriterFor } from "../storage/historyWriter";
 import type {
   LLMProvider,
   PromptGlossaryEntry,
@@ -248,9 +248,9 @@ export function useQaChat({
           // Private mode keeps the exchange in memory if it was on when the question was sent or
           // was switched on while the answer streamed; so does a record made in private mode.
           const historyWriter = historyWriterFor(keepPrivate(), targetHistory);
-          let updatedHistory: TranslationHistoryRecord | null = null;
+          let storedHistory: TranslationHistoryRecord | null = null;
           try {
-            updatedHistory = await historyWriter.appendQaExchange(
+            storedHistory = await historyWriter.appendQaExchange(
               targetHistory,
               userMessage,
               assistantMessage,
@@ -260,13 +260,20 @@ export function useQaChat({
             // Keep the reply visible even if browser storage persistence fails
           }
           if (!controller.signal.aborted) {
-            // A record storage could not update still shows the exchange, kept in memory. The
-            // update is dropped if the workspace has moved on to another record.
-            dispatch({
-              type: "historyUpdated",
-              record:
-                updatedHistory ?? withQaExchange(targetHistory, userMessage, assistantMessage),
-            });
+            // Without a stored copy the exchange is added to the record as shown now, not to
+            // `targetHistory`: a translation may have updated the record while the answer streamed.
+            // Either update is dropped if the workspace has moved on to another record.
+            dispatch(
+              storedHistory
+                ? { type: "historyUpdated", record: storedHistory }
+                : {
+                    type: "qaExchangeAdded",
+                    historyId: targetHistory.id,
+                    question: userMessage,
+                    answer: assistantMessage,
+                    updatedAt: new Date().toISOString(),
+                  },
+            );
           }
           clearPendingQuestion(userMessage.id);
         } else {
@@ -299,11 +306,12 @@ export function useQaChat({
     if (!currentHistory) return;
     const historyWriter = historyWriterFor(isPrivateNow(), currentHistory);
     try {
-      const updated = await historyWriter.clearQa(currentHistory);
-      dispatch({
-        type: "historyUpdated",
-        record: updated ?? { ...currentHistory, qa_messages: [] },
-      });
+      const stored = await historyWriter.clearQa(currentHistory);
+      dispatch(
+        stored
+          ? { type: "historyUpdated", record: stored }
+          : { type: "qaCleared", historyId: currentHistory.id },
+      );
       setQaError(null);
       if (historyWriter.persistent) onRefreshHistories();
     } catch {

@@ -1,6 +1,6 @@
 import { MAX_SOURCE_TEXT_CHARS } from "../../shared/constants.ts";
 import type { WorkspaceMode } from "../components/TranslatorWorkspace";
-import type { TranslationHistoryRecord } from "../types";
+import type { QAMessage, TranslationHistoryRecord } from "../types";
 import {
   normalizeTonePreset,
   type TranslationSettingsSnapshot,
@@ -42,10 +42,27 @@ export type WorkspaceAction =
       reasoningText: string;
       appliedSettings: TranslationSettingsSnapshot;
     }
-  /** The shown translation was recorded: `record` becomes the current record. */
+  /** The shown translation was stored: storage's copy, `record`, becomes the current record. */
   | { type: "historyRecorded"; record: TranslationHistoryRecord }
-  /** A newer version of the current record; ignored once another record is shown. */
+  /**
+   * The shown translation was kept in memory only, on a copy of the record taken when it started:
+   * Q&A the record gained or lost since then is kept as it is now.
+   */
+  | { type: "historyKeptInMemory"; record: TranslationHistoryRecord }
+  /** Storage's newer copy of the current record; ignored once another record is shown. */
   | { type: "historyUpdated"; record: TranslationHistoryRecord }
+  /**
+   * The changes to a record that storage did not keep: made to the record shown, which is then
+   * the only copy, and ignored once another record is shown.
+   */
+  | {
+      type: "qaExchangeAdded";
+      historyId: string;
+      question: QAMessage;
+      answer: QAMessage;
+      updatedAt: string;
+    }
+  | { type: "qaCleared"; historyId: string }
   | { type: "historyOpened"; record: TranslationHistoryRecord; personalizationSignature?: string }
   | { type: "favoriteChanged"; id: string; isFavorite: boolean }
   /** A document's translation becomes the text workspace's, not yet in any record. */
@@ -119,10 +136,36 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
 
     case "historyRecorded":
       return { ...state, currentHistory: action.record };
+    case "historyKeptInMemory": {
+      const { record } = action;
+      const shown = state.currentHistory;
+      return {
+        ...state,
+        currentHistory:
+          shown?.id === record.id ? { ...record, qa_messages: shown.qa_messages } : record,
+      };
+    }
     case "historyUpdated":
       return state.currentHistory?.id === action.record.id
         ? { ...state, currentHistory: action.record }
         : state;
+    case "qaExchangeAdded": {
+      const shown = state.currentHistory;
+      if (shown?.id !== action.historyId) return state;
+      return {
+        ...state,
+        currentHistory: {
+          ...shown,
+          qa_messages: [...shown.qa_messages, action.question, action.answer],
+          updated_at: action.updatedAt,
+        },
+      };
+    }
+    case "qaCleared": {
+      const shown = state.currentHistory;
+      if (shown?.id !== action.historyId) return state;
+      return { ...state, currentHistory: { ...shown, qa_messages: [] } };
+    }
     case "historyOpened": {
       const { record, personalizationSignature } = action;
       const tone = normalizeTonePreset(record.tone);

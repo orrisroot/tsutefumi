@@ -18,33 +18,25 @@ export interface SaveTranslationInput extends Omit<UpsertTranslationParams, "exi
 /**
  * Where translations and their Q&A are kept. Private Mode selects the writer that keeps them in
  * memory only, so the code that records results does not check the mode itself.
+ *
+ * Q&A changes resolve to the record as storage now holds it, or to null when nothing was stored:
+ * the private writer stores nothing, and a stored record may be gone. On null the caller makes the
+ * change to the record it shows, which is then the only copy.
  */
 export interface HistoryWriter {
   /** True when records are stored and listed in the history. */
   readonly persistent: boolean;
+  /**
+   * The private writer builds the record from `existing`, a copy taken when the translation
+   * started: Q&A added to the shown record since is not in it.
+   */
   saveTranslation(input: SaveTranslationInput): Promise<TranslationHistoryRecord>;
-  /** Resolves to null when the record no longer exists. */
   appendQaExchange(
     record: TranslationHistoryRecord,
     question: QAMessage,
     answer: QAMessage,
   ): Promise<TranslationHistoryRecord | null>;
-  /** Resolves to null when the record no longer exists. */
   clearQa(record: TranslationHistoryRecord): Promise<TranslationHistoryRecord | null>;
-}
-
-/** `record` with a Q&A exchange added, as kept in memory. */
-export function withQaExchange(
-  record: TranslationHistoryRecord,
-  question: QAMessage,
-  answer: QAMessage,
-  timestamp: string = new Date().toISOString(),
-): TranslationHistoryRecord {
-  return {
-    ...record,
-    qa_messages: [...record.qa_messages, question, answer],
-    updated_at: timestamp,
-  };
 }
 
 export function createStoredHistoryWriter(
@@ -81,9 +73,8 @@ export function createPrivateHistoryWriter(options?: {
         now(),
         nextId,
       ),
-    appendQaExchange: async (record, question, answer) =>
-      withQaExchange(record, question, answer, now()),
-    clearQa: async (record) => ({ ...record, qa_messages: [] }),
+    appendQaExchange: async () => null,
+    clearQa: async () => null,
   };
 }
 
