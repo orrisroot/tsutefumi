@@ -57,8 +57,10 @@ export const Header = memo(function Header({
   const showsActiveCount = !privateMode && personalizationEnabled && personalizationActiveCount > 0;
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/75 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/75">
-      <div className="flex h-12 w-full items-center justify-between gap-2 px-4 sm:gap-3 sm:px-6 lg:px-8 2xl:px-10">
+    // Exactly 3rem tall, bottom border included: the page below fills the viewport minus 3rem, so
+    // a taller header would push it past the viewport and show a scrollbar with nothing to scroll.
+    <header className="sticky top-0 z-30 h-12 border-b border-slate-200/70 bg-white/75 backdrop-blur-md dark:border-slate-800/80 dark:bg-slate-900/75">
+      <div className="flex h-full w-full items-center justify-between gap-2 px-4 sm:gap-3 sm:px-6 lg:px-8 2xl:px-10">
         {/* Left: Sidebar toggle & brand (may shrink so the controls never overflow) */}
         <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
           <button

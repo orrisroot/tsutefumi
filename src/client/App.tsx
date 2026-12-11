@@ -508,7 +508,7 @@ export function App() {
   );
 
   return (
-    <div className="relative min-h-screen text-slate-900 dark:text-slate-100">
+    <div className="relative min-h-dvh text-slate-900 dark:text-slate-100">
       <div aria-hidden="true" className="app-backdrop" />
       <div className="relative z-10">
         <Header
@@ -555,7 +555,7 @@ export function App() {
             onFetchFullHistories={fetchFullHistoriesForExport}
           />
 
-          <main className="flex min-h-[calc(100vh-3rem)] min-w-0 flex-1 flex-col px-4 pt-3 pb-4 sm:px-6 lg:px-8 2xl:px-10">
+          <main className="flex min-h-[calc(100dvh-3rem)] min-w-0 flex-1 flex-col px-4 pt-3 pb-4 sm:px-6 lg:px-8 2xl:px-10">
             <div className="w-full flex-1 space-y-4">
               <BackendNotices
                 backendError={backendError}
