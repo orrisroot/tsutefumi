@@ -304,6 +304,59 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
     return summaries;
   };
 
+  /**
+   * Deletes the oldest non-favorite records over the limit, in the transaction that just saved
+   * `saved`. When the cached summaries hold as many records as the store, they pick the records
+   * to delete and only those are read; otherwise every record is read, and their summaries are
+   * returned so the cache can start again from them.
+   */
+  const pruneOldRecords = async (
+    store: IDBObjectStore,
+    saved: TranslationHistoryRecord,
+  ): Promise<{ removedIds: string[]; summaries: HistorySummaryRecord[] | null }> => {
+    const totalCount = await requestToPromise<number>(store.count());
+    if (totalCount <= maxNonFavoriteRecords) return { removedIds: [], summaries: null };
+
+    const cached = summaryCache;
+    if (cached && cached.size + (cached.has(saved.id) ? 0 : 1) === totalCount) {
+      const nonFavorites: SortableHistoryMeta[] = [];
+      for (const item of cached.values()) {
+        if (item.id !== saved.id && !item.is_favorite) nonFavorites.push(item);
+      }
+      if (!saved.is_favorite) nonFavorites.push(saved);
+      nonFavorites.sort(compareRecordsDesc);
+      const candidates = nonFavorites.slice(maxNonFavoriteRecords);
+      const current = await Promise.all(
+        candidates.map(({ id }) =>
+          requestToPromise<TranslationHistoryRecord | undefined>(store.get(id)),
+        ),
+      );
+      // Another tab may have made one a favorite before this tab heard of it
+      const removedIds = current
+        .filter(
+          (raw): raw is TranslationHistoryRecord => !!raw && !normalizeRecord(raw).is_favorite,
+        )
+        .map((raw) => String(raw.id));
+      for (const id of removedIds) store.delete(id);
+      return { removedIds, summaries: null };
+    }
+
+    const all = (await requestToPromise<TranslationHistoryRecord[]>(store.getAll())).map(
+      normalizeRecord,
+    );
+    const removedIds = all
+      .filter((item) => !item.is_favorite)
+      .sort(compareRecordsDesc)
+      .slice(maxNonFavoriteRecords)
+      .map((item) => item.id);
+    for (const id of removedIds) store.delete(id);
+    const removed = new Set(removedIds);
+    return {
+      removedIds,
+      summaries: all.filter((item) => !removed.has(item.id)).map(toHistorySummary),
+    };
+  };
+
   const getAllSummaries = async (db: IDBDatabase): Promise<HistorySummaryRecord[]> => {
     if (summaryCache) return Array.from(summaryCache.values(), (item) => ({ ...item }));
     // Listen before reading, so a change made meanwhile in another tab drops this scan
@@ -453,6 +506,10 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
         return cloneRecord(record);
       }
 
+      // Listen before reading, so a change made meanwhile in another tab keeps a full read
+      // during pruning from becoming the cache
+      const cacheable = watchOtherTabs();
+      const generation = summaryGeneration;
       const tx = db.transaction(STORE_NAME, "readwrite");
       const done = transactionDone(tx);
       const store = tx.objectStore(STORE_NAME);
@@ -464,24 +521,16 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
           : undefined;
       const record = buildNextRecord(existing);
       store.put(record);
-      const prunedIds: string[] = [];
-      if (maxNonFavoriteRecords > 0) {
-        const totalCount = await requestToPromise<number>(store.count());
-        if (totalCount > maxNonFavoriteRecords) {
-          const all = await requestToPromise<TranslationHistoryRecord[]>(store.getAll());
-          const nonFavorites = all
-            .map(normalizeRecord)
-            .filter((item) => !item.is_favorite)
-            .sort(compareRecordsDesc);
-          for (const stale of nonFavorites.slice(maxNonFavoriteRecords)) {
-            store.delete(stale.id);
-            prunedIds.push(stale.id);
-          }
-        }
-      }
+      const pruned =
+        maxNonFavoriteRecords > 0
+          ? await pruneOldRecords(store, record)
+          : { removedIds: [], summaries: null };
       await done;
 
-      afterWrite([record], prunedIds);
+      if (pruned.summaries && cacheable && generation === summaryGeneration) {
+        summaryCache = new Map(pruned.summaries.map((item) => [item.id, item]));
+      }
+      afterWrite([record], pruned.removedIds);
       return cloneRecord(record);
     },
 

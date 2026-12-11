@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createHistoryStore, type UpsertTranslationParams } from "./historyStore";
+import { createTsutefumiDbOpener, type TsutefumiDbOpener } from "./tsutefumiDb";
 
 /**
  * Lightweight in-memory IDBFactory mock that exercises open/onupgradeneeded,
@@ -580,6 +581,120 @@ describe("historyStore summary cache (IndexedDB)", () => {
     const searchReads = stats.fullReads;
     expect((await store.listSummaries({ q: "needle" })).total).toBe(1);
     expect(stats.fullReads).toBe(searchReads + 1);
+  });
+
+  it("prunes from the cached summaries, reading only the records it deletes", async () => {
+    const stats = { fullReads: 0 };
+    const idbFactory = createMockIDBFactory(stats);
+    const options = { dbName: "test_db_prune_cache", idbFactory, now: makeClock() };
+    const store = createHistoryStore({
+      ...options,
+      generateId: makeIdGenerator(),
+      maxNonFavoriteRecords: 2,
+    });
+    const savedWithReads = async (source: string) => {
+      const before = stats.fullReads;
+      const record = await store.upsertTranslation(translation(source));
+      return { record, fullReads: stats.fullReads - before };
+    };
+
+    const fav = (await savedWithReads("Favorite")).record;
+    await store.toggleFavorite(fav.id, true);
+    const first = (await savedWithReads("First")).record;
+    // Nothing cached yet: this save reads every record once, and its summaries become the cache
+    const second = await savedWithReads("Second");
+    expect(second.fullReads).toBe(1);
+    const reads = stats.fullReads;
+    expect(await store.listSummaries()).toEqual(await createHistoryStore(options).listSummaries());
+    expect(stats.fullReads).toBe(reads + 1);
+
+    const third = await savedWithReads("Third");
+    expect(third.fullReads).toBe(0);
+    expect(await store.get(first.id)).toBeNull();
+    const fourth = await savedWithReads("Fourth");
+    expect(fourth.fullReads).toBe(0);
+    expect(await store.get(second.record.id)).toBeNull();
+
+    const fresh = await createHistoryStore(options).listSummaries();
+    expect(fresh.results.map((item) => item.id)).toEqual([
+      fourth.record.id,
+      third.record.id,
+      fav.id,
+    ]);
+    const before = stats.fullReads;
+    expect(await store.listSummaries()).toEqual(fresh);
+    expect(stats.fullReads).toBe(before);
+  });
+
+  /** A second tab on the same database whose changes this tab is never told about. */
+  const silentTab = (opener: TsutefumiDbOpener) =>
+    createHistoryStore({
+      dbOpener: {
+        dbName: `${opener.dbName}:silent`,
+        openDb: () => opener.openDb(),
+        isUsingMemoryFallback: () => false,
+      },
+      now: makeClock("2026-12-04T10:00:00.000Z"),
+    });
+
+  it("never prunes a record another tab has just made a favorite", async () => {
+    const dbName = "test_db_prune_favorite";
+    const idbFactory = createMockIDBFactory();
+    const opener = createTsutefumiDbOpener({ dbName, idbFactory });
+    const store = createHistoryStore({
+      dbOpener: opener,
+      now: makeClock(),
+      generateId: makeIdGenerator(),
+      maxNonFavoriteRecords: 2,
+    });
+    const oldest = await store.upsertTranslation(translation("Oldest"));
+    const middle = await store.upsertTranslation(translation("Middle"));
+    expect((await store.listSummaries()).total).toBe(2);
+
+    await silentTab(opener).toggleFavorite(oldest.id, true);
+    const newest = await store.upsertTranslation(translation("Newest"));
+
+    expect(await store.get(oldest.id)).toMatchObject({ is_favorite: true });
+    const fresh = await createHistoryStore({ dbOpener: opener }).listSummaries();
+    expect(fresh.results.map((item) => item.id)).toEqual([newest.id, middle.id, oldest.id]);
+  });
+
+  it("reads every record when the cached summaries are out of step with the database", async () => {
+    const stats = { fullReads: 0 };
+    const dbName = "test_db_prune_stale";
+    const idbFactory = createMockIDBFactory(stats);
+    const opener = createTsutefumiDbOpener({ dbName, idbFactory });
+    const store = createHistoryStore({
+      dbOpener: opener,
+      now: makeClock(),
+      generateId: makeIdGenerator(),
+      maxNonFavoriteRecords: 3,
+    });
+    const freshIds = async () =>
+      (await createHistoryStore({ dbOpener: opener }).listSummaries()).results.map(
+        (item) => item.id,
+      );
+    const r1 = await store.upsertTranslation(translation("One"));
+    const r2 = await store.upsertTranslation(translation("Two"));
+    const r3 = await store.upsertTranslation(translation("Three"));
+    expect((await store.listSummaries()).total).toBe(3);
+
+    // Unknown to this tab, which still counts it among the newest three
+    await silentTab(opener).delete(r3.id);
+    const r4 = await store.upsertTranslation(translation("Four"));
+    const reads = stats.fullReads;
+    const r5 = await store.upsertTranslation(translation("Five"));
+    expect(stats.fullReads).toBe(reads + 1);
+    expect(await freshIds()).toEqual([r5.id, r4.id, r2.id]);
+    expect(await store.get(r1.id)).toBeNull();
+
+    // The full read put the cache back in step
+    const readsBeforeSix = stats.fullReads;
+    const r6 = await store.upsertTranslation(translation("Six"));
+    const listed = (await store.listSummaries()).results.map((item) => item.id);
+    expect(stats.fullReads).toBe(readsBeforeSix);
+    expect(listed).toEqual([r6.id, r5.id, r4.id]);
+    expect(await freshIds()).toEqual(listed);
   });
 
   it("drops the cached summaries when another tab changes the history", async () => {
