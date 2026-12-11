@@ -3,12 +3,7 @@ import { api } from "../api/client";
 import { releaseAbortController, replaceAbortController, runLlmStream } from "../api/llmStream";
 import type { WorkspaceMode } from "../components/TranslatorWorkspace";
 import { useI18n } from "../i18n";
-import {
-  generateHistoryId,
-  historyStore,
-  isPrivateHistoryId,
-  PRIVATE_HISTORY_ID_PREFIX,
-} from "../storage/historyStore";
+import { historyWriterFor } from "../storage/historyWriter";
 import type {
   LLMProvider,
   PromptGlossaryEntry,
@@ -29,6 +24,7 @@ import {
   normalizeTonePreset,
   type TranslationSettingsSnapshot,
 } from "../utils/translationSettings";
+import { usePrivateModeTracker } from "./usePrivateModeTracker";
 
 export interface UseTextTranslationParams {
   workspaceMode: WorkspaceMode;
@@ -106,9 +102,7 @@ export function useTextTranslation({
 
   const translateAbortRef = useRef<AbortController | null>(null);
   const lastAutoTranslatedSigRef = useRef("");
-  // Private mode can be switched on while a response streams: read the live value on completion.
-  const privateModeRef = useRef(privateMode);
-  privateModeRef.current = privateMode;
+  const { startPrivateWork } = usePrivateModeTracker(privateMode);
   // The translation and history change on every streamed frame: read them through refs so
   // executeTranslation keeps one identity while a response streams (otherwise the auto-translate
   // debounce restarts on every frame and every handler built on it is recreated).
@@ -173,6 +167,7 @@ export function useTextTranslation({
       );
       const prevTranslation = options?.usePreviousTranslation ? translatedTextRef.current : "";
       const historyAtStart = currentHistoryRef.current;
+      const keepPrivate = startPrivateWork();
       const requestedProviderId = activeProvider.id;
       const requestedModelId = selectedModel || activeProvider.default_model || "";
       const requestedSourceLang = sourceLang;
@@ -200,7 +195,6 @@ export function useTextTranslation({
         historyAtStart.source_text === sourceText &&
         historyAtStart.source_lang === sourceLang &&
         historyAtStart.target_lang === targetLang;
-      const reuseHistoryId = shouldReuseHistory ? historyAtStart.id : null;
 
       if (!shouldReuseHistory) {
         onSetCurrentHistory(null);
@@ -251,65 +245,30 @@ export function useTextTranslation({
             customInstruction: instructionToUse,
             personalizationSignature,
           });
-          // Keep the result out of history if private mode was on when the request started
+          // Private mode keeps the result out of history if it was on when the request started
           // or was switched on while it streamed.
-          if (privateMode || privateModeRef.current) {
-            const nowIso = new Date().toISOString();
-            const ephemeralRecord: TranslationHistoryRecord =
-              shouldReuseHistory && historyAtStart && isPrivateHistoryId(historyAtStart.id)
-                ? {
-                    ...historyAtStart,
-                    provider_id: result.provider_id,
-                    provider_name: result.provider_name,
-                    model_name: result.model_name,
-                    translated_text: result.translated_text,
-                    reasoning_text: result.reasoning_text,
-                    tone: toneToUse,
-                    custom_instruction: instructionToUse,
-                    updated_at: nowIso,
-                  }
-                : {
-                    id: `${PRIVATE_HISTORY_ID_PREFIX}${generateHistoryId()}`,
-                    provider_id: result.provider_id,
-                    provider_name: result.provider_name,
-                    model_name: result.model_name,
-                    source_lang: sourceLang,
-                    target_lang: targetLang,
-                    source_text: sourceText,
-                    translated_text: result.translated_text,
-                    reasoning_text: result.reasoning_text,
-                    tone: toneToUse,
-                    custom_instruction: instructionToUse,
-                    is_favorite: false,
-                    qa_messages: [],
-                    created_at: nowIso,
-                    updated_at: nowIso,
-                  };
-            onSetCurrentHistory(ephemeralRecord);
-            onSetQaMessages(ephemeralRecord.qa_messages);
-          } else {
-            try {
-              const saved = await historyStore.upsertTranslation({
-                existingId: isPrivateHistoryId(reuseHistoryId) ? null : reuseHistoryId,
-                saveAsNew: options?.saveAsNew ?? false,
-                provider_id: result.provider_id,
-                provider_name: result.provider_name,
-                model_name: result.model_name,
-                source_lang: sourceLang,
-                target_lang: targetLang,
-                source_text: sourceText,
-                translated_text: result.translated_text,
-                reasoning_text: result.reasoning_text,
-                tone: toneToUse,
-                custom_instruction: instructionToUse,
-              });
-              if (controller.signal.aborted) return;
-              onSetCurrentHistory(saved);
-              onSetQaMessages(saved.qa_messages);
-              onRefreshHistories();
-            } catch {
-              // Do not overwrite a completed translation with an IndexedDB storage error
-            }
+          const historyWriter = historyWriterFor(keepPrivate());
+          try {
+            const saved = await historyWriter.saveTranslation({
+              existing: shouldReuseHistory ? historyAtStart : null,
+              saveAsNew: options?.saveAsNew ?? false,
+              provider_id: result.provider_id,
+              provider_name: result.provider_name,
+              model_name: result.model_name,
+              source_lang: sourceLang,
+              target_lang: targetLang,
+              source_text: sourceText,
+              translated_text: result.translated_text,
+              reasoning_text: result.reasoning_text,
+              tone: toneToUse,
+              custom_instruction: instructionToUse,
+            });
+            if (controller.signal.aborted) return;
+            onSetCurrentHistory(saved);
+            onSetQaMessages(saved.qa_messages);
+            if (historyWriter.persistent) onRefreshHistories();
+          } catch {
+            // Do not overwrite a completed translation with an IndexedDB storage error
           }
         }
       } finally {
@@ -325,7 +284,7 @@ export function useTextTranslation({
       customInstruction,
       resolvePreferences,
       resolveGlossary,
-      privateMode,
+      startPrivateWork,
       sourceLang,
       targetLang,
       selectedModel,

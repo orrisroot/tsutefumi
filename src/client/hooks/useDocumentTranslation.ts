@@ -10,6 +10,7 @@ import {
 import { useI18n } from "../i18n";
 import {
   buildDocumentFingerprint,
+  checkpointStoreFor,
   type DocumentCheckpoint,
   documentCheckpointStore,
 } from "../storage/documentCheckpointStore";
@@ -32,6 +33,7 @@ import {
   normalizeTonePreset,
   type TranslationSettingsSnapshot,
 } from "../utils/translationSettings";
+import { usePrivateModeTracker } from "./usePrivateModeTracker";
 
 interface PersonalizationResolverParams {
   sourceLang: string;
@@ -156,8 +158,7 @@ export function useDocumentTranslation({
   const docAbortRef = useRef<AbortController | null>(null);
   const parseSeqRef = useRef(0);
   const currentFingerprintRef = useRef<string | null>(null);
-  const privateModeRef = useRef(privateMode);
-  privateModeRef.current = privateMode;
+  const { isPrivateNow, startPrivateWork } = usePrivateModeTracker(privateMode);
 
   const normalizedTone = normalizeTonePreset(selectedTone);
   const fullDocText = useMemo(
@@ -207,11 +208,9 @@ export function useDocumentTranslation({
   currentFingerprintRef.current = currentFingerprint;
 
   useEffect(() => {
-    if (privateMode || !currentFingerprint) {
-      setResumableCheckpoint(null);
-      return;
-    }
-    setResumableCheckpoint(documentCheckpointStore.load(currentFingerprint));
+    setResumableCheckpoint(
+      currentFingerprint ? checkpointStoreFor(privateMode).load(currentFingerprint) : null,
+    );
   }, [privateMode, currentFingerprint]);
 
   useEffect(() => {
@@ -316,9 +315,12 @@ export function useDocumentTranslation({
         personalizationSignature,
       );
 
+      // A run that started in private mode is never checkpointed, even after private mode is
+      // switched off, nor is one where private mode was switched on part-way.
+      const keepPrivate = startPrivateWork();
       let initialCompletedChunks: ReadonlyArray<string | string[]> | undefined;
-      if (options?.resume && !privateMode) {
-        const saved = documentCheckpointStore.load(activeFingerprint);
+      if (options?.resume) {
+        const saved = checkpointStoreFor(keepPrivate()).load(activeFingerprint);
         if (saved && saved.completedChunks.length > 0) {
           initialCompletedChunks = saved.completedChunks;
         }
@@ -347,10 +349,8 @@ export function useDocumentTranslation({
           signal: controller.signal,
           initialCompletedChunks,
           onChunkCompleted: (completedChunks) => {
-            // Never checkpoint a run that started in private mode, even after private mode is
-            // switched off, nor one where private mode was switched on part-way.
-            if (privateMode || privateModeRef.current || controller.signal.aborted) return;
-            documentCheckpointStore.save({
+            if (controller.signal.aborted) return;
+            checkpointStoreFor(keepPrivate()).save({
               fingerprint: activeFingerprint,
               fileName: parsedDoc.filename,
               totalChunks: parsedDoc.chunks.length,
@@ -439,11 +439,10 @@ export function useDocumentTranslation({
         }
       } finally {
         progressBatcher.cancel();
-        if (!privateModeRef.current && currentFingerprintRef.current) {
-          setResumableCheckpoint(documentCheckpointStore.load(currentFingerprintRef.current));
-        } else {
-          setResumableCheckpoint(null);
-        }
+        const fingerprintNow = currentFingerprintRef.current;
+        setResumableCheckpoint(
+          fingerprintNow ? checkpointStoreFor(isPrivateNow()).load(fingerprintNow) : null,
+        );
         if (releaseAbortController(docAbortRef, controller)) {
           setIsTranslatingDoc(false);
         }
@@ -461,7 +460,8 @@ export function useDocumentTranslation({
       selectedModel,
       selectedModelDisplayName,
       sourceLang,
-      privateMode,
+      startPrivateWork,
+      isPrivateNow,
     ],
   );
 

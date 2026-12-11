@@ -20,6 +20,17 @@ export function isPrivateHistoryId(id: string | null | undefined): boolean {
   return typeof id === "string" && id.startsWith(PRIVATE_HISTORY_ID_PREFIX);
 }
 
+/**
+ * True when work on a record must leave no trace in storage or personalization: Private Mode is
+ * on, or the record was made in Private Mode, which keeps it private after the mode is off.
+ */
+export function isPrivateContext(
+  privateMode: boolean,
+  historyId: string | null | undefined,
+): boolean {
+  return privateMode || isPrivateHistoryId(historyId);
+}
+
 export interface HistoryListParams {
   q?: string;
   favorite?: boolean;
@@ -117,6 +128,55 @@ function cloneRecord(record: TranslationHistoryRecord): TranslationHistoryRecord
   return {
     ...record,
     qa_messages: record.qa_messages.map((m) => ({ ...m })),
+  };
+}
+
+/**
+ * The record a translation leaves: `existing` updated when it holds the same text between the
+ * same languages (unless `saveAsNew`), otherwise a new record with an id from `newId`.
+ */
+export function buildTranslationRecord(
+  existing: TranslationHistoryRecord | undefined,
+  params: UpsertTranslationParams,
+  timestamp: string,
+  newId: () => string,
+): TranslationHistoryRecord {
+  if (
+    existing &&
+    !params.saveAsNew &&
+    existing.source_text === params.source_text &&
+    existing.source_lang === params.source_lang &&
+    existing.target_lang === params.target_lang
+  ) {
+    return {
+      ...normalizeRecord(existing),
+      provider_id: params.provider_id,
+      provider_name: params.provider_name,
+      model_name: params.model_name,
+      translated_text: params.translated_text,
+      reasoning_text: params.reasoning_text,
+      tone: params.tone,
+      custom_instruction: params.custom_instruction,
+      updated_at: timestamp,
+    };
+  }
+
+  return {
+    id: newId(),
+    provider_id: params.provider_id,
+    provider_name: params.provider_name,
+    model_name: params.model_name,
+    source_lang: params.source_lang,
+    target_lang: params.target_lang,
+    source_text: params.source_text,
+    translated_text: params.translated_text,
+    reasoning_text: params.reasoning_text,
+    tone: params.tone,
+    custom_instruction: params.custom_instruction,
+    is_favorite: false,
+    qa_messages: [],
+    created_at: timestamp,
+    updated_at: timestamp,
   };
 }
 
@@ -444,48 +504,8 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
       const timestamp = now();
       const db = await openDb();
 
-      const buildNextRecord = (
-        existing: TranslationHistoryRecord | undefined,
-      ): TranslationHistoryRecord => {
-        if (
-          existing &&
-          !params.saveAsNew &&
-          existing.source_text === params.source_text &&
-          existing.source_lang === params.source_lang &&
-          existing.target_lang === params.target_lang
-        ) {
-          const normalized = normalizeRecord(existing);
-          return {
-            ...normalized,
-            provider_id: params.provider_id,
-            provider_name: params.provider_name,
-            model_name: params.model_name,
-            translated_text: params.translated_text,
-            reasoning_text: params.reasoning_text,
-            tone: params.tone,
-            custom_instruction: params.custom_instruction,
-            updated_at: timestamp,
-          };
-        }
-
-        return {
-          id: nextId(),
-          provider_id: params.provider_id,
-          provider_name: params.provider_name,
-          model_name: params.model_name,
-          source_lang: params.source_lang,
-          target_lang: params.target_lang,
-          source_text: params.source_text,
-          translated_text: params.translated_text,
-          reasoning_text: params.reasoning_text,
-          tone: params.tone,
-          custom_instruction: params.custom_instruction,
-          is_favorite: false,
-          qa_messages: [],
-          created_at: timestamp,
-          updated_at: timestamp,
-        };
-      };
+      const buildNextRecord = (existing: TranslationHistoryRecord | undefined) =>
+        buildTranslationRecord(existing, params, timestamp, nextId);
 
       if (!db) {
         const existing =

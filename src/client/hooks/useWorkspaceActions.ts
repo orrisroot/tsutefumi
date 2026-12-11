@@ -4,12 +4,8 @@ import type { QAPanelHandle } from "../components/QAPanel";
 import type { WorkspaceMode } from "../components/TranslatorWorkspace";
 import { useI18n } from "../i18n";
 import { documentCheckpointStore } from "../storage/documentCheckpointStore";
-import {
-  generateHistoryId,
-  historyStore,
-  isPrivateHistoryId,
-  PRIVATE_HISTORY_ID_PREFIX,
-} from "../storage/historyStore";
+import { historyStore, isPrivateHistoryId } from "../storage/historyStore";
+import { historyWriterFor } from "../storage/historyWriter";
 import { personalizationStore } from "../storage/personalizationStore";
 import type {
   HistorySummaryRecord,
@@ -186,10 +182,11 @@ export function useWorkspaceActions({
     setTranslateError(null);
     setQaError(null);
 
-    if (privateMode) {
-      const nowIso = new Date().toISOString();
-      const ephemeral: TranslationHistoryRecord = {
-        id: `${PRIVATE_HISTORY_ID_PREFIX}${generateHistoryId()}`,
+    const historyWriter = historyWriterFor(privateMode);
+    try {
+      const saved = await historyWriter.saveTranslation({
+        existing: null,
+        saveAsNew: true,
         provider_id: transferredSettings.providerId,
         provider_name: transferredProviderName,
         model_name: transferredSettings.modelName,
@@ -200,34 +197,12 @@ export function useWorkspaceActions({
         reasoning_text: "",
         tone: transferredSettings.tone,
         custom_instruction: transferredSettings.customInstruction,
-        is_favorite: false,
-        qa_messages: [],
-        created_at: nowIso,
-        updated_at: nowIso,
-      };
-      setCurrentHistory(ephemeral);
-      setQaMessages([]);
-    } else {
-      try {
-        const saved = await historyStore.upsertTranslation({
-          saveAsNew: true,
-          provider_id: transferredSettings.providerId,
-          provider_name: transferredProviderName,
-          model_name: transferredSettings.modelName,
-          source_lang: transferredSettings.sourceLang,
-          target_lang: transferredSettings.targetLang,
-          source_text: nextSource,
-          translated_text: nextTranslated,
-          reasoning_text: "",
-          tone: transferredSettings.tone,
-          custom_instruction: transferredSettings.customInstruction,
-        });
-        setCurrentHistory(saved);
-        setQaMessages(saved.qa_messages);
-        void loadHistories();
-      } catch {
-        // Fall back gracefully without blocking mode switch
-      }
+      });
+      setCurrentHistory(saved);
+      setQaMessages(saved.qa_messages);
+      if (historyWriter.persistent) void loadHistories();
+    } catch {
+      // Fall back gracefully without blocking mode switch
     }
 
     setWorkspaceMode("text");

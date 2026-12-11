@@ -9,7 +9,8 @@ import {
 import { api } from "../api/client";
 import { releaseAbortController, replaceAbortController, runLlmStream } from "../api/llmStream";
 import { useI18n } from "../i18n";
-import { generateHistoryId, historyStore, isPrivateHistoryId } from "../storage/historyStore";
+import { generateHistoryId } from "../storage/historyStore";
+import { historyWriterFor } from "../storage/historyWriter";
 import type {
   LLMProvider,
   PromptGlossaryEntry,
@@ -19,6 +20,7 @@ import type {
   QAStreamResult,
   TranslationHistoryRecord,
 } from "../types";
+import { usePrivateModeTracker } from "./usePrivateModeTracker";
 
 function clampPastMessageContent(content: string): string {
   if (content.length <= MAX_QA_PAST_MESSAGE_CHARS) {
@@ -109,9 +111,7 @@ export function useQaChat({
   const [qaDraftQuestion, setQaDraftQuestion] = useState<{ id: number; text: string } | null>(null);
 
   const qaAbortRef = useRef<AbortController | null>(null);
-  // Private mode can be switched on while an answer streams: read the live value on completion.
-  const privateModeRef = useRef(privateMode);
-  privateModeRef.current = privateMode;
+  const { isPrivateNow, startPrivateWork } = usePrivateModeTracker(privateMode);
 
   useEffect(() => {
     return () => {
@@ -139,6 +139,7 @@ export function useQaChat({
       if (!currentHistory || isQaStreaming) return;
 
       const targetHistory = currentHistory;
+      const keepPrivate = startPrivateWork();
       const pastMessages = buildValidPastMessages(qaMessages);
 
       const controller = replaceAbortController(qaAbortRef);
@@ -214,39 +215,30 @@ export function useQaChat({
             created_at: new Date().toISOString(),
           };
 
-          // Private mode on at the start, or switched on while the answer streamed: keep it in memory.
-          if (privateMode || privateModeRef.current || isPrivateHistoryId(targetHistory.id)) {
-            if (!controller.signal.aborted && currentHistoryIdRef.current === targetHistory.id) {
-              const nextMessages = [...targetHistory.qa_messages, userMessage, assistantMessage];
-              const updatedRecord: TranslationHistoryRecord = {
-                ...targetHistory,
-                qa_messages: nextMessages,
-                updated_at: new Date().toISOString(),
-              };
-              onUpdateCurrentHistory(updatedRecord);
-              setQaMessages(nextMessages);
-            }
-          } else {
-            try {
-              const updatedHistory = await historyStore.appendQAExchange(
-                targetHistory.id,
-                userMessage,
-                assistantMessage,
-              );
-              if (!controller.signal.aborted && currentHistoryIdRef.current === targetHistory.id) {
-                if (updatedHistory) {
-                  onUpdateCurrentHistory(updatedHistory);
-                  setQaMessages(updatedHistory.qa_messages);
-                } else {
-                  setQaMessages((prev) => [...prev, assistantMessage]);
-                }
-              }
-              onRefreshHistories();
-            } catch {
-              // Keep the Q&A reply visible in UI even if browser storage persistence fails
-              if (!controller.signal.aborted && currentHistoryIdRef.current === targetHistory.id) {
+          // Private mode keeps the exchange in memory if it was on when the question was sent or
+          // was switched on while the answer streamed; so does a record made in private mode.
+          const historyWriter = historyWriterFor(keepPrivate(), targetHistory);
+          const stillShown = () =>
+            !controller.signal.aborted && currentHistoryIdRef.current === targetHistory.id;
+          try {
+            const updatedHistory = await historyWriter.appendQaExchange(
+              targetHistory,
+              userMessage,
+              assistantMessage,
+            );
+            if (stillShown()) {
+              if (updatedHistory) {
+                onUpdateCurrentHistory(updatedHistory);
+                setQaMessages(updatedHistory.qa_messages);
+              } else {
                 setQaMessages((prev) => [...prev, assistantMessage]);
               }
+            }
+            if (historyWriter.persistent) onRefreshHistories();
+          } catch {
+            // Keep the Q&A reply visible in UI even if browser storage persistence fails
+            if (stillShown()) {
+              setQaMessages((prev) => [...prev, assistantMessage]);
             }
           }
         } else {
@@ -269,7 +261,7 @@ export function useQaChat({
       selectedModel,
       activePreferences,
       activeGlossary,
-      privateMode,
+      startPrivateWork,
       locale,
       currentHistoryIdRef,
       onUpdateCurrentHistory,
@@ -279,24 +271,19 @@ export function useQaChat({
 
   const clearQA = useCallback(async () => {
     if (!currentHistory) return;
-    if (privateMode || isPrivateHistoryId(currentHistory.id)) {
-      onUpdateCurrentHistory({ ...currentHistory, qa_messages: [] });
-      setQaMessages([]);
-      setQaError(null);
-      return;
-    }
+    const historyWriter = historyWriterFor(isPrivateNow(), currentHistory);
     try {
-      const updated = await historyStore.clearQA(currentHistory.id);
+      const updated = await historyWriter.clearQa(currentHistory);
       if (updated) {
         onUpdateCurrentHistory(updated);
       }
       setQaMessages([]);
       setQaError(null);
-      onRefreshHistories();
+      if (historyWriter.persistent) onRefreshHistories();
     } catch {
       // ignore
     }
-  }, [currentHistory, privateMode, onUpdateCurrentHistory, onRefreshHistories]);
+  }, [currentHistory, isPrivateNow, onUpdateCurrentHistory, onRefreshHistories]);
 
   const prefillDraftQuestion = useCallback((prefix: string) => {
     setQaDraftQuestion({ id: Date.now(), text: prefix });

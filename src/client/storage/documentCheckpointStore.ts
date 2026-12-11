@@ -264,3 +264,24 @@ export function createDocumentCheckpointStore(options?: {
 }
 
 export const documentCheckpointStore = createDocumentCheckpointStore();
+
+/**
+ * Stands in for `store` in Private Mode: it reads and saves nothing, so a run leaves no document
+ * text behind, while clearing still removes what runs outside Private Mode saved.
+ */
+export function createPrivateCheckpointStore(
+  store: DocumentCheckpointStore,
+): DocumentCheckpointStore {
+  return {
+    load: () => null,
+    save: () => false,
+    clear: (fingerprint) => store.clear(fingerprint),
+    clearAll: () => store.clearAll(),
+  };
+}
+
+const privateCheckpointStore = createPrivateCheckpointStore(documentCheckpointStore);
+
+export function checkpointStoreFor(privateMode: boolean): DocumentCheckpointStore {
+  return privateMode ? privateCheckpointStore : documentCheckpointStore;
+}
