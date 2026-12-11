@@ -2,6 +2,7 @@ import { Cpu, RefreshCw, Server } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { LLMProvider, ModelInfo } from "../types";
 import { Dropdown } from "./Dropdown";
+import { iconButtonClass } from "./ui/styles";
 
 export interface ProviderModelSelectorProps {
   variant: "desktop" | "mobile";
@@ -50,7 +51,7 @@ export function ProviderModelSelector({
 
   if (variant === "mobile") {
     return (
-      <div className="flex flex-col gap-1.5 rounded-xl border border-slate-200/75 bg-white/65 p-2.5 text-xs backdrop-blur-xs sm:flex-row sm:items-center sm:gap-2 md:hidden dark:border-slate-800/80 dark:bg-slate-900/65">
+      <div className="flex flex-col gap-1.5 rounded-xl border border-slate-200/75 bg-white/65 p-2.5 text-xs backdrop-blur-xs sm:flex-row sm:items-center sm:gap-2 lg:hidden dark:border-slate-800/80 dark:bg-slate-900/65">
         <div className="sm:min-w-0 sm:flex-1">
           <Dropdown
             variant="boxed"
@@ -95,7 +96,7 @@ export function ProviderModelSelector({
               onClick={onRefreshModels}
               disabled={loadingModels}
               title={h.refreshModelsTitle}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-300"
+              className={iconButtonClass("outline", "md")}
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loadingModels ? "animate-spin" : ""}`} />
             </button>
@@ -105,8 +106,10 @@ export function ProviderModelSelector({
     );
   }
 
+  // In the header only from 1024px: narrower headers cannot fit the selector next to the
+  // app name, so the mobile variant above the workspace is used instead.
   return (
-    <div className="hidden items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/90 px-2 py-1 md:flex dark:border-slate-700 dark:bg-slate-800/80">
+    <div className="hidden items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/90 px-2 py-1 lg:flex dark:border-slate-700 dark:bg-slate-800/80">
       <Dropdown
         variant="ghost"
         options={providerOptions}
@@ -146,7 +149,7 @@ export function ProviderModelSelector({
             onClick={onRefreshModels}
             disabled={loadingModels}
             title={h.refreshModelsTitle}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-500 hover:bg-slate-200/70 hover:text-slate-800 disabled:opacity-50 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-100"
+            className={iconButtonClass("ghost", "xs")}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loadingModels ? "animate-spin" : ""}`} />
           </button>

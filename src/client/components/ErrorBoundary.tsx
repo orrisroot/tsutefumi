@@ -1,6 +1,7 @@
 import { AlertTriangle, RefreshCw, RotateCcw } from "lucide-react";
 import { Component, type ErrorInfo, type ReactNode, useId } from "react";
 import { useI18n } from "../i18n";
+import { buttonClass } from "./ui/styles";
 
 export interface ErrorBoundaryProps {
   children: ReactNode;
@@ -80,7 +81,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <button
               type="button"
               onClick={this.handleRetry}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className={buttonClass("secondary", "md")}
             >
               <RotateCcw className="h-3.5 w-3.5" />
               {retryLabel}
@@ -88,7 +89,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <button
               type="button"
               onClick={this.handleReload}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white shadow-sm transition-colors hover:bg-indigo-500"
+              className={buttonClass("primary", "md")}
             >
               <RefreshCw className="h-3.5 w-3.5" />
               {reloadLabel}
@@ -158,17 +159,13 @@ export function ModalErrorBoundary({
           </div>
         </div>
         <div className="mt-4 flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-          >
+          <button type="button" onClick={onClose} className={buttonClass("secondary", "md")}>
             {messages.errorBoundary.closeButton}
           </button>
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm transition-colors hover:bg-indigo-500"
+            className={buttonClass("primary", "md")}
           >
             <RefreshCw className="h-3.5 w-3.5" />
             {messages.errorBoundary.reloadButton}

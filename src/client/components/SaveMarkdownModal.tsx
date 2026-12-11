@@ -13,7 +13,6 @@ import {
   RotateCcw,
   Sparkles,
   Square,
-  X,
 } from "lucide-react";
 import {
   type ComponentType,
@@ -44,6 +43,8 @@ import { createRafBatcher } from "../utils/rafBatch";
 import { createStreamAccumulator } from "../utils/streamAccumulator";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { ThinkingDisclosure } from "./ThinkingDisclosure";
+import { MODAL_BODY_CLASS, ModalFooter, ModalFrame, ModalHeader } from "./ui/Modal";
+import { badgeClass, buttonClass, fieldClass, SEGMENTED_CLASS, segmentClass } from "./ui/styles";
 
 type SaveModalTab = "ai" | "direct";
 type ViewMode = "preview" | "raw";
@@ -332,368 +333,320 @@ export function SaveMarkdownModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-stretch justify-center sm:items-center sm:p-4">
-      {/* Accessible backdrop dismiss layer */}
-      <button
-        type="button"
-        aria-label={s.closeAria}
-        onClick={handleClose}
-        className="fixed inset-0 bg-slate-950/55 backdrop-blur-xs"
-      />
-
-      {/* Full-screen on mobile, centered dialog on desktop */}
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="relative z-10 flex h-dvh max-h-dvh w-full flex-col overflow-hidden bg-white sm:h-auto sm:max-h-[88dvh] sm:max-w-3xl sm:rounded-2xl sm:border sm:border-slate-200/90 sm:shadow-2xl dark:bg-slate-900 sm:dark:border-slate-700/80"
+    <ModalFrame titleId={titleId} closeLabel={s.closeAria} onClose={handleClose}>
+      <ModalHeader
+        titleId={titleId}
+        icon={
+          <FileDown className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+        }
+        title={s.title}
+        subtitle={s.subtitle}
+        closeLabel={s.closeAria}
+        onClose={handleClose}
       >
-        {/* Sticky Modal Header */}
-        <div className="shrink-0 border-b border-slate-200/80 px-4 pt-2.5 pb-2.5 sm:px-5 sm:pt-3 dark:border-slate-800">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h2
-                id={titleId}
-                className="flex items-center gap-2 text-sm font-semibold text-slate-900 sm:text-base dark:text-slate-100"
-              >
-                <FileDown className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                <span className="truncate">{s.title}</span>
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{s.subtitle}</p>
-            </div>
-            <button
-              type="button"
-              onClick={handleClose}
-              aria-label={s.closeAria}
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-
-          {/* Mode Tabs */}
-          <div
-            role="tablist"
-            aria-label={s.modeTabsAria}
-            className="mt-2.5 grid grid-cols-2 gap-1 rounded-xl bg-slate-100/90 p-0.5 sm:p-1 dark:bg-slate-800/80"
+        <div
+          role="tablist"
+          aria-label={s.modeTabsAria}
+          className={`${SEGMENTED_CLASS} mt-2.5 grid-cols-2`}
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "ai"}
+            onClick={() => setTab("ai")}
+            className={segmentClass(tab === "ai")}
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "ai"}
-              onClick={() => setTab("ai")}
-              className={`inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all sm:min-h-8 sm:py-1 ${
-                tab === "ai"
-                  ? "bg-white text-emerald-700 shadow-2xs dark:bg-slate-900 dark:text-emerald-300"
-                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
-              }`}
-            >
-              <Sparkles className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{s.tabAiFormat}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "direct"}
-              onClick={() => setTab("direct")}
-              className={`inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all sm:min-h-8 sm:py-1 ${
-                tab === "direct"
-                  ? "bg-white text-emerald-700 shadow-2xs dark:bg-slate-900 dark:text-emerald-300"
-                  : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
-              }`}
-            >
-              <FileText className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{s.tabDirectSave}</span>
-            </button>
-          </div>
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{s.tabAiFormat}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "direct"}
+            onClick={() => setTab("direct")}
+            className={segmentClass(tab === "direct")}
+          >
+            <FileText className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{s.tabDirectSave}</span>
+          </button>
         </div>
+      </ModalHeader>
 
-        {/* Scrollable Modal Body */}
-        <div className="flex-1 space-y-3 overflow-y-auto overscroll-contain p-3.5 sm:p-4">
-          {tab === "ai" ? (
-            <div className="space-y-2.5">
-              {/* Template Cards (2 cols on mobile, 4 cols on desktop) */}
-              <div>
-                <p className="mb-1 text-[11px] font-semibold tracking-wide text-slate-500 dark:text-slate-400">
-                  {s.templateSectionLabel}
-                </p>
-                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                  {TEMPLATE_ITEMS.map(({ id, icon: Icon }) => {
-                    const selected = template === id;
-                    const disabled = isFormatting || (id === "bilingual" && !hasSourceText);
-                    const info = templateCopy[id];
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        disabled={disabled}
-                        onClick={() => setTemplate(id)}
-                        title={
-                          id === "bilingual" && !hasSourceText
-                            ? s.bilingualRequiresSource
-                            : info.description
-                        }
-                        className={`flex flex-col items-start rounded-xl border p-2 text-left transition-all disabled:cursor-not-allowed disabled:opacity-45 ${
-                          selected
-                            ? "border-emerald-400 bg-emerald-50/90 text-emerald-800 shadow-2xs dark:border-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-200"
-                            : "border-slate-200/90 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-800"
-                        }`}
-                      >
-                        <div className="flex items-center gap-1.5 text-xs font-semibold">
-                          <Icon className="h-3.5 w-3.5 shrink-0" />
-                          <span className="leading-snug">{info.label}</span>
-                        </div>
-                        <span className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                          {info.description}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+      {/* Scrollable Modal Body */}
+      <div className={`${MODAL_BODY_CLASS} space-y-3`}>
+        {tab === "ai" ? (
+          <div className="space-y-2.5">
+            {/* Template Cards (2 cols on mobile, 4 cols on desktop) */}
+            <div>
+              <p className="mb-1 text-[11px] font-semibold tracking-wide text-slate-500 dark:text-slate-400">
+                {s.templateSectionLabel}
+              </p>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                {TEMPLATE_ITEMS.map(({ id, icon: Icon }) => {
+                  const selected = template === id;
+                  const disabled = isFormatting || (id === "bilingual" && !hasSourceText);
+                  const info = templateCopy[id];
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => setTemplate(id)}
+                      title={
+                        id === "bilingual" && !hasSourceText
+                          ? s.bilingualRequiresSource
+                          : info.description
+                      }
+                      className={`flex flex-col items-start rounded-xl border p-2 text-left transition-all disabled:cursor-not-allowed disabled:opacity-45 ${
+                        selected
+                          ? "border-emerald-400 bg-emerald-50/90 text-emerald-800 shadow-2xs dark:border-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-200"
+                          : "border-slate-200/90 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-800"
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-semibold">
+                        <Icon className="h-3.5 w-3.5 shrink-0" />
+                        <span className="leading-snug">{info.label}</span>
+                      </div>
+                      <span className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                        {info.description}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
+            </div>
 
-              {/* Optional Custom Instruction + Generate / Stop Button */}
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <input
-                  type="text"
-                  value={customInstruction}
-                  onChange={(e) => setCustomInstruction(e.target.value)}
-                  onCompositionStart={() => setIsComposingInstruction(true)}
-                  onCompositionEnd={() => setIsComposingInstruction(false)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !isComposingInstruction && !isFormatting) {
-                      e.preventDefault();
-                      void handleRunFormat();
-                    }
-                  }}
-                  disabled={isFormatting}
-                  maxLength={MAX_FORMAT_INSTRUCTION_CHARS}
-                  placeholder={s.customInstructionPlaceholder}
-                  aria-label={s.customInstructionAria}
-                  className="h-10 min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-base text-slate-800 placeholder:text-slate-400 focus:border-emerald-400 focus:bg-white focus:outline-none disabled:opacity-60 sm:h-9 sm:text-xs dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-emerald-500 dark:focus:bg-slate-900"
-                />
-
-                {isFormatting ? (
-                  <button
-                    type="button"
-                    onClick={() => abortRef.current?.abort()}
-                    className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-rose-700 sm:h-9"
-                  >
-                    <Square className="h-3.5 w-3.5 fill-current" />
-                    <span>{s.stopButton}</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => void handleRunFormat()}
-                    disabled={!hasProvider}
-                    className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45 sm:h-9 dark:bg-emerald-500 dark:hover:bg-emerald-600"
-                  >
-                    {aiMarkdown ? (
-                      <>
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        <span>{s.regenerateButton}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="h-3.5 w-3.5" />
-                        <span>{s.generateButton}</span>
-                      </>
-                    )}
-                  </button>
-                )}
-              </div>
-
-              <ThinkingDisclosure
-                reasoning={aiReasoning}
-                isThinking={isFormatting && !aiMarkdown && Boolean(aiReasoning)}
-                compact
+            {/* Optional Custom Instruction + Generate / Stop Button */}
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                type="text"
+                value={customInstruction}
+                onChange={(e) => setCustomInstruction(e.target.value)}
+                onCompositionStart={() => setIsComposingInstruction(true)}
+                onCompositionEnd={() => setIsComposingInstruction(false)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !isComposingInstruction && !isFormatting) {
+                    e.preventDefault();
+                    void handleRunFormat();
+                  }
+                }}
+                disabled={isFormatting}
+                maxLength={MAX_FORMAT_INSTRUCTION_CHARS}
+                placeholder={s.customInstructionPlaceholder}
+                aria-label={s.customInstructionAria}
+                className={`${fieldClass("md")} flex-1`}
               />
 
-              {formatError && (
-                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs leading-relaxed text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
-                  {formatError}
-                </div>
+              {isFormatting ? (
+                <button
+                  type="button"
+                  onClick={() => abortRef.current?.abort()}
+                  className={buttonClass("danger", "md")}
+                >
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                  <span>{s.stopButton}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleRunFormat()}
+                  disabled={!hasProvider}
+                  className={buttonClass("primary", "md")}
+                >
+                  {aiMarkdown ? (
+                    <>
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>{s.regenerateButton}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>{s.generateButton}</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+
+            <ThinkingDisclosure
+              reasoning={aiReasoning}
+              isThinking={isFormatting && !aiMarkdown && Boolean(aiReasoning)}
+              compact
+            />
+
+            {formatError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs leading-relaxed text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+                {formatError}
+              </div>
+            )}
+          </div>
+        ) : (
+          /* Direct Save Variant Selector */
+          <div className="flex flex-wrap items-center gap-2">
+            {DIRECT_VARIANTS.map((variant) => {
+              const disabled = variant === "bilingual" && !hasSourceText;
+              const active = directVariant === variant;
+              return (
+                <button
+                  key={variant}
+                  type="button"
+                  disabled={disabled}
+                  aria-pressed={active}
+                  onClick={() => handleSelectDirectVariant(variant)}
+                  className={buttonClass(active ? "selected" : "secondary", "md")}
+                >
+                  {directCopy[variant]}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Preview / Editable Raw Markdown Panel */}
+        <div className="flex flex-col overflow-hidden rounded-xl border border-slate-200/90 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-950/40">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/80">
+            <div className={`${SEGMENTED_CLASS} grid-cols-2`}>
+              <button
+                type="button"
+                aria-pressed={viewMode === "preview"}
+                onClick={() => setViewMode("preview")}
+                className={segmentClass(viewMode === "preview")}
+              >
+                <Eye className="h-3 w-3" />
+                <span>{s.viewPreview}</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === "raw"}
+                onClick={() => setViewMode("raw")}
+                className={segmentClass(viewMode === "raw")}
+              >
+                <Code2 className="h-3 w-3" />
+                <span>{s.viewRawEdit}</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px] text-slate-400 dark:text-slate-500">
+              {activeModelLabel && tab === "ai" && (
+                <span className={`${badgeClass()} max-w-[160px] max-sm:hidden`}>
+                  <span className="truncate">{activeModelLabel}</span>
+                </span>
+              )}
+              {activeContent && (
+                <span className="tabular-nums">
+                  {interpolate(messages.workspace.charCount, {
+                    count: formatNumber(activeContent.length),
+                  })}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {tab === "ai" && !aiMarkdown && !isFormatting ? (
+            <div className="flex min-h-[180px] flex-col items-center justify-center gap-2 px-4 py-6 text-center sm:min-h-[210px]">
+              <Sparkles className="h-6 w-6 text-emerald-500/70" />
+              <p className="max-w-sm text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                {s.aiEmptyHint}
+              </p>
+              <button
+                type="button"
+                onClick={() => setTab("direct")}
+                className="text-xs font-medium text-emerald-700 underline underline-offset-2 hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-300"
+              >
+                {s.switchToDirectLink}
+              </button>
+            </div>
+          ) : tab === "ai" && isFormatting && !aiMarkdown ? (
+            <div className="flex min-h-[180px] items-center justify-center gap-2 px-4 py-6 text-xs text-slate-500 sm:min-h-[210px] dark:text-slate-400">
+              <Loader2 className="h-4 w-4 animate-spin text-emerald-500" />
+              <span>
+                {aiReasoning ? messages.workspace.organizingThoughts : s.formattingStatus}
+              </span>
+            </div>
+          ) : viewMode === "preview" ? (
+            <div className="min-h-[180px] p-3.5 text-sm text-slate-800 sm:min-h-[210px] dark:text-slate-100">
+              <MarkdownPreview content={activeContent} />
+              {tab === "ai" && isFormatting && (
+                <span className="mt-1 inline-block h-4 w-1.5 animate-pulse rounded-xs bg-emerald-500 align-middle" />
               )}
             </div>
           ) : (
-            /* Direct Save Variant Selector */
-            <div className="flex flex-wrap items-center gap-2">
-              {DIRECT_VARIANTS.map((variant) => {
-                const disabled = variant === "bilingual" && !hasSourceText;
-                const active = directVariant === variant;
-                return (
-                  <button
-                    key={variant}
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => handleSelectDirectVariant(variant)}
-                    className={`inline-flex min-h-9 items-center rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
-                      active
-                        ? "border-emerald-400 bg-emerald-50 text-emerald-800 dark:border-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-200"
-                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:bg-slate-800"
-                    }`}
-                  >
-                    {directCopy[variant]}
-                  </button>
-                );
-              })}
-            </div>
+            <textarea
+              value={activeContent}
+              onChange={(e) => {
+                if (tab === "ai") {
+                  setAiMarkdown(e.target.value);
+                } else {
+                  setDirectMarkdown(e.target.value);
+                }
+              }}
+              readOnly={tab === "ai" && isFormatting}
+              aria-label={s.rawTextareaAria}
+              spellCheck={false}
+              className="min-h-[190px] w-full resize-y bg-transparent p-3 font-mono text-xs leading-relaxed text-slate-800 focus:outline-none sm:min-h-[220px] dark:text-slate-100"
+            />
           )}
-
-          {/* Preview / Editable Raw Markdown Panel */}
-          <div className="flex flex-col overflow-hidden rounded-xl border border-slate-200/90 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-950/40">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/80">
-              <div className="inline-flex rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setViewMode("preview")}
-                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                    viewMode === "preview"
-                      ? "bg-white text-slate-900 shadow-2xs dark:bg-slate-700 dark:text-slate-100"
-                      : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
-                  }`}
-                >
-                  <Eye className="h-3 w-3" />
-                  <span>{s.viewPreview}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode("raw")}
-                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                    viewMode === "raw"
-                      ? "bg-white text-slate-900 shadow-2xs dark:bg-slate-700 dark:text-slate-100"
-                      : "text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
-                  }`}
-                >
-                  <Code2 className="h-3 w-3" />
-                  <span>{s.viewRawEdit}</span>
-                </button>
-              </div>
-
-              <div className="flex items-center gap-2 text-[11px] text-slate-400 dark:text-slate-500">
-                {activeModelLabel && tab === "ai" && (
-                  <span className="hidden max-w-[160px] truncate rounded bg-slate-200/60 px-1.5 py-0.5 text-[10px] text-slate-600 sm:inline dark:bg-slate-800 dark:text-slate-400">
-                    {activeModelLabel}
-                  </span>
-                )}
-                {activeContent && (
-                  <span className="tabular-nums">
-                    {interpolate(messages.workspace.charCount, {
-                      count: formatNumber(activeContent.length),
-                    })}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {tab === "ai" && !aiMarkdown && !isFormatting ? (
-              <div className="flex min-h-[180px] flex-col items-center justify-center gap-2 px-4 py-6 text-center sm:min-h-[210px]">
-                <Sparkles className="h-6 w-6 text-emerald-500/70" />
-                <p className="max-w-sm text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                  {s.aiEmptyHint}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setTab("direct")}
-                  className="text-xs font-medium text-emerald-700 underline underline-offset-2 hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-300"
-                >
-                  {s.switchToDirectLink}
-                </button>
-              </div>
-            ) : tab === "ai" && isFormatting && !aiMarkdown ? (
-              <div className="flex min-h-[180px] items-center justify-center gap-2 px-4 py-6 text-xs text-slate-500 sm:min-h-[210px] dark:text-slate-400">
-                <Loader2 className="h-4 w-4 animate-spin text-emerald-500" />
-                <span>
-                  {aiReasoning ? messages.workspace.organizingThoughts : s.formattingStatus}
-                </span>
-              </div>
-            ) : viewMode === "preview" ? (
-              <div className="min-h-[180px] p-3.5 text-sm text-slate-800 sm:min-h-[210px] dark:text-slate-100">
-                <MarkdownPreview content={activeContent} />
-                {tab === "ai" && isFormatting && (
-                  <span className="mt-1 inline-block h-4 w-1.5 animate-pulse rounded-xs bg-emerald-500 align-middle" />
-                )}
-              </div>
-            ) : (
-              <textarea
-                value={activeContent}
-                onChange={(e) => {
-                  if (tab === "ai") {
-                    setAiMarkdown(e.target.value);
-                  } else {
-                    setDirectMarkdown(e.target.value);
-                  }
-                }}
-                readOnly={tab === "ai" && isFormatting}
-                aria-label={s.rawTextareaAria}
-                spellCheck={false}
-                className="min-h-[190px] w-full resize-y bg-transparent p-3 font-mono text-base leading-relaxed text-slate-800 focus:outline-none sm:min-h-[220px] sm:text-xs dark:text-slate-100"
-              />
-            )}
-          </div>
-        </div>
-
-        {/* Sticky Modal Footer: Editable Filename + Copy + Download (.md) */}
-        <div className="shrink-0 border-t border-slate-200/80 bg-slate-50/90 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-5 sm:py-3 dark:border-slate-800 dark:bg-slate-900/95">
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 dark:border-slate-700 dark:bg-slate-800/80">
-              <FileText className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-              <input
-                type="text"
-                value={filename}
-                onChange={(e) => {
-                  setFilename(e.target.value);
-                  filenameEditedRef.current = true;
-                }}
-                aria-label={s.filenameAria}
-                placeholder={defaultFallbackFilename}
-                className="min-w-0 flex-1 bg-transparent text-base text-slate-800 placeholder:text-slate-400 focus:outline-none sm:text-xs dark:text-slate-100"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0 sm:items-center">
-              <button
-                type="button"
-                onClick={() => void handleCopyMarkdown()}
-                disabled={!canExport}
-                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45 sm:h-9 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-              >
-                {copied ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-teal-500" />
-                    <span className="text-teal-600 dark:text-teal-400">{s.copiedButton}</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" />
-                    <span>{s.copyButton}</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={handleDownloadMarkdown}
-                disabled={!canExport}
-                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45 sm:h-9 dark:bg-emerald-500 dark:hover:bg-emerald-600"
-              >
-                {savedNotice ? (
-                  <>
-                    <Check className="h-3.5 w-3.5" />
-                    <span>{s.savedButton}</span>
-                  </>
-                ) : (
-                  <>
-                    <Download className="h-3.5 w-3.5" />
-                    <span>{s.downloadButton}</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
         </div>
       </div>
-    </div>
+
+      <ModalFooter>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="relative min-w-0 flex-1">
+            <FileText className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={filename}
+              onChange={(e) => {
+                setFilename(e.target.value);
+                filenameEditedRef.current = true;
+              }}
+              aria-label={s.filenameAria}
+              placeholder={defaultFallbackFilename}
+              className={`${fieldClass("md", { leadingIcon: true })} w-full`}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0 sm:items-center">
+            <button
+              type="button"
+              onClick={() => void handleCopyMarkdown()}
+              disabled={!canExport}
+              className={buttonClass("secondary", "md")}
+            >
+              {copied ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-teal-500" />
+                  <span className="text-teal-600 dark:text-teal-400">{s.copiedButton}</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>{s.copyButton}</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadMarkdown}
+              disabled={!canExport}
+              className={buttonClass("primary", "md")}
+            >
+              {savedNotice ? (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  <span>{s.savedButton}</span>
+                </>
+              ) : (
+                <>
+                  <Download className="h-3.5 w-3.5" />
+                  <span>{s.downloadButton}</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </ModalFooter>
+    </ModalFrame>
   );
 }

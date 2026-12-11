@@ -35,6 +35,7 @@ import {
   PreferenceExtractPanel,
 } from "./PreferenceExtractPanel";
 import { ThinkingDisclosure } from "./ThinkingDisclosure";
+import { buttonClass, iconButtonClass } from "./ui/styles";
 
 export interface QAPanelHandle {
   focusInput: () => void;
@@ -269,7 +270,7 @@ export const QAPanel = memo(function QAPanel({
                   ? qa.extractPreferencesPrivateTitle
                   : qa.extractPreferencesTitle
               }
-              className="inline-flex items-center gap-1 rounded-lg border border-teal-200/80 bg-teal-50/70 px-2 py-1 text-xs font-medium text-teal-700 transition-colors hover:bg-teal-100/80 disabled:cursor-not-allowed disabled:opacity-50 dark:border-teal-800/80 dark:bg-teal-950/50 dark:text-teal-300 dark:hover:bg-teal-900/50"
+              className={buttonClass("ai", "sm")}
             >
               {personalization.isExtracting ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -286,7 +287,7 @@ export const QAPanel = memo(function QAPanel({
               type="button"
               onClick={onClearQA}
               title={qa.clearHistoryTitle}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-slate-400 transition-colors hover:bg-slate-100 hover:text-rose-600 dark:hover:bg-slate-800 dark:hover:text-rose-400"
+              className={buttonClass("ghostDanger", "sm")}
             >
               <Trash2 className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">{qa.clearHistory}</span>
@@ -296,7 +297,7 @@ export const QAPanel = memo(function QAPanel({
             type="button"
             aria-expanded={expanded}
             onClick={() => setExpanded((prev) => !prev)}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            className={iconButtonClass("ghost", "sm")}
             aria-label={expanded ? qa.collapseAria : qa.expandAria}
           >
             {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
@@ -364,7 +365,7 @@ export const QAPanel = memo(function QAPanel({
                                 type="button"
                                 onClick={() => handleSaveMarkdown(msg.id, msg.content)}
                                 title={qa.saveMdTitle}
-                                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                                className={buttonClass("ghost", "xs")}
                               >
                                 {savedId === msg.id ? (
                                   <>
@@ -383,7 +384,7 @@ export const QAPanel = memo(function QAPanel({
                               <button
                                 type="button"
                                 onClick={() => handleCopy(msg.id, msg.content)}
-                                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                                className={buttonClass("ghost", "xs")}
                               >
                                 {copiedId === msg.id ? (
                                   <>
@@ -507,7 +508,7 @@ export const QAPanel = memo(function QAPanel({
                     <button
                       type="button"
                       onClick={onStopStreaming}
-                      className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 self-end rounded-xl bg-rose-600 px-4.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-rose-700"
+                      className={`${buttonClass("danger", "lg")} shrink-0 self-end`}
                     >
                       <Square className="h-4 w-4 fill-current" />
                       <span>{qa.stop}</span>
@@ -517,7 +518,7 @@ export const QAPanel = memo(function QAPanel({
                       type="button"
                       onClick={handleSubmit}
                       disabled={!question.trim()}
-                      className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 self-end rounded-xl bg-emerald-600 px-4.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:hover:bg-emerald-600"
+                      className={`${buttonClass("primary", "lg")} shrink-0 self-end`}
                     >
                       <SendHorizontal className="h-4 w-4" />
                       <span>{qa.ask}</span>

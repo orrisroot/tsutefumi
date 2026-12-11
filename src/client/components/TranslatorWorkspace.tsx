@@ -34,6 +34,9 @@ import { Dropdown } from "./Dropdown";
 import { InlineSelectionToolbar } from "./InlineSelectionToolbar";
 import { ThinkingDisclosure } from "./ThinkingDisclosure";
 import { ToneBar } from "./ToneBar";
+import { ModelBadge } from "./ui/ModelBadge";
+import { LabeledSwitch } from "./ui/Switch";
+import { buttonClass, iconButtonClass } from "./ui/styles";
 
 export type WorkspaceMode = "text" | "document";
 
@@ -247,9 +250,12 @@ export function TranslatorWorkspace({
     <section className="overflow-hidden rounded-2xl border border-slate-200/75 bg-white/80 shadow-sm backdrop-blur-xs dark:border-slate-800/80 dark:bg-slate-900/80">
       {/* Unified Mode & Language Bar */}
       <div className="@container border-b border-slate-200/70 bg-slate-50/35 dark:border-slate-800/80 dark:bg-slate-900/35">
-        <div className="flex flex-col gap-2 px-3 py-2 @[660px]:grid @[660px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] @[660px]:items-center @[660px]:gap-x-2">
-          {/* Left: Mode selector + Source language */}
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+        {/* Narrow: mode selector on its own row, then "source ⇄ target" on one row so the
+            pair reads as a direction instead of stacking above the input pane.
+            Wide (@660px): a single "mode + source | ⇄ | target" row. */}
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-2 gap-y-2 px-3 py-2 @[660px]:gap-y-0">
+          {/* Left: Mode selector + Source language (its children join the grid when narrow) */}
+          <div className="contents @[660px]:flex @[660px]:min-w-0 @[660px]:flex-wrap @[660px]:items-center @[660px]:gap-x-2 @[660px]:gap-y-1.5">
             <Dropdown
               options={[
                 { value: "text", label: w.modeText, icon: Languages },
@@ -259,12 +265,12 @@ export function TranslatorWorkspace({
               onChange={(next) => onWorkspaceModeChange(next as WorkspaceMode)}
               ariaLabel={w.modeSwitcherAria}
               disabled={busy}
-              className="shrink-0"
+              className="col-span-3 shrink-0 justify-self-start"
             />
 
             <span
               aria-hidden="true"
-              className="hidden h-4 w-px shrink-0 bg-slate-200/90 @lg:inline-block dark:bg-slate-700"
+              className="hidden h-4 w-px shrink-0 bg-slate-200/90 @[660px]:inline-block dark:bg-slate-700"
             />
 
             <Dropdown
@@ -275,7 +281,7 @@ export function TranslatorWorkspace({
               value={languages.sourceLang}
               onChange={languages.onSourceChange}
               ariaLabel={w.sourceLanguageAria}
-              className="max-w-[160px] shrink-0 @[1056px]:hidden"
+              className="max-w-[min(160px,100%)] shrink-0 justify-self-center @[1056px]:hidden"
             />
 
             <div className="hidden min-w-0 flex-wrap items-center gap-1 @[1056px]:flex">
@@ -327,7 +333,7 @@ export function TranslatorWorkspace({
           </div>
 
           {/* Right: Target language (+ active model badge in document mode on wide screens) */}
-          <div className="flex min-w-0 flex-wrap items-center gap-1 @[660px]:justify-end">
+          <div className="flex min-w-0 flex-wrap items-center justify-center gap-1 @[660px]:justify-end">
             <Dropdown
               options={languages.targetOptions.map((lang) => ({
                 value: lang.code,
@@ -337,7 +343,7 @@ export function TranslatorWorkspace({
               onChange={languages.onTargetChange}
               ariaLabel={w.targetLanguageAria}
               align="auto"
-              className="max-w-[160px] shrink-0 @[1056px]:hidden"
+              className="max-w-[min(160px,100%)] shrink-0 @[1056px]:hidden"
             />
 
             <div className="hidden min-w-0 flex-wrap items-center gap-1 @[1056px]:flex">
@@ -375,9 +381,7 @@ export function TranslatorWorkspace({
               )}
             </div>
             {translation.activeModelLabel && workspaceMode === "document" && (
-              <span className="ml-1 hidden max-w-[180px] truncate rounded bg-slate-200/60 px-1.5 py-0.5 text-[10px] text-slate-600 @6xl:inline-block dark:bg-slate-800 dark:text-slate-400">
-                {translation.activeModelLabel}
-              </span>
+              <ModelBadge label={translation.activeModelLabel} className="ml-1 @max-6xl:hidden" />
             )}
           </div>
         </div>
@@ -432,7 +436,7 @@ export function TranslatorWorkspace({
                     type="button"
                     onClick={translation.onClearSource}
                     title={w.clearSourceTitle}
-                    className="absolute top-0 right-0 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                    className={`${iconButtonClass("ghost", "sm")} absolute top-0 right-0`}
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -452,7 +456,7 @@ export function TranslatorWorkspace({
                     <button
                       type="button"
                       onClick={handlePaste}
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-0.5 text-[11px] text-slate-500 hover:bg-slate-50 hover:text-slate-800 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                      className={buttonClass("secondary", "xs")}
                     >
                       <ClipboardPaste className="h-3 w-3" />
                       <span>{w.paste}</span>
@@ -467,11 +471,10 @@ export function TranslatorWorkspace({
                       aria-label={
                         speakingKey === "source" ? w.stopSpeakingTitle : w.speakSourceTitle
                       }
-                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
-                        speakingKey === "source"
-                          ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
-                          : "border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-slate-800 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                      }`}
+                      className={buttonClass(
+                        speakingKey === "source" ? "selected" : "secondary",
+                        "xs",
+                      )}
                     >
                       {speakingKey === "source" ? (
                         <>
@@ -489,34 +492,14 @@ export function TranslatorWorkspace({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={translation.autoTranslate}
-                    onClick={translation.onToggleAutoTranslate}
+                  <LabeledSwitch
+                    checked={translation.autoTranslate}
+                    pulsing={translation.isAutoTranslatePending}
+                    onCheckedChange={() => translation.onToggleAutoTranslate()}
                     title={w.autoTranslateTitle}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
-                      translation.autoTranslate
-                        ? "border-emerald-300 bg-emerald-50/90 text-emerald-700 dark:border-emerald-700/80 dark:bg-emerald-950/60 dark:text-emerald-300"
-                        : "border-slate-200 bg-white/80 text-slate-500 hover:bg-slate-50 hover:text-slate-800 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                    }`}
                   >
-                    <span
-                      aria-hidden="true"
-                      className={`relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-full transition-colors ${
-                        translation.autoTranslate
-                          ? "bg-emerald-500 dark:bg-emerald-500"
-                          : "bg-slate-300 dark:bg-slate-600"
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-2.5 w-2.5 rounded-full bg-white shadow-2xs transition-transform ${
-                          translation.autoTranslate ? "translate-x-3" : "translate-x-0.5"
-                        } ${translation.isAutoTranslatePending ? "animate-pulse" : ""}`}
-                      />
-                    </span>
-                    <span>{w.autoTranslate}</span>
-                  </button>
+                    {w.autoTranslate}
+                  </LabeledSwitch>
 
                   {translation.isAutoTranslatePending ? (
                     <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
@@ -531,7 +514,7 @@ export function TranslatorWorkspace({
                     <button
                       type="button"
                       onClick={translation.onStopTranslate}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-rose-600 px-4.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-rose-700"
+                      className={buttonClass("danger", "lg")}
                     >
                       <Square className="h-4 w-4 fill-current" />
                       <span>{w.stop}</span>
@@ -542,7 +525,7 @@ export function TranslatorWorkspace({
                       onClick={translation.onTranslate}
                       disabled={!translation.sourceText.trim()}
                       title="Ctrl / ⌘ + Enter"
-                      className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-4.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:hover:bg-emerald-600"
+                      className={buttonClass("primary", "lg")}
                     >
                       <Sparkles className="h-4 w-4" />
                       <span>{w.translate}</span>
@@ -572,7 +555,7 @@ export function TranslatorWorkspace({
                       type="button"
                       onClick={translation.onTranslate}
                       disabled={!translation.sourceText.trim()}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-300/90 bg-white/90 px-2 py-0.5 text-[11px] font-semibold text-amber-800 transition-colors hover:bg-amber-100/80 disabled:opacity-45 dark:border-amber-700/80 dark:bg-amber-950/70 dark:text-amber-200 dark:hover:bg-amber-900/70"
+                      className={`${buttonClass("warning", "xs")} shrink-0`}
                     >
                       <RotateCcw className="h-3 w-3" />
                       <span>{w.retranslateWithChanges}</span>
@@ -644,16 +627,12 @@ export function TranslatorWorkspace({
                   <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-400/90 dark:text-slate-500">
                     <span className="min-w-0 truncate">{w.selectionHint}</span>
                     {translation.activeModelLabel && (
-                      <span className="max-w-[180px] shrink-0 truncate rounded bg-slate-200/60 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-400">
-                        {translation.activeModelLabel}
-                      </span>
+                      <ModelBadge label={translation.activeModelLabel} />
                     )}
                   </div>
                 ) : translation.activeModelLabel ? (
                   <div className="mt-1.5 flex justify-end">
-                    <span className="max-w-[180px] truncate rounded bg-slate-200/60 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-400">
-                      {translation.activeModelLabel}
-                    </span>
+                    <ModelBadge label={translation.activeModelLabel} />
                   </div>
                 ) : null)}
 
@@ -684,11 +663,10 @@ export function TranslatorWorkspace({
                           aria-label={
                             speakingKey === "target" ? w.stopSpeakingTitle : w.speakTranslationTitle
                           }
-                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
-                            speakingKey === "target"
-                              ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
-                              : "border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-slate-800 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                          }`}
+                          className={buttonClass(
+                            speakingKey === "target" ? "selected" : "secondary",
+                            "xs",
+                          )}
                         >
                           {speakingKey === "target" ? (
                             <>
@@ -706,9 +684,7 @@ export function TranslatorWorkspace({
                     </>
                   ) : (
                     translation.activeModelLabel && (
-                      <span className="max-w-[180px] truncate rounded bg-slate-200/60 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-400">
-                        {translation.activeModelLabel}
-                      </span>
+                      <ModelBadge label={translation.activeModelLabel} />
                     )
                   )}
                 </div>
@@ -722,11 +698,10 @@ export function TranslatorWorkspace({
                       aria-label={
                         translation.isFavorite ? w.removeFavoriteTitle : w.addFavoriteTitle
                       }
-                      className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border transition-colors ${
-                        translation.isFavorite
-                          ? "border-amber-200 bg-amber-50 text-amber-500 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-400"
-                          : "border-slate-200 bg-white text-slate-500 hover:text-amber-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400"
-                      }`}
+                      className={iconButtonClass(
+                        translation.isFavorite ? "warning" : "outline",
+                        "sm",
+                      )}
                     >
                       <Star
                         className="h-3.5 w-3.5"
@@ -742,11 +717,10 @@ export function TranslatorWorkspace({
                         onClick={backTranslation.onToggle}
                         title={w.backTranslateTitle}
                         aria-label={w.backTranslateTitle}
-                        className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors ${
-                          backTranslation.open
-                            ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
-                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                        }`}
+                        className={buttonClass(
+                          backTranslation.open ? "selected" : "secondary",
+                          "sm",
+                        )}
                       >
                         <ArrowLeftRight className="h-3.5 w-3.5" />
                         <span className="hidden @[460px]:inline">{w.backTranslateButton}</span>
@@ -756,7 +730,7 @@ export function TranslatorWorkspace({
                         type="button"
                         onClick={translation.onFocusQA}
                         title={w.qaButtonTitle}
-                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                        className={buttonClass("secondary", "sm")}
                       >
                         <MessageSquareText className="h-3.5 w-3.5" />
                         <span>{w.qaButton}</span>
@@ -766,7 +740,7 @@ export function TranslatorWorkspace({
                         type="button"
                         onClick={translation.onOpenSaveModal}
                         title={w.saveButtonTitle}
-                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                        className={buttonClass("secondary", "sm")}
                       >
                         <Download className="h-3.5 w-3.5" />
                         <span>{w.saveButton}</span>
@@ -776,7 +750,7 @@ export function TranslatorWorkspace({
                         type="button"
                         onClick={handleCopy}
                         title={w.copyTranslationTitle}
-                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                        className={buttonClass("secondary", "sm")}
                       >
                         {copied ? (
                           <>

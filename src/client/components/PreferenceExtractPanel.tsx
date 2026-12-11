@@ -38,6 +38,18 @@ import {
   toggleRuleApplyTarget,
 } from "../utils/personalizationUi";
 import { ThinkingDisclosure } from "./ThinkingDisclosure";
+import {
+  AI_PANEL_CLASS,
+  badgeClass,
+  buttonClass,
+  CHECKBOX_CLASS,
+  chipClass,
+  DANGER_BOX_CLASS,
+  FOCUS_RING,
+  fieldClass,
+  iconButtonClass,
+  listItemClass,
+} from "./ui/styles";
 
 type EditablePreferenceDraft = ExtractedPreferenceCandidate & {
   _key: string;
@@ -227,7 +239,7 @@ export function PreferenceExtractPanel({
     <section
       ref={ref}
       aria-label={p.extractPanelTitle}
-      className="scroll-mt-16 rounded-xl border border-teal-200/85 bg-teal-50/45 p-3 dark:border-teal-800/70 dark:bg-teal-950/25"
+      className={`${AI_PANEL_CLASS} scroll-mt-16`}
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-2">
@@ -247,11 +259,7 @@ export function PreferenceExtractPanel({
 
         <div className="flex shrink-0 items-center gap-1">
           {isExtracting ? (
-            <button
-              type="button"
-              onClick={onStop}
-              className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-rose-700"
-            >
+            <button type="button" onClick={onStop} className={buttonClass("danger", "sm")}>
               <Square className="h-3 w-3 fill-current" />
               <span>{p.extractStop}</span>
             </button>
@@ -260,7 +268,7 @@ export function PreferenceExtractPanel({
               type="button"
               onClick={onClose}
               aria-label={p.extractCloseAria}
-              className="inline-flex h-6 w-6 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-white/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              className={iconButtonClass("ghost", "sm")}
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -281,19 +289,12 @@ export function PreferenceExtractPanel({
 
       {/* Error */}
       {!isExtracting && error && (
-        <div
-          role="alert"
-          className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300"
-        >
+        <div role="alert" className={`${DANGER_BOX_CLASS} mt-2.5`}>
           <span className="flex min-w-0 items-center gap-1.5">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
             <span>{error}</span>
           </span>
-          <button
-            type="button"
-            onClick={onRetry}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-rose-700 transition-colors hover:bg-rose-100/70 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-200"
-          >
+          <button type="button" onClick={onRetry} className={buttonClass("secondary", "sm")}>
             <RotateCcw className="h-3 w-3" />
             <span>{p.extractRetry}</span>
           </button>
@@ -312,11 +313,7 @@ export function PreferenceExtractPanel({
               <p className="text-[11px] text-slate-500 dark:text-slate-400">{p.extractEmptyHint}</p>
             </div>
             {!privateMode && (
-              <button
-                type="button"
-                onClick={onOpenManualAdd}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-800 transition-colors hover:bg-teal-100 dark:border-teal-700 dark:bg-teal-950/60 dark:text-teal-200 dark:hover:bg-teal-900/60"
-              >
+              <button type="button" onClick={onOpenManualAdd} className={buttonClass("ai", "sm")}>
                 <Plus className="h-3.5 w-3.5" />
                 <span>{p.extractAddManual}</span>
               </button>
@@ -332,14 +329,7 @@ export function PreferenceExtractPanel({
 
           <div className="space-y-2">
             {drafts.map((item, idx) => (
-              <div
-                key={item._key}
-                className={`rounded-lg border p-2.5 transition-colors ${
-                  item.selected
-                    ? "border-teal-300/90 bg-white dark:border-teal-700/80 dark:bg-slate-900/90"
-                    : "border-slate-200/70 bg-white/50 opacity-65 dark:border-slate-800 dark:bg-slate-900/40"
-                }`}
-              >
+              <div key={item._key} className={listItemClass(item.selected)}>
                 <div className="flex items-start gap-2">
                   <input
                     type="checkbox"
@@ -348,18 +338,18 @@ export function PreferenceExtractPanel({
                     onChange={(e) =>
                       updateDraft(idx, (prev) => ({ ...prev, selected: e.target.checked }))
                     }
-                    className="mt-1.5 h-3.5 w-3.5 shrink-0 rounded border-slate-300 accent-emerald-600"
+                    className={`${CHECKBOX_CLASS} mt-1.5`}
                   />
 
                   <div className="min-w-0 flex-1 space-y-2">
                     <div className="flex items-center gap-1.5">
                       {item.kind === "glossary" ? (
-                        <span className="inline-flex items-center gap-1 rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
+                        <span className={badgeClass("teal")}>
                           <BookOpen className="h-2.5 w-2.5" />
                           <span>{p.extractKindGlossary}</span>
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                        <span className={badgeClass("emerald")}>
                           <SlidersHorizontal className="h-2.5 w-2.5" />
                           <span>{p.extractKindPreference}</span>
                         </span>
@@ -385,7 +375,7 @@ export function PreferenceExtractPanel({
                                   : prev,
                               )
                             }
-                            className="min-w-[120px] flex-1 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1 text-base text-slate-900 focus:border-emerald-400 focus:bg-white focus:outline-none sm:text-xs dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-100"
+                            className={`${fieldClass("sm")} min-w-[120px] flex-1`}
                           />
                           <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                           <input
@@ -409,7 +399,7 @@ export function PreferenceExtractPanel({
                                   : prev,
                               )
                             }
-                            className="min-w-[120px] flex-1 rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1 text-base text-slate-900 focus:border-emerald-400 focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 sm:text-xs dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-100 dark:disabled:bg-slate-800/40"
+                            className={`${fieldClass("sm")} min-w-[120px] flex-1`}
                           />
                         </div>
 
@@ -425,7 +415,7 @@ export function PreferenceExtractPanel({
                                     : prev,
                                 )
                               }
-                              className="h-3 w-3 rounded border-slate-300 accent-emerald-600"
+                              className={CHECKBOX_CLASS}
                             />
                             <span>{p.glossaryDoNotTranslateLabel}</span>
                           </label>
@@ -446,7 +436,7 @@ export function PreferenceExtractPanel({
                                   : prev,
                               )
                             }
-                            className="min-w-[140px] flex-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-700 focus:border-emerald-400 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                            className={`${fieldClass("xs")} min-w-[140px] flex-1`}
                           />
                         </div>
                       </div>
@@ -466,7 +456,7 @@ export function PreferenceExtractPanel({
                           )
                         }
                         aria-label={p.ruleInputLabel}
-                        className="w-full rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-base text-slate-900 focus:border-emerald-400 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:outline-none sm:text-xs dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-100 dark:focus:bg-slate-900"
+                        className={`${fieldClass("sm")} w-full`}
                       />
                     )}
 
@@ -491,7 +481,7 @@ export function PreferenceExtractPanel({
                               };
                             })
                           }
-                          className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-700 focus:border-emerald-400 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                          className={fieldClass("xs")}
                         >
                           {PREFERENCE_RULE_CATEGORIES.map((cat) => (
                             <option key={cat} value={cat}>
@@ -513,7 +503,7 @@ export function PreferenceExtractPanel({
                             },
                           }))
                         }
-                        className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-700 focus:border-emerald-400 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        className={fieldClass("xs")}
                       >
                         <option value="">{p.scopeAnyLang}</option>
                         {specificLanguages.map((lang) => (
@@ -539,7 +529,7 @@ export function PreferenceExtractPanel({
                             },
                           }))
                         }
-                        className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-700 focus:border-emerald-400 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        className={fieldClass("xs")}
                       >
                         <option value="">{p.scopeAnyLang}</option>
                         {specificLanguages.map((lang) => (
@@ -557,7 +547,7 @@ export function PreferenceExtractPanel({
                             type="button"
                             onClick={() => removeToneFromDraft(idx, toneId)}
                             aria-label={interpolate(p.removeToneAria, { tone: toneLabel })}
-                            className="inline-flex items-center gap-0.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600 hover:bg-rose-50 hover:text-rose-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-rose-950/50 dark:hover:text-rose-300"
+                            className={`${badgeClass("neutral")} ${FOCUS_RING} transition-colors hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950/50 dark:hover:text-rose-300`}
                           >
                             <span>{toneLabel}</span>
                             <X className="h-2.5 w-2.5" />
@@ -571,11 +561,7 @@ export function PreferenceExtractPanel({
                             type="button"
                             aria-pressed={item.applies_to.includes("translate")}
                             onClick={() => toggleApplyTarget(idx, "translate")}
-                            className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
-                              item.applies_to.includes("translate")
-                                ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
-                                : "border-slate-200 bg-white text-slate-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-500"
-                            }`}
+                            className={chipClass(item.applies_to.includes("translate"))}
                           >
                             {p.applyTranslate}
                           </button>
@@ -583,11 +569,7 @@ export function PreferenceExtractPanel({
                             type="button"
                             aria-pressed={item.applies_to.includes("qa")}
                             onClick={() => toggleApplyTarget(idx, "qa")}
-                            className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
-                              item.applies_to.includes("qa")
-                                ? "border-teal-300 bg-teal-50 text-teal-700 dark:border-teal-700 dark:bg-teal-950/60 dark:text-teal-300"
-                                : "border-slate-200 bg-white text-slate-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-500"
-                            }`}
+                            className={chipClass(item.applies_to.includes("qa"))}
                           >
                             {p.applyQa}
                           </button>
@@ -626,7 +608,7 @@ export function PreferenceExtractPanel({
                 <select
                   value={targetProfileId}
                   onChange={(e) => setTargetProfileId(e.target.value)}
-                  className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-700 focus:border-emerald-400 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className={fieldClass("xs")}
                 >
                   {writableProfiles.map((prof) => (
                     <option key={prof.id} value={prof.id}>
@@ -642,18 +624,14 @@ export function PreferenceExtractPanel({
             )}
 
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-              >
+              <button type="button" onClick={onClose} className={buttonClass("secondary", "md")}>
                 {p.cancelButton}
               </button>
               <button
                 type="button"
                 disabled={privateMode || saving || selectedDrafts.length === 0}
                 onClick={() => void handleSave()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-emerald-500 dark:hover:bg-emerald-600"
+                className={buttonClass("primary", "md")}
               >
                 {saving ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -693,19 +671,11 @@ export function AutoSuggestBanner({
         <span>{p.autoSuggestBannerText}</span>
       </span>
       <div className="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          onClick={onAccept}
-          className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-teal-700 dark:bg-teal-500 dark:hover:bg-teal-600"
-        >
+        <button type="button" onClick={onAccept} className={buttonClass("ai", "sm")}>
           <BookmarkPlus className="h-3 w-3" />
           <span>{p.autoSuggestExtractButton}</span>
         </button>
-        <button
-          type="button"
-          onClick={onDismiss}
-          className="rounded-lg border border-teal-200 bg-white/80 px-2 py-1 text-[11px] font-medium text-teal-800 hover:bg-white dark:border-teal-800 dark:bg-slate-900/70 dark:text-teal-200"
-        >
+        <button type="button" onClick={onDismiss} className={buttonClass("secondary", "sm")}>
           {p.autoSuggestDismissButton}
         </button>
         <button
@@ -754,7 +724,7 @@ export function ExtractSavedBanner({
           type="button"
           onClick={onDismiss}
           aria-label={p.dismissNoticeAria}
-          className="rounded p-0.5 text-emerald-600/80 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
+          className={iconButtonClass("subtle", "xs")}
         >
           <X className="h-3.5 w-3.5" />
         </button>

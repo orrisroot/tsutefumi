@@ -2,6 +2,7 @@ import { Sparkles, X } from "lucide-react";
 import { MAX_CUSTOM_INSTRUCTION_CHARS } from "../../shared/constants.ts";
 import { useI18n } from "../i18n";
 import type { TonePreset } from "../types";
+import { chipClass, fieldClass } from "./ui/styles";
 
 interface ToneBarProps {
   tones: TonePreset[];
@@ -44,11 +45,7 @@ export function ToneBar({
                   disabled={disabled}
                   title={tone.description}
                   onClick={() => onSelectTone(tone.id)}
-                  className={`rounded-full border px-2.5 py-0.5 text-xs font-medium transition-all disabled:cursor-not-allowed disabled:opacity-50 ${
-                    isSelected
-                      ? "border-emerald-200/90 bg-emerald-50 text-emerald-700 shadow-2xs dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300"
-                      : "border-slate-200 bg-white text-slate-700 hover:border-emerald-300 hover:text-emerald-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-emerald-500 dark:hover:text-emerald-300"
-                  }`}
+                  className={chipClass(isSelected)}
                 >
                   {tone.label}
                 </button>
@@ -77,7 +74,7 @@ export function ToneBar({
               }}
               disabled={disabled}
               placeholder={tb.customPlaceholder}
-              className="w-full rounded-lg border border-slate-200 bg-white py-1 pr-7 pl-2.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-emerald-400 focus:ring-2 focus:ring-emerald-500/20 focus:outline-none disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500"
+              className={`${fieldClass("sm", { trailingButton: true })} w-full`}
             />
             {customInstruction && (
               <button

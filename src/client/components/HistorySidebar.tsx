@@ -23,6 +23,14 @@ import {
   type HistoryExportFormat,
   triggerFileDownload,
 } from "../utils/historyExport";
+import {
+  badgeClass,
+  buttonClass,
+  fieldClass,
+  iconButtonClass,
+  SEGMENTED_CLASS,
+  segmentClass,
+} from "./ui/styles";
 
 export interface HistorySidebarProps {
   open: boolean;
@@ -146,7 +154,7 @@ export const HistorySidebar = memo(function HistorySidebar({
             <button
               type="button"
               onClick={onNewTranslation}
-              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white shadow-xs transition-colors hover:bg-emerald-700"
+              className={buttonClass("primary", "sm")}
             >
               <Plus className="h-3.5 w-3.5" />
               <span>{hs.newButton}</span>
@@ -155,7 +163,7 @@ export const HistorySidebar = memo(function HistorySidebar({
               type="button"
               onClick={onClose}
               aria-label={hs.closePanelAria}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 lg:hidden dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              className={`${iconButtonClass("ghost", "sm")} lg:hidden`}
             >
               <X className="h-4 w-4" />
             </button>
@@ -171,7 +179,7 @@ export const HistorySidebar = memo(function HistorySidebar({
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder={hs.searchPlaceholder}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-7 pl-8 text-xs text-slate-800 placeholder:text-slate-400 focus:border-emerald-400 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-900"
+              className={`${fieldClass("md", { leadingIcon: true, trailingButton: true })} w-full`}
             />
             {searchQuery && (
               <button
@@ -184,28 +192,20 @@ export const HistorySidebar = memo(function HistorySidebar({
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-0.5 text-xs dark:bg-slate-800">
+          <div className={`${SEGMENTED_CLASS} grid-cols-2`}>
             <button
               type="button"
               onClick={() => onOnlyFavoritesChange(false)}
-              className={`rounded-md py-1 font-medium transition-colors ${
-                !onlyFavorites
-                  ? "bg-white text-slate-900 shadow-2xs dark:bg-slate-700 dark:text-slate-50"
-                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400"
-              }`}
+              className={segmentClass(!onlyFavorites)}
             >
               {hs.filterAll}
             </button>
             <button
               type="button"
               onClick={() => onOnlyFavoritesChange(true)}
-              className={`inline-flex items-center justify-center gap-1 rounded-md py-1 font-medium transition-colors ${
-                onlyFavorites
-                  ? "bg-white text-amber-600 shadow-2xs dark:bg-slate-700 dark:text-amber-400"
-                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400"
-              }`}
+              className={segmentClass(onlyFavorites)}
             >
-              <Star className="h-3 w-3" />
+              <Star className="h-3 w-3 text-amber-500" />
               <span>{hs.filterFavorites}</span>
             </button>
           </div>
@@ -265,16 +265,14 @@ export const HistorySidebar = memo(function HistorySidebar({
                         className="block w-full cursor-pointer rounded-xl p-2.5 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
                       >
                         <div className="mb-1 flex flex-wrap items-center gap-1 pr-12">
-                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                          <span className={badgeClass("neutral")}>
                             {langLabel(item.source_lang)} → {langLabel(item.target_lang)}
                           </span>
                           {item.tone !== "standard" && (
-                            <span className="rounded bg-emerald-100/80 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300">
-                              {toneLabel(item.tone)}
-                            </span>
+                            <span className={badgeClass("emerald")}>{toneLabel(item.tone)}</span>
                           )}
                           {item.qa_count > 0 && (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-teal-100/80 px-1.5 py-0.5 text-[10px] font-medium text-teal-700 dark:bg-teal-900/50 dark:text-teal-300">
+                            <span className={badgeClass("teal")}>
                               <MessageSquare className="h-2.5 w-2.5" />
                               {item.qa_count}
                             </span>
@@ -301,11 +299,7 @@ export const HistorySidebar = memo(function HistorySidebar({
                           type="button"
                           onClick={() => onToggleFavorite(item.id, !item.is_favorite)}
                           title={item.is_favorite ? hs.removeFavoriteTitle : hs.addFavoriteTitle}
-                          className={`rounded p-1 transition-colors ${
-                            item.is_favorite
-                              ? "text-amber-500 hover:text-amber-600"
-                              : "text-slate-300 hover:text-amber-500 dark:text-slate-600"
-                          }`}
+                          className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors ${item.is_favorite ? "text-amber-500 hover:bg-amber-50 hover:text-amber-600 dark:hover:bg-amber-950/40" : "text-slate-300 hover:bg-slate-900/5 hover:text-amber-500 dark:text-slate-600 dark:hover:bg-white/10"}`}
                         >
                           <Star
                             className="h-3.5 w-3.5"
@@ -316,7 +310,7 @@ export const HistorySidebar = memo(function HistorySidebar({
                           type="button"
                           onClick={() => onDeleteHistory(item.id)}
                           title={hs.deleteTitle}
-                          className="rounded p-1 text-slate-300 opacity-0 transition-opacity group-hover:opacity-100 hover:text-rose-500 focus:opacity-100 dark:text-slate-600 dark:hover:text-rose-400"
+                          className={`${iconButtonClass("ghostDanger", "xs")} opacity-0 group-hover:opacity-100 focus:opacity-100`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -341,21 +335,21 @@ export const HistorySidebar = memo(function HistorySidebar({
                   <button
                     type="button"
                     onClick={() => void handleExport("json")}
-                    className="rounded-md border border-slate-200 bg-white py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-emerald-300 hover:bg-emerald-50/70 hover:text-emerald-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-emerald-600 dark:hover:bg-emerald-950/50 dark:hover:text-emerald-300"
+                    className={buttonClass("secondary", "xs")}
                   >
                     {hs.exportFormatJson}
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleExport("csv")}
-                    className="rounded-md border border-slate-200 bg-white py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-emerald-300 hover:bg-emerald-50/70 hover:text-emerald-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-emerald-600 dark:hover:bg-emerald-950/50 dark:hover:text-emerald-300"
+                    className={buttonClass("secondary", "xs")}
                   >
                     {hs.exportFormatCsv}
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleExport("markdown")}
-                    className="rounded-md border border-slate-200 bg-white py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-emerald-300 hover:bg-emerald-50/70 hover:text-emerald-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-emerald-600 dark:hover:bg-emerald-950/50 dark:hover:text-emerald-300"
+                    className={buttonClass("secondary", "xs")}
                   >
                     {hs.exportFormatMarkdown}
                   </button>
@@ -372,13 +366,10 @@ export const HistorySidebar = memo(function HistorySidebar({
                     setExportMenuOpen((prev) => !prev);
                   }}
                   title={interpolate(hs.exportTitle, { count: formatNumber(histories.length) })}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg border py-1.5 text-xs transition-colors ${
-                    exportedLabel
-                      ? "border-teal-200 bg-teal-50/80 text-teal-700 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-300"
-                      : exportMenuOpen
-                        ? "border-emerald-300 bg-emerald-50/80 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
-                        : "border-slate-200 text-slate-600 hover:border-emerald-200 hover:bg-emerald-50/60 hover:text-emerald-700 dark:border-slate-800 dark:text-slate-300 dark:hover:border-emerald-800 dark:hover:bg-emerald-950/30 dark:hover:text-emerald-300"
-                  }`}
+                  className={buttonClass(
+                    exportedLabel || exportMenuOpen ? "selected" : "secondary",
+                    "sm",
+                  )}
                 >
                   {exportedLabel ? (
                     <>
@@ -401,7 +392,7 @@ export const HistorySidebar = memo(function HistorySidebar({
                     setExportMenuOpen(false);
                     setConfirmClear(true);
                   }}
-                  className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 py-1.5 text-xs text-slate-500 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 dark:border-slate-800 dark:text-slate-400 dark:hover:border-rose-900 dark:hover:bg-rose-950/30 dark:hover:text-rose-400"
+                  className={buttonClass("secondary", "sm")}
                 >
                   <Trash2 className="h-3.5 w-3.5 shrink-0" />
                   <span>{hs.cleanUpButton}</span>
@@ -419,14 +410,14 @@ export const HistorySidebar = memo(function HistorySidebar({
                       onClearHistories(true);
                       setConfirmClear(false);
                     }}
-                    className="flex-1 rounded-md bg-rose-600 py-1 text-[11px] font-medium text-white hover:bg-rose-700"
+                    className={`${buttonClass("danger", "sm")} flex-1`}
                   >
                     {hs.confirmDelete}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmClear(false)}
-                    className="flex-1 rounded-md border border-slate-200 bg-white py-1 text-[11px] text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                    className={`${buttonClass("secondary", "sm")} flex-1`}
                   >
                     {hs.cancel}
                   </button>

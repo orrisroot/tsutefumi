@@ -14,6 +14,7 @@ import { useI18n } from "../i18n";
 import type { LanguageOption } from "../types";
 import { Dropdown } from "./Dropdown";
 import { ThinkingDisclosure } from "./ThinkingDisclosure";
+import { buttonClass, iconButtonClass } from "./ui/styles";
 
 export interface BackTranslationPanelProps {
   targetLangShort: string;
@@ -97,11 +98,7 @@ export function BackTranslationPanel({
               onClick={onSpeak}
               title={isSpeaking ? w.stopSpeakingTitle : w.speakBackTranslationTitle}
               aria-label={isSpeaking ? w.stopSpeakingTitle : w.speakBackTranslationTitle}
-              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
-                isSpeaking
-                  ? "border-emerald-300 bg-emerald-100/80 text-emerald-700 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300"
-                  : "border-slate-200 bg-white/80 text-slate-500 hover:bg-white hover:text-slate-800 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-              }`}
+              className={buttonClass(isSpeaking ? "selected" : "secondary", "xs")}
             >
               {isSpeaking ? (
                 <>
@@ -120,11 +117,7 @@ export function BackTranslationPanel({
 
         <div className="flex items-center gap-1">
           {isBackTranslating ? (
-            <button
-              type="button"
-              onClick={onStop}
-              className="inline-flex h-7 items-center gap-1 rounded-lg bg-rose-600 px-2.5 text-xs font-medium text-white transition-colors hover:bg-rose-700"
-            >
+            <button type="button" onClick={onStop} className={buttonClass("danger", "sm")}>
               <Square className="h-3 w-3 fill-current" />
               <span>{w.stop}</span>
             </button>
@@ -135,7 +128,7 @@ export function BackTranslationPanel({
                 onClick={onRun}
                 title={w.backTranslateRefreshTitle}
                 aria-label={w.backTranslateRefreshTitle}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                className={iconButtonClass("outline", "sm")}
               >
                 <RotateCcw className="h-3.5 w-3.5" />
               </button>
@@ -144,7 +137,7 @@ export function BackTranslationPanel({
                 <button
                   type="button"
                   onClick={handleCopy}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  className={buttonClass("secondary", "sm")}
                 >
                   {backCopied ? (
                     <>
@@ -166,7 +159,7 @@ export function BackTranslationPanel({
             type="button"
             onClick={onClose}
             aria-label={w.backTranslateCloseAria}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-white/80 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            className={iconButtonClass("ghost", "sm")}
           >
             <X className="h-3.5 w-3.5" />
           </button>
