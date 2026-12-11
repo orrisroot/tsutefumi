@@ -138,6 +138,8 @@
     "discardCheckpointButton": "破棄",
     "discardCheckpointConfirmMessage": "途中経過（{completed} / {total} チャンク）を破棄しますか？破棄すると続きから再開できなくなります。",
     "discardCheckpointConfirmButton": "破棄する",
+    "restartConfirmMessage": "途中経過（{completed} / {total} チャンク）を破棄して、最初から翻訳しますか？",
+    "restartConfirmButton": "最初から翻訳",
     "cancelButton": "キャンセル"
   },
   "toneBar": {

@@ -430,4 +430,55 @@ describe("clearing saved work asks first", () => {
     );
     expect(onDiscardCheckpoint).toHaveBeenCalledTimes(1);
   });
+
+  it("before starting a document over would discard its saved progress", () => {
+    const doc = parsePlainTextDocument(
+      "Paragraph one.\n\nParagraph two.\n\nParagraph three.",
+      "notes.txt",
+      48,
+      20,
+    );
+    const onConfirmRestart = vi.fn();
+    const onCancelRestart = vi.fn();
+    const workspace = (restartPending: boolean) => (
+      <I18nProvider>
+        <DocumentWorkspace
+          doc={doc}
+          isParsing={false}
+          parseError={null}
+          isTranslating={false}
+          progress={null}
+          output={null}
+          resumableChunks={2}
+          staleSettings={[]}
+          translateError={null}
+          onSelectFile={() => {}}
+          onClearDocument={() => {}}
+          onTranslateDocument={() => {}}
+          restartPending={restartPending}
+          onConfirmRestart={onConfirmRestart}
+          onCancelRestart={onCancelRestart}
+          onResumeDocument={() => {}}
+          onDiscardCheckpoint={() => {}}
+          onStopDocumentTranslate={() => {}}
+          onSendToTextWorkspace={() => {}}
+        />
+      </I18nProvider>
+    );
+    const { rerender } = render(workspace(true));
+
+    expect(screen.getByRole("alert").textContent).toContain(
+      `Discard the saved progress (2 / ${doc.stats.chunkCount} chunks) and translate from the start?`,
+    );
+    fireEvent.click(screen.getByRole("button", { name: en.document.restartConfirmButton }));
+    expect(onConfirmRestart).toHaveBeenCalledTimes(1);
+
+    // Asking to discard instead replaces the question
+    fireEvent.click(screen.getByRole("button", { name: en.document.discardCheckpointButton }));
+    expect(onCancelRestart).toHaveBeenCalledTimes(1);
+    rerender(workspace(false));
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.getByRole("alert").textContent).toContain("Discard the saved progress (2 /");
+    expect(screen.getByRole("alert").textContent).not.toContain("translate from the start");
+  });
 });

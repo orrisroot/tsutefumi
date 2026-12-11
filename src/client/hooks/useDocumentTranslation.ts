@@ -154,6 +154,8 @@ export function useDocumentTranslation({
   );
   const [docError, setDocError] = useState<string | null>(null);
   const [resumableCheckpoint, setResumableCheckpoint] = useState<DocumentCheckpoint | null>(null);
+  /** The document a fresh start was asked for while its progress is saved, until confirmed. */
+  const [restartPendingFor, setRestartPendingFor] = useState<ParsedDocument | null>(null);
 
   const docAbortRef = useRef<AbortController | null>(null);
   const parseSeqRef = useRef(0);
@@ -469,6 +471,35 @@ export function useDocumentTranslation({
     void translateDocument(undefined, undefined, { resume: true });
   }, [translateDocument]);
 
+  // Progress the user can resume (the banner shows it) would be thrown away by a fresh start
+  const hasResumableProgress =
+    (resumableCheckpoint?.completedChunks.length ?? 0) > 0 && !docOutput && !isTranslatingDoc;
+  const restartPending =
+    hasResumableProgress && parsedDoc !== null && restartPendingFor === parsedDoc;
+
+  // The question lapses with the progress it is about
+  useEffect(() => {
+    if (!hasResumableProgress) setRestartPendingFor(null);
+  }, [hasResumableProgress]);
+
+  /** Translates the document from the start, asking first when that would discard progress. */
+  const startDocumentTranslation = useCallback(() => {
+    if (hasResumableProgress) {
+      setRestartPendingFor(parsedDoc);
+      return;
+    }
+    void translateDocument();
+  }, [hasResumableProgress, parsedDoc, translateDocument]);
+
+  const confirmRestart = useCallback(() => {
+    setRestartPendingFor(null);
+    void translateDocument();
+  }, [translateDocument]);
+
+  const cancelRestart = useCallback(() => {
+    setRestartPendingFor(null);
+  }, []);
+
   return {
     parsedDoc,
     isParsingDoc,
@@ -484,6 +515,11 @@ export function useDocumentTranslation({
     selectDocumentFile,
     clearDocument,
     translateDocument,
+    startDocumentTranslation,
+    /** A fresh start waits for the user to confirm discarding the saved progress. */
+    restartPending,
+    confirmRestart,
+    cancelRestart,
     resumeDocument,
     discardCheckpoint,
     stopDocumentTranslate,

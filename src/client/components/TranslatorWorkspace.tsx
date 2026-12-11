@@ -110,6 +110,10 @@ export interface WorkspaceDocumentProps {
   onSelectFile: (file: File) => void;
   onClear: () => void;
   onTranslate: () => void;
+  /** Starting over waits for the user to confirm discarding the saved progress. */
+  restartPending?: boolean;
+  onConfirmRestart?: () => void;
+  onCancelRestart?: () => void;
   onResume?: () => void;
   onDiscardCheckpoint?: () => void;
   onStop: () => void;
@@ -251,6 +255,9 @@ export function TranslatorWorkspace({
           onSelectFile={doc.onSelectFile}
           onClearDocument={doc.onClear}
           onTranslateDocument={doc.onTranslate}
+          restartPending={doc.restartPending}
+          onConfirmRestart={doc.onConfirmRestart}
+          onCancelRestart={doc.onCancelRestart}
           onResumeDocument={doc.onResume}
           onDiscardCheckpoint={doc.onDiscardCheckpoint}
           onStopDocumentTranslate={doc.onStop}

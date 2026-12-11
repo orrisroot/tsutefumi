@@ -51,7 +51,8 @@ export interface UseWorkspaceActionsParams {
   docOutput: DocumentTranslationOutput | null;
   docAppliedSettings: TranslationSettingsSnapshot | null;
   isTranslatingDoc: boolean;
-  translateDocument: () => Promise<void>;
+  /** Starts a document translation from the start, asking first if it would discard progress. */
+  startDocumentTranslation: () => void;
   setQaError: (err: string | null) => void;
   resetQaState: () => void;
   sendQuestion: (question: string) => Promise<void>;
@@ -80,7 +81,7 @@ export function useWorkspaceActions({
   docOutput,
   docAppliedSettings,
   isTranslatingDoc,
-  translateDocument,
+  startDocumentTranslation,
   setQaError,
   resetQaState,
   sendQuestion,
@@ -108,7 +109,7 @@ export function useWorkspaceActions({
   const handleSubmitCustomInstruction = useCallback(() => {
     if (workspaceMode === "document") {
       if (!parsedDoc || isTranslatingDoc) return;
-      void translateDocument();
+      startDocumentTranslation();
       return;
     }
 
@@ -118,7 +119,7 @@ export function useWorkspaceActions({
     workspaceMode,
     parsedDoc,
     isTranslatingDoc,
-    translateDocument,
+    startDocumentTranslation,
     sourceText,
     isTranslating,
     executeTranslation,

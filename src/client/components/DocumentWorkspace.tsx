@@ -44,6 +44,10 @@ export interface DocumentWorkspaceProps {
   onSelectFile: (file: File) => void;
   onClearDocument: () => void;
   onTranslateDocument: () => void;
+  /** Starting over waits for the user to confirm discarding the saved progress. */
+  restartPending?: boolean;
+  onConfirmRestart?: () => void;
+  onCancelRestart?: () => void;
   onResumeDocument?: () => void;
   onDiscardCheckpoint?: () => void;
   onStopDocumentTranslate: () => void;
@@ -65,6 +69,9 @@ export const DocumentWorkspace = memo(function DocumentWorkspace({
   onSelectFile,
   onClearDocument,
   onTranslateDocument,
+  restartPending = false,
+  onConfirmRestart,
+  onCancelRestart,
   onResumeDocument,
   onDiscardCheckpoint,
   onStopDocumentTranslate,
@@ -94,12 +101,19 @@ export const DocumentWorkspace = memo(function DocumentWorkspace({
   /** The document whose saved progress the user asked to discard, until they confirm. */
   const [confirmDiscardDoc, setConfirmDiscardDoc] = useState<ParsedDocument | null>(null);
   const showResumeBanner = resumableChunks > 0 && !isTranslating && !output;
-  const confirmingDiscard = showResumeBanner && doc !== null && confirmDiscardDoc === doc;
+  const confirmingDiscard =
+    showResumeBanner && doc !== null && confirmDiscardDoc === doc && !restartPending;
+  const confirmingRestart = showResumeBanner && restartPending;
 
   // The question lapses with the banner, so it is not asked again when the banner comes back
   useEffect(() => {
     if (!showResumeBanner) setConfirmDiscardDoc(null);
   }, [showResumeBanner]);
+
+  // Only one question about the saved progress at a time: starting over replaces discarding
+  useEffect(() => {
+    if (restartPending) setConfirmDiscardDoc(null);
+  }, [restartPending]);
 
   const openFilePicker = () => {
     if (isParsing || isTranslating) return;
@@ -362,7 +376,10 @@ export const DocumentWorkspace = memo(function DocumentWorkspace({
                 {onDiscardCheckpoint && (
                   <button
                     type="button"
-                    onClick={() => setConfirmDiscardDoc(doc)}
+                    onClick={() => {
+                      onCancelRestart?.();
+                      setConfirmDiscardDoc(doc);
+                    }}
                     className={buttonClass("secondary", "sm")}
                   >
                     {d.discardCheckpointButton}
@@ -380,6 +397,19 @@ export const DocumentWorkspace = memo(function DocumentWorkspace({
                 )}
               </div>
             </div>
+          )}
+
+          {confirmingRestart && onConfirmRestart && onCancelRestart && (
+            <ConfirmDeleteBox
+              message={interpolate(d.restartConfirmMessage, {
+                completed: formatNumber(resumableChunks),
+                total: formatNumber(doc.stats.chunkCount),
+              })}
+              confirmLabel={d.restartConfirmButton}
+              cancelLabel={d.cancelButton}
+              onConfirm={onConfirmRestart}
+              onCancel={onCancelRestart}
+            />
           )}
 
           {confirmingDiscard && onDiscardCheckpoint && (

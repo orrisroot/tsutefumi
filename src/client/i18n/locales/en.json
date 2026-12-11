@@ -138,6 +138,8 @@
     "discardCheckpointButton": "Discard",
     "discardCheckpointConfirmMessage": "Discard the saved progress ({completed} / {total} chunks)? The translation can then no longer be resumed.",
     "discardCheckpointConfirmButton": "Discard progress",
+    "restartConfirmMessage": "Discard the saved progress ({completed} / {total} chunks) and translate from the start?",
+    "restartConfirmButton": "Start over",
     "cancelButton": "Cancel"
   },
   "toneBar": {
