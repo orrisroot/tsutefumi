@@ -1,0 +1,11 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Keep the CI action commit SHAs and the Dockerfile base image digest pinned and up to date.",
+  "extends": [
+    "config:recommended",
+    "docker:pinDigests",
+    "helpers:pinGitHubActionDigests",
+    "schedule:weekly"
+  ],
+  "enabledManagers": ["github-actions", "dockerfile"]
+}

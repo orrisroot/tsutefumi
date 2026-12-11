@@ -83,7 +83,7 @@ sudo systemctl enable --now tsutefumi
 
 ## Option 2: Container Deployment (Docker / Podman)
 
-The multi-stage `Dockerfile` builds on `node:26-slim`, packages the compiled client bundle and server entrypoint into the runtime image as the non-root `node` user, and defines a `HEALTHCHECK` against `/api/health`. `compose.yml` references the prebuilt GitHub Container Registry image (`ghcr.io/orrisroot/tsutefumi:latest` by default) and runs the container with `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges`, `init: true`, memory and PID limits, and loopback port binding (`127.0.0.1:8000`).
+The multi-stage `Dockerfile` builds on `node:26-slim` (pinned by image digest), packages the compiled client bundle and server entrypoint into the runtime image as the non-root `node` user, and defines a `HEALTHCHECK` against `/api/health`. `compose.yml` references the prebuilt GitHub Container Registry image (`ghcr.io/orrisroot/tsutefumi:latest` by default) and runs the container with `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges`, `init: true`, memory and PID limits, and loopback port binding (`127.0.0.1:8000`).
 
 ### Prebuilt Container Images (GHCR)
 
@@ -163,6 +163,7 @@ TSUTEFUMI_IMAGE=tsutefumi:local podman compose up -d
 
 - **On tagged releases (`v*.*.*`)**: Verifies that the tag is valid SemVer and matches `package.json` `"version"`, runs Biome checks, TypeScript typecheck, and Vitest tests, builds and smoke-tests the hardened container image (`read_only`, `cap_drop: ALL`, non-root `node` user, `/api/health`, `/`, `/api/providers`), publishes the multi-architecture (`linux/amd64`, `linux/arm64`) image to `ghcr.io/<owner>/<repo>`, attaches GitHub Artifact Attestations on public repositories, and verifies both architectures in the published manifest.
 - **On pull requests & manual dispatch (`workflow_dispatch`)**: Runs code verification, the hardened container smoke test, and a multi-architecture dry-run build without pushing. Passing `push=true` to `workflow_dispatch` on a SemVer tag explicitly publishes that tag to GHCR.
+- **Pinned dependencies**: Every action is pinned to a full commit SHA (with its version in a comment), `actions/checkout` does not keep the token in the checkout (`persist-credentials: false`), and the `Dockerfile` base image is pinned by digest, so a moved tag cannot change what runs. [`renovate.json`](../renovate.json) has Renovate propose weekly pull requests that update these pins; enable the Renovate GitHub App on the repository to receive them.
 
 Container configuration notes:
 
