@@ -162,13 +162,25 @@ export interface TranslateStreamResult {
   reasoning_text: string;
 }
 
+/**
+ * Final event of a stream that failed. `status` mirrors the HTTP status of the failure when the
+ * stream had already started (for example 429 when the provider rate-limited the request), so
+ * clients can retry the same way as for an HTTP error response.
+ */
+export interface StreamErrorEvent {
+  type: "error";
+  message: string;
+  status?: number;
+  retry_after_seconds?: number;
+}
+
 export type TranslateStreamEvent =
   | { type: "start"; provider_id: string; provider_name: string; model: string }
   | { type: "reasoning"; delta: string }
   | { type: "promote_to_reasoning"; delta: string }
   | { type: "content"; delta: string }
   | { type: "done"; result: TranslateStreamResult }
-  | { type: "error"; message: string };
+  | StreamErrorEvent;
 
 export interface QAPastMessage {
   role: "user" | "assistant";
@@ -205,7 +217,7 @@ export type QAStreamEvent =
   | { type: "promote_to_reasoning"; delta: string }
   | { type: "content"; delta: string }
   | { type: "done"; result: QAStreamResult }
-  | { type: "error"; message: string };
+  | StreamErrorEvent;
 
 export type MarkdownFormatTemplate = "document" | "summary_bullets" | "bilingual" | "notes";
 
@@ -235,7 +247,7 @@ export type FormatStreamEvent =
   | { type: "promote_to_reasoning"; delta: string }
   | { type: "content"; delta: string }
   | { type: "done"; result: FormatStreamResult }
-  | { type: "error"; message: string };
+  | StreamErrorEvent;
 
 export interface ExtractedPreferenceCandidate {
   kind: "preference";
@@ -291,7 +303,7 @@ export type ExtractPreferencesStreamEvent =
   | { type: "reasoning"; delta: string }
   | { type: "promote_to_reasoning"; delta: string }
   | { type: "done"; result: ExtractPreferencesStreamResult }
-  | { type: "error"; message: string };
+  | StreamErrorEvent;
 
 export interface ConsolidateRuleInput {
   id: string;
@@ -330,4 +342,4 @@ export type ConsolidatePreferencesStreamEvent =
   | { type: "reasoning"; delta: string }
   | { type: "promote_to_reasoning"; delta: string }
   | { type: "done"; result: ConsolidatePreferencesStreamResult }
-  | { type: "error"; message: string };
+  | StreamErrorEvent;

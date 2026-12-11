@@ -267,6 +267,9 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     const errorEvent = events.at(-1);
     expect(errorEvent?.type).toBe("error");
     expect(String(errorEvent?.message)).toContain("temporarily rate-limited");
+    // The in-stream error keeps the status and wait so clients can retry like an HTTP 429
+    expect(errorEvent?.status).toBe(429);
+    expect(errorEvent?.retry_after_seconds).toBe(30);
     expect(mockStream).toHaveBeenCalledTimes(1);
 
     const second = await app.request("/api/translate/stream", {

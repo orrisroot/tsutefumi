@@ -37,6 +37,7 @@ export type {
   RuleProvenance,
   RuleScope,
   RuleSyncMetadata,
+  StreamErrorEvent,
   TonePreset,
   TranslateStreamEvent,
   TranslateStreamRequest,

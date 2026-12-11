@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MAX_CUSTOM_INSTRUCTION_CHARS } from "../../shared/constants.ts";
-import { api } from "../api/client";
+import { api, streamErrorToException } from "../api/client";
 import { useI18n } from "../i18n";
 import {
   buildDocumentFingerprint,
   type DocumentCheckpoint,
   documentCheckpointStore,
 } from "../storage/documentCheckpointStore";
-import type { LLMProvider, PromptGlossaryEntry, PromptPreferenceRule } from "../types";
+import type {
+  LLMProvider,
+  PromptGlossaryEntry,
+  PromptPreferenceRule,
+  StreamErrorEvent,
+} from "../types";
 import {
   type DocumentTranslationOutput,
   type DocumentTranslationProgress,
@@ -373,7 +378,7 @@ export function useDocumentTranslation({
 
             let localContent = "";
             let finalContent: string | null = null;
-            let streamErr: string | null = null;
+            let streamErr: StreamErrorEvent | null = null;
 
             await api.streamTranslate(
               {
@@ -408,7 +413,7 @@ export function useDocumentTranslation({
                     }
                     break;
                   case "error":
-                    streamErr = event.message;
+                    streamErr = event;
                     break;
                 }
               },
@@ -416,7 +421,8 @@ export function useDocumentTranslation({
             );
 
             if (streamErr) {
-              throw new Error(streamErr);
+              // Keeps a rate-limit status so the chunk is retried after the advertised wait.
+              throw streamErrorToException(streamErr);
             }
             return (finalContent ?? localContent).trim();
           },

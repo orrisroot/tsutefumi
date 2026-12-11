@@ -494,7 +494,9 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
         const finishAborted = async () => {
           recordAborted();
           if (shutdownRequested && !stream.aborted) {
-            await sendEvent({ type: "error", message: SERVER_SHUTDOWN_MESSAGE }).catch(() => {});
+            await sendEvent({ type: "error", message: SERVER_SHUTDOWN_MESSAGE, status: 503 }).catch(
+              () => {},
+            );
           }
         };
 
@@ -734,6 +736,7 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
               model,
               deps.discoveryCache.getCached(provider)?.ids,
             );
+            let retryAfterSeconds = err.retryAfterSeconds ?? undefined;
             if (err.statusCode === 429) {
               const block = await deps.rateLimitGuard.record(
                 provider,
@@ -743,6 +746,7 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
               );
               if (block) {
                 message = buildRateLimitMessage(provider, block);
+                retryAfterSeconds = block.retryAfterSeconds;
                 deps.logger.warn("llm.provider.rate_limited", {
                   request_id: requestId,
                   provider_id: provider.id,
@@ -764,7 +768,18 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
               retry_after_seconds: err.retryAfterSeconds ?? undefined,
               duration_ms: durationMs,
             });
-            await sendEvent({ type: "error", message });
+            // A rate limit hit after the stream started still tells the client to wait and retry,
+            // as the HTTP 429 response before a stream does.
+            await sendEvent(
+              err.statusCode === 429
+                ? {
+                    type: "error",
+                    message,
+                    status: 429,
+                    ...(retryAfterSeconds ? { retry_after_seconds: retryAfterSeconds } : {}),
+                  }
+                : { type: "error", message },
+            );
           } else {
             deps.logger.error("llm.stream.error", {
               request_id: requestId,

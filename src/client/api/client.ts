@@ -10,6 +10,7 @@ import type {
   ModelInfo,
   QAStreamEvent,
   QAStreamRequest,
+  StreamErrorEvent,
   TranslateStreamEvent,
   TranslateStreamRequest,
 } from "../types";
@@ -41,6 +42,17 @@ export class ApiError extends Error {
     this.status = status;
     this.retryAfterSeconds = retryAfterSeconds;
   }
+}
+
+/**
+ * Turn a stream's error event into an exception. An event carrying a status (such as 429 for a
+ * provider rate limit hit after the stream started) becomes an ApiError, so callers can retry it
+ * exactly like the HTTP error response of a stream that never started.
+ */
+export function streamErrorToException(event: StreamErrorEvent): Error {
+  return typeof event.status === "number"
+    ? new ApiError(event.message, event.status, event.retry_after_seconds)
+    : new Error(event.message);
 }
 
 function parseRetryAfterSeconds(res: Response): number | undefined {

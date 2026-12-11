@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError } from "../../api/client";
+import { ApiError, streamErrorToException } from "../../api/client";
 import { buildChunkCustomInstruction } from "../../hooks/useDocumentTranslation";
 import {
   buildDocumentFingerprint,
@@ -401,6 +401,45 @@ describe("document translation cancellation", () => {
 
     expect(attempts).toBe(2);
     expect(output.previewText).toContain("こんにちは世界。");
+  });
+
+  it("retries a rate limit reported inside an already started stream", async () => {
+    const doc = parsePlainTextDocument("Hello world.", "a.txt", 12, 100);
+    let attempts = 0;
+
+    const output = await translateParsedDocument({
+      doc,
+      targetLang: "ja",
+      translateChunk: async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          throw streamErrorToException({
+            type: "error",
+            message: "Provider is temporarily rate-limited.",
+            status: 429,
+            retry_after_seconds: 0,
+          });
+        }
+        return "こんにちは世界。";
+      },
+    });
+
+    expect(attempts).toBe(2);
+    expect(output.previewText).toContain("こんにちは世界。");
+
+    // Errors without a status are not retried
+    let plainAttempts = 0;
+    await expect(
+      translateParsedDocument({
+        doc,
+        targetLang: "ja",
+        translateChunk: async () => {
+          plainAttempts += 1;
+          throw streamErrorToException({ type: "error", message: "Upstream failed" });
+        },
+      }),
+    ).rejects.toThrow("Upstream failed");
+    expect(plainAttempts).toBe(1);
   });
 
   it("persists checkpoints and resumes interrupted multi-chunk document translations", async () => {
