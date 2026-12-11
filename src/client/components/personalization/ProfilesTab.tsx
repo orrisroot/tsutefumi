@@ -5,11 +5,11 @@ import type { ProfileActions } from "../../hooks/usePersonalization";
 import { interpolate, useI18n } from "../../i18n";
 import type { GlossaryEntryRecord, PreferenceRuleRecord, RuleProfileRecord } from "../../types";
 import type { StatusNotice } from "../../utils/personalizationUi";
+import { ConfirmDeleteBox } from "../ui/ConfirmDeleteBox";
 import { Switch } from "../ui/Switch";
 import {
   badgeClass,
   buttonClass,
-  DANGER_BOX_CLASS,
   FIELD_LABEL_CLASS,
   FORM_PANEL_CLASS,
   fieldClass,
@@ -283,25 +283,14 @@ export function ProfilesTab({
               </div>
 
               {confirmDeleteId === profile.id && !readOnly && !profile.is_default && (
-                <div role="alert" className={`${DANGER_BOX_CLASS} mt-2.5`}>
-                  <span>{interpolate(p.profileConfirmDeleteMessage, { name: displayName })}</span>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => void handleConfirmDelete(profile.id)}
-                      className={buttonClass("danger", "sm")}
-                    >
-                      {p.profileConfirmDeleteButton}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(null)}
-                      className={buttonClass("secondary", "sm")}
-                    >
-                      {p.cancelButton}
-                    </button>
-                  </div>
-                </div>
+                <ConfirmDeleteBox
+                  className="mt-2.5"
+                  message={interpolate(p.profileConfirmDeleteMessage, { name: displayName })}
+                  confirmLabel={p.profileConfirmDeleteButton}
+                  cancelLabel={p.cancelButton}
+                  onConfirm={() => void handleConfirmDelete(profile.id)}
+                  onCancel={() => setConfirmDeleteId(null)}
+                />
               )}
             </li>
           );

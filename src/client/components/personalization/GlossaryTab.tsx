@@ -22,6 +22,7 @@ import {
   getSpecificLanguages,
   type StatusNotice,
 } from "../../utils/personalizationUi";
+import { ConfirmDeleteBox } from "../ui/ConfirmDeleteBox";
 import { Switch } from "../ui/Switch";
 import {
   badgeClass,
@@ -143,6 +144,8 @@ export function GlossaryTab({
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [confirmingClear, setConfirmingClear] = useState(false);
+  /** The entry whose delete button was pressed: deleting it waits for a confirmation. */
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   useEffect(() => {
     if (formOpen && !readOnly) {
@@ -257,6 +260,7 @@ export function GlossaryTab({
   };
 
   const handleDeleteEntry = async (id: string) => {
+    setConfirmDeleteId(null);
     try {
       await onDeleteEntry(id);
       if (formOpen && form.id === id) {
@@ -628,88 +632,102 @@ export function GlossaryTab({
             const profile = profileById.get(entry.profile_id);
             const editable = !readOnly && !profile?.read_only;
             return (
-              <li
-                key={entry.id}
-                className={`flex items-start gap-2.5 ${listItemClass(entry.enabled)}`}
-              >
-                <Switch
-                  checked={entry.enabled}
-                  aria-label={p.glossaryToggleAria}
-                  aria-describedby={termLabelId}
-                  disabled={!editable}
-                  onCheckedChange={() => void handleToggleEntry(entry.id, !entry.enabled)}
-                  className="mt-0.5"
-                />
+              <li key={entry.id} className={listItemClass(entry.enabled)}>
+                <div className="flex items-start gap-2.5">
+                  <Switch
+                    checked={entry.enabled}
+                    aria-label={p.glossaryToggleAria}
+                    aria-describedby={termLabelId}
+                    disabled={!editable}
+                    onCheckedChange={() => void handleToggleEntry(entry.id, !entry.enabled)}
+                    className="mt-0.5"
+                  />
 
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div
-                    id={termLabelId}
-                    className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-slate-800 dark:text-slate-100"
-                  >
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-900 dark:bg-slate-800 dark:text-slate-50">
-                      {entry.source_term}
-                    </span>
-                    <ArrowRight className="h-3 w-3 shrink-0 text-slate-400" />
-                    {entry.do_not_translate ? (
-                      <span className="rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
-                        {p.glossaryDntBadge}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div
+                      id={termLabelId}
+                      className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-slate-800 dark:text-slate-100"
+                    >
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-900 dark:bg-slate-800 dark:text-slate-50">
+                        {entry.source_term}
                       </span>
-                    ) : (
-                      <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200">
-                        {entry.target_term}
-                      </span>
-                    )}
-                  </div>
-
-                  {entry.note && (
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">{entry.note}</p>
-                  )}
-
-                  <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                    {profiles.length > 1 && profile && (
-                      <span className={badgeClass("indigo")}>
-                        {profile.is_default ? p.defaultProfileName : profile.name}
-                      </span>
-                    )}
-                    <span className={badgeClass("neutral")}>
-                      {formatRuleScopeBadge(entry.scope, specificLanguages, p)}
-                    </span>
-                    {entry.case_sensitive && (
-                      <span className={badgeClass("neutral")}>{p.glossaryCaseSensitiveBadge}</span>
-                    )}
-                    {entry.scope.tones.map((toneId) => {
-                      const label = tones.find((t) => t.id === toneId)?.label ?? toneId;
-                      return (
-                        <span key={toneId} className={badgeClass("amber")}>
-                          {label}
+                      <ArrowRight className="h-3 w-3 shrink-0 text-slate-400" />
+                      {entry.do_not_translate ? (
+                        <span className="rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
+                          {p.glossaryDntBadge}
                         </span>
-                      );
-                    })}
-                    <span className="text-slate-400 dark:text-slate-500">
-                      {getPreferenceOriginLabel(entry.origin, p)}
-                    </span>
+                      ) : (
+                        <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200">
+                          {entry.target_term}
+                        </span>
+                      )}
+                    </div>
+
+                    {entry.note && (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">{entry.note}</p>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                      {profiles.length > 1 && profile && (
+                        <span className={badgeClass("indigo")}>
+                          {profile.is_default ? p.defaultProfileName : profile.name}
+                        </span>
+                      )}
+                      <span className={badgeClass("neutral")}>
+                        {formatRuleScopeBadge(entry.scope, specificLanguages, p)}
+                      </span>
+                      {entry.case_sensitive && (
+                        <span className={badgeClass("neutral")}>
+                          {p.glossaryCaseSensitiveBadge}
+                        </span>
+                      )}
+                      {entry.scope.tones.map((toneId) => {
+                        const label = tones.find((t) => t.id === toneId)?.label ?? toneId;
+                        return (
+                          <span key={toneId} className={badgeClass("amber")}>
+                            {label}
+                          </span>
+                        );
+                      })}
+                      <span className="text-slate-400 dark:text-slate-500">
+                        {getPreferenceOriginLabel(entry.origin, p)}
+                      </span>
+                    </div>
                   </div>
+
+                  {editable && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openEditForm(entry)}
+                        aria-label={p.glossaryEditAria}
+                        className={iconButtonClass("ghost", "sm")}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(entry.id)}
+                        aria-label={p.glossaryDeleteAria}
+                        className={iconButtonClass("ghostDanger", "sm")}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                {editable && (
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => openEditForm(entry)}
-                      aria-label={p.editAria}
-                      className={iconButtonClass("ghost", "sm")}
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteEntry(entry.id)}
-                      aria-label={p.deleteAria}
-                      className={iconButtonClass("ghostDanger", "sm")}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                {confirmDeleteId === entry.id && editable && (
+                  <ConfirmDeleteBox
+                    className="mt-2.5"
+                    message={interpolate(p.glossaryConfirmDeleteMessage, {
+                      term: entry.source_term,
+                    })}
+                    confirmLabel={p.confirmDeleteButton}
+                    cancelLabel={p.cancelButton}
+                    onConfirm={() => void handleDeleteEntry(entry.id)}
+                    onCancel={() => setConfirmDeleteId(null)}
+                  />
                 )}
               </li>
             );

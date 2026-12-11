@@ -18,6 +18,7 @@ import {
   getSpecificLanguages,
   type StatusNotice,
 } from "../../utils/personalizationUi";
+import { ConfirmDeleteBox } from "../ui/ConfirmDeleteBox";
 import { Switch } from "../ui/Switch";
 import { badgeClass, buttonClass, chipClass, iconButtonClass, listItemClass } from "../ui/styles";
 import {
@@ -94,6 +95,8 @@ export function PreferenceRulesTab({
   };
   const closeForm = () => setEditing(null);
   const [confirmingClear, setConfirmingClear] = useState(false);
+  /** The rule whose delete button was pressed: deleting it waits for a confirmation. */
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const specificLanguages = getSpecificLanguages(languages);
   const writableProfiles = profiles.filter((prof) => !prof.read_only);
@@ -141,6 +144,7 @@ export function PreferenceRulesTab({
   };
 
   const handleDeleteRule = async (id: string) => {
+    setConfirmDeleteId(null);
     try {
       await onDeleteRule(id);
       if (editing?.initial.id === id) closeForm();
@@ -271,76 +275,86 @@ export function PreferenceRulesTab({
             const profile = profileById.get(rule.profile_id);
             const editable = !readOnly && !profile?.read_only;
             return (
-              <li
-                key={rule.id}
-                className={`flex items-start gap-2.5 ${listItemClass(rule.enabled)}`}
-              >
-                <Switch
-                  checked={rule.enabled}
-                  aria-label={p.toggleRuleAria}
-                  aria-describedby={ruleTextId}
-                  disabled={!editable}
-                  onCheckedChange={() => void handleToggleRule(rule.id, !rule.enabled)}
-                  className="mt-0.5"
-                />
+              <li key={rule.id} className={listItemClass(rule.enabled)}>
+                <div className="flex items-start gap-2.5">
+                  <Switch
+                    checked={rule.enabled}
+                    aria-label={p.toggleRuleAria}
+                    aria-describedby={ruleTextId}
+                    disabled={!editable}
+                    onCheckedChange={() => void handleToggleRule(rule.id, !rule.enabled)}
+                    className="mt-0.5"
+                  />
 
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <p
-                    id={ruleTextId}
-                    className="text-xs leading-relaxed font-medium text-slate-800 dark:text-slate-100"
-                  >
-                    {rule.rule}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                    {profiles.length > 1 && profile && (
-                      <span className={badgeClass("indigo")}>
-                        {profile.is_default ? p.defaultProfileName : profile.name}
-                      </span>
-                    )}
-                    <span className={badgeClass("emerald")}>
-                      {getPreferenceCategoryLabel(rule.category, p)}
-                    </span>
-                    <span className={badgeClass("neutral")}>
-                      {formatRuleScopeBadge(rule.scope, specificLanguages, p)}
-                    </span>
-                    {rule.scope.tones.map((toneId) => {
-                      const label = tones.find((t) => t.id === toneId)?.label ?? toneId;
-                      return (
-                        <span key={toneId} className={badgeClass("amber")}>
-                          {label}
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <p
+                      id={ruleTextId}
+                      className="text-xs leading-relaxed font-medium text-slate-800 dark:text-slate-100"
+                    >
+                      {rule.rule}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                      {profiles.length > 1 && profile && (
+                        <span className={badgeClass("indigo")}>
+                          {profile.is_default ? p.defaultProfileName : profile.name}
                         </span>
-                      );
-                    })}
-                    {rule.applies_to.map((target) => (
-                      <span key={target} className={badgeClass("teal")}>
-                        {target === "translate" ? p.applyTranslate : p.applyQa}
+                      )}
+                      <span className={badgeClass("emerald")}>
+                        {getPreferenceCategoryLabel(rule.category, p)}
                       </span>
-                    ))}
-                    <span className="text-slate-400 dark:text-slate-500">
-                      {getPreferenceOriginLabel(rule.origin, p)}
-                    </span>
+                      <span className={badgeClass("neutral")}>
+                        {formatRuleScopeBadge(rule.scope, specificLanguages, p)}
+                      </span>
+                      {rule.scope.tones.map((toneId) => {
+                        const label = tones.find((t) => t.id === toneId)?.label ?? toneId;
+                        return (
+                          <span key={toneId} className={badgeClass("amber")}>
+                            {label}
+                          </span>
+                        );
+                      })}
+                      {rule.applies_to.map((target) => (
+                        <span key={target} className={badgeClass("teal")}>
+                          {target === "translate" ? p.applyTranslate : p.applyQa}
+                        </span>
+                      ))}
+                      <span className="text-slate-400 dark:text-slate-500">
+                        {getPreferenceOriginLabel(rule.origin, p)}
+                      </span>
+                    </div>
                   </div>
+
+                  {editable && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openEditForm(rule)}
+                        aria-label={p.editAria}
+                        className={iconButtonClass("ghost", "sm")}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(rule.id)}
+                        aria-label={p.deleteAria}
+                        className={iconButtonClass("ghostDanger", "sm")}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                {editable && (
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => openEditForm(rule)}
-                      aria-label={p.editAria}
-                      className={iconButtonClass("ghost", "sm")}
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteRule(rule.id)}
-                      aria-label={p.deleteAria}
-                      className={iconButtonClass("ghostDanger", "sm")}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                {confirmDeleteId === rule.id && editable && (
+                  <ConfirmDeleteBox
+                    className="mt-2.5"
+                    message={p.ruleConfirmDeleteMessage}
+                    confirmLabel={p.confirmDeleteButton}
+                    cancelLabel={p.cancelButton}
+                    onConfirm={() => void handleDeleteRule(rule.id)}
+                    onCancel={() => setConfirmDeleteId(null)}
+                  />
                 )}
               </li>
             );

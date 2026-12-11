@@ -23,6 +23,7 @@ import {
   type HistoryExportFormat,
   triggerFileDownload,
 } from "../utils/historyExport";
+import { ConfirmDeleteBox } from "./ui/ConfirmDeleteBox";
 import {
   badgeClass,
   buttonClass,
@@ -78,6 +79,8 @@ export const HistorySidebar = memo(function HistorySidebar({
   onFetchFullHistories,
 }: HistorySidebarProps) {
   const [confirmClear, setConfirmClear] = useState(false);
+  /** The record whose delete button was pressed: deleting it waits for a confirmation. */
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportedLabel, setExportedLabel] = useState<string | null>(null);
   const exportTimerRef = useRef<number | null>(null);
@@ -316,13 +319,31 @@ export const HistorySidebar = memo(function HistorySidebar({
                         </button>
                         <button
                           type="button"
-                          onClick={() => onDeleteHistory(item.id)}
+                          onClick={() => setConfirmDeleteId(item.id)}
                           title={hs.deleteTitle}
-                          className={`${iconButtonClass("ghostDanger", "xs")} opacity-0 group-hover:opacity-100 focus:opacity-100`}
+                          className={`${iconButtonClass("ghostDanger", "xs")} ${
+                            confirmDeleteId === item.id
+                              ? ""
+                              : "opacity-0 group-hover:opacity-100 focus:opacity-100"
+                          }`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
+
+                      {confirmDeleteId === item.id && (
+                        <ConfirmDeleteBox
+                          className="mx-2.5 mb-2.5"
+                          message={hs.confirmDeleteItemMessage}
+                          confirmLabel={hs.confirmDelete}
+                          cancelLabel={hs.cancel}
+                          onConfirm={() => {
+                            setConfirmDeleteId(null);
+                            onDeleteHistory(item.id);
+                          }}
+                          onCancel={() => setConfirmDeleteId(null)}
+                        />
+                      )}
                     </div>
                   </li>
                 );
