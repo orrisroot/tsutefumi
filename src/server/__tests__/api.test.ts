@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../app.ts";
 import { normalizeBasePath } from "../config.ts";
+import { StreamConcurrencyLimiter } from "../security.ts";
 import {
   type FetchModelsParams,
   fetchModels,
@@ -1208,6 +1209,51 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
       { kind: "content", text: "Hi" },
       { kind: "finish", finishReason: "stop" },
     ]);
+  });
+
+  it("drops clients that stop reading so their stream slot is released", async () => {
+    const upstreamAborted: boolean[] = [];
+    const mockStream = vi.fn(async function* (
+      params: StreamChatCompletionParams,
+    ): AsyncGenerator<StreamEvent> {
+      try {
+        // Far more output than the in-memory stream buffers hold, so an unread response blocks
+        for (let i = 0; i < 1000 && !params.signal?.aborted; i++) {
+          yield { kind: "content", text: `chunk ${i} `.repeat(50) };
+        }
+      } finally {
+        upstreamAborted.push(Boolean(params.signal?.aborted));
+      }
+    });
+    const app = createApp({
+      registry: {
+        providers: [
+          { id: "local", name: "Local", base_url: "http://127.0.0.1:1234/v1", models: ["model-a"] },
+        ],
+      },
+      streamChatCompletion: mockStream,
+      concurrencyLimiter: new StreamConcurrencyLimiter({ maxGlobal: 1, maxPerIp: 1 }),
+      sseHeartbeatIntervalMs: 0,
+      streamWriteStallMs: 50,
+    });
+    const request = () =>
+      app.request("/api/translate/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider_id: "local", source_text: "Hello", target_lang: "ja" }),
+      });
+
+    // The first client never reads its body and holds the only slot until its writes stall
+    const stalled = await request();
+    expect(stalled.status).toBe(200);
+    expect((await request()).status).toBe(429);
+
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(upstreamAborted).toEqual([true]);
+    const next = await request();
+    expect(next.status).toBe(200);
+    await next.body?.cancel();
+    await stalled.body?.cancel();
   });
 
   it("ends open streams with an error event when the server shuts down", async () => {

@@ -118,6 +118,7 @@ export function createApp(options: CreateAppOptions): Hono {
     shutdownSignal: options.shutdownSignal,
     isShuttingDown: options.isShuttingDown,
     sseHeartbeatIntervalMs: options.sseHeartbeatIntervalMs,
+    streamWriteStallMs: options.streamWriteStallMs,
     security: {
       ...options.security,
       corsAllowedOrigins: options.security?.corsAllowedOrigins ?? allowedOrigins,

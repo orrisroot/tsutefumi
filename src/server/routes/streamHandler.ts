@@ -81,6 +81,20 @@ export interface StreamEndpointSpec<TData, TEvent extends AnyStreamEvent> {
   }) => TEvent;
 }
 
+/**
+ * Drop the client's TCP connection when the Node adapter exposes it (`c.env.outgoing`), so a
+ * client that stopped reading does not keep a socket and its buffered output alive. Other
+ * runtimes rely on the stream abort alone.
+ */
+function destroyConnection(c: Context): void {
+  const env = c.env as { outgoing?: { destroy?: () => void } } | undefined;
+  try {
+    env?.outgoing?.destroy?.();
+  } catch {
+    // The connection may already be closed.
+  }
+}
+
 /** Sent to streams still open when the server stops, so clients do not keep a cut-off answer. */
 const SERVER_SHUTDOWN_MESSAGE =
   "The server is shutting down, so the response was cut off. Please try again shortly.";
@@ -185,6 +199,12 @@ export interface StreamHandlerDeps {
   logger: StructuredLogger;
   maxStreamOutputChars: number;
   sseHeartbeatIntervalMs: number;
+  /**
+   * How long one SSE write may wait for the client to read before the client is treated as
+   * gone (<= 0 disables). Without it, a client that keeps the connection open but never reads
+   * holds a concurrency slot forever, because the server waits for the socket to drain.
+   */
+  streamWriteStallMs: number;
   shutdownSignal?: AbortSignal;
   isShuttingDown: () => boolean;
   checkRateLimit: (c: ApiContext) => Promise<Response | null>;
@@ -360,8 +380,7 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
             if (stream.aborted || abortController.signal.aborted) {
               return;
             }
-            void stream
-              .write(": keepalive\n\n")
+            void guardWrite(stream.write(": keepalive\n\n"))
               .then(() => {
                 scheduleHeartbeat();
               })
@@ -370,6 +389,43 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
               });
           }, deps.sseHeartbeatIntervalMs);
           heartbeatTimer.unref?.();
+        };
+
+        // A write that cannot finish within streamWriteStallMs means the client stopped reading:
+        // stop the upstream request, abort the stream (Hono then cancels its internal reader, so
+        // the blocked write settles and the slot is released) and drop the connection.
+        const onClientStalled = () => {
+          if (stream.aborted) return;
+          deps.logger.warn("llm.stream.client_stalled", {
+            request_id: requestId,
+            kind: spec.kind,
+            provider_id: provider.id,
+            model,
+            stall_ms: deps.streamWriteStallMs,
+          });
+          clearHeartbeat();
+          abortController.abort();
+          stream.abort();
+          destroyConnection(c);
+        };
+        const guardWrite = async (write: Promise<unknown>): Promise<void> => {
+          if (deps.streamWriteStallMs <= 0) {
+            await write;
+            return;
+          }
+          let stallTimer: ReturnType<typeof setTimeout> | undefined;
+          const stalled = new Promise<void>((resolve) => {
+            stallTimer = setTimeout(() => {
+              onClientStalled();
+              resolve();
+            }, deps.streamWriteStallMs);
+            stallTimer.unref?.();
+          });
+          try {
+            await Promise.race([write, stalled]);
+          } finally {
+            clearTimeout(stallTimer);
+          }
         };
 
         let shutdownRequested = false;
@@ -395,7 +451,7 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
 
         const sendEvent = async (payload: AnyStreamEvent) => {
           clearHeartbeat();
-          await stream.writeSSE({ data: JSON.stringify(payload) });
+          await guardWrite(stream.writeSSE({ data: JSON.stringify(payload) }));
           scheduleHeartbeat();
         };
 

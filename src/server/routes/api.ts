@@ -83,6 +83,7 @@ import {
 } from "./streamHandler.ts";
 
 const DEFAULT_SSE_HEARTBEAT_INTERVAL_MS = 15_000;
+const DEFAULT_STREAM_WRITE_STALL_MS = 30_000;
 const MODELS_ROUTE_RE = /^\/providers\/[^/]+\/models$/;
 
 export interface ApiSecurityOptions {
@@ -125,6 +126,8 @@ export interface ApiDeps {
   isShuttingDown?: () => boolean;
   /** Periodic SSE keepalive comment interval in ms (<= 0 disables; default 15000). */
   sseHeartbeatIntervalMs?: number;
+  /** Longest wait for a client to read one SSE write before dropping it (<= 0 disables; default 30000). */
+  streamWriteStallMs?: number;
 }
 
 function classifyApiRoute(pathname: string): TelemetryRouteKind {
@@ -176,6 +179,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
   const metricsAuthToken = (deps.metrics?.authToken ?? "").trim();
   const isShuttingDown = deps.isShuttingDown ?? (() => Boolean(deps.shutdownSignal?.aborted));
   const sseHeartbeatIntervalMs = deps.sseHeartbeatIntervalMs ?? DEFAULT_SSE_HEARTBEAT_INTERVAL_MS;
+  const streamWriteStallMs = deps.streamWriteStallMs ?? DEFAULT_STREAM_WRITE_STALL_MS;
   const registryOpts: ProviderRegistryOptions = {
     ...deps.registry,
     logger: deps.registry.logger ?? logger,
@@ -334,6 +338,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
     logger,
     maxStreamOutputChars,
     sseHeartbeatIntervalMs,
+    streamWriteStallMs,
     shutdownSignal: deps.shutdownSignal,
     isShuttingDown,
     checkRateLimit,
