@@ -262,7 +262,7 @@ export function ProfilesTab({
                       <button
                         type="button"
                         onClick={() => openEditForm(profile)}
-                        aria-label={p.editAria}
+                        aria-label={interpolate(p.profileEditAria, { name: displayName })}
                         className={iconButtonClass("ghost", "sm")}
                       >
                         <Pencil className="h-3.5 w-3.5" />
@@ -272,7 +272,7 @@ export function ProfilesTab({
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(profile.id)}
-                        aria-label={p.deleteAria}
+                        aria-label={interpolate(p.profileDeleteAria, { name: displayName })}
                         className={iconButtonClass("ghostDanger", "sm")}
                       >
                         <Trash2 className="h-3.5 w-3.5" />

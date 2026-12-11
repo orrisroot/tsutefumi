@@ -428,6 +428,8 @@
     "profileDescLabel": "説明（任意）",
     "profileDescPlaceholder": "いつ有効にするかの簡単なメモ",
     "profileToggleActiveAria": "プロファイル「{name}」の有効/無効を切替",
+    "profileEditAria": "プロファイル「{name}」を編集",
+    "profileDeleteAria": "プロファイル「{name}」を削除",
     "profileDefaultBadge": "既定",
     "profileTeamBadge": "チーム",
     "profileReadOnlyBadge": "読取専用",

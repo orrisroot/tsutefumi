@@ -428,6 +428,8 @@
     "profileDescLabel": "Description (optional)",
     "profileDescPlaceholder": "Short note describing when to activate this profile",
     "profileToggleActiveAria": "Toggle active state for {name}",
+    "profileEditAria": "Edit profile \"{name}\"",
+    "profileDeleteAria": "Delete profile \"{name}\"",
     "profileDefaultBadge": "Default",
     "profileTeamBadge": "Team",
     "profileReadOnlyBadge": "Read-only",

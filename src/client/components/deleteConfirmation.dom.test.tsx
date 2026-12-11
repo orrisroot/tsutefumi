@@ -297,7 +297,12 @@ describe("deleting one item asks first", () => {
     };
     renderInEnglish(<ProfilesTab {...props} />);
 
-    fireEvent.click(screen.getByRole("button", { name: p.deleteAria }));
+    // The buttons name the profile, not a rule
+    expect(screen.getByRole("button", { name: 'Edit profile "Work"' })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: p.editAria })).toBeNull();
+    expect(screen.queryByRole("button", { name: p.deleteAria })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: 'Delete profile "Work"' }));
     expect(remove).not.toHaveBeenCalled();
 
     await act(async () => {
