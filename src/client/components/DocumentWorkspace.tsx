@@ -15,7 +15,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { memo, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { MAX_SOURCE_TEXT_CHARS, MAX_TRANSLATED_TEXT_CHARS } from "../../shared/constants.ts";
 import { interpolate, useI18n } from "../i18n";
 import {
@@ -28,6 +28,7 @@ import {
   triggerDocumentDownload,
 } from "../utils/documents";
 import { formatStaleSettingItems, type StaleSettingKey } from "../utils/translationSettings";
+import { ConfirmDeleteBox } from "./ui/ConfirmDeleteBox";
 import { buttonClass, iconButtonClass } from "./ui/styles";
 
 export interface DocumentWorkspaceProps {
@@ -90,6 +91,15 @@ export const DocumentWorkspace = memo(function DocumentWorkspace({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [copied, setCopied] = useState(false);
+  /** The document whose saved progress the user asked to discard, until they confirm. */
+  const [confirmDiscardDoc, setConfirmDiscardDoc] = useState<ParsedDocument | null>(null);
+  const showResumeBanner = resumableChunks > 0 && !isTranslating && !output;
+  const confirmingDiscard = showResumeBanner && doc !== null && confirmDiscardDoc === doc;
+
+  // The question lapses with the banner, so it is not asked again when the banner comes back
+  useEffect(() => {
+    if (!showResumeBanner) setConfirmDiscardDoc(null);
+  }, [showResumeBanner]);
 
   const openFilePicker = () => {
     if (isParsing || isTranslating) return;
@@ -334,7 +344,7 @@ export const DocumentWorkspace = memo(function DocumentWorkspace({
           </div>
 
           {/* Resumable checkpoint banner */}
-          {resumableChunks > 0 && !isTranslating && !output && (
+          {showResumeBanner && (
             <div
               role="status"
               className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-200/90 bg-teal-50/80 px-3 py-2 text-xs text-teal-900 dark:border-teal-800/70 dark:bg-teal-950/40 dark:text-teal-200"
@@ -352,7 +362,7 @@ export const DocumentWorkspace = memo(function DocumentWorkspace({
                 {onDiscardCheckpoint && (
                   <button
                     type="button"
-                    onClick={onDiscardCheckpoint}
+                    onClick={() => setConfirmDiscardDoc(doc)}
                     className={buttonClass("secondary", "sm")}
                   >
                     {d.discardCheckpointButton}
@@ -370,6 +380,22 @@ export const DocumentWorkspace = memo(function DocumentWorkspace({
                 )}
               </div>
             </div>
+          )}
+
+          {confirmingDiscard && onDiscardCheckpoint && (
+            <ConfirmDeleteBox
+              message={interpolate(d.discardCheckpointConfirmMessage, {
+                completed: formatNumber(resumableChunks),
+                total: formatNumber(doc.stats.chunkCount),
+              })}
+              confirmLabel={d.discardCheckpointConfirmButton}
+              cancelLabel={d.cancelButton}
+              onConfirm={() => {
+                setConfirmDiscardDoc(null);
+                onDiscardCheckpoint();
+              }}
+              onCancel={() => setConfirmDiscardDoc(null)}
+            />
           )}
 
           {/* Chunk progress bar */}

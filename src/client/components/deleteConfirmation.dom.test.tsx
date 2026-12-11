@@ -8,10 +8,13 @@ import type {
   HistorySummaryRecord,
   LanguageOption,
   PreferenceRuleRecord,
+  QAMessage,
   RuleProfileRecord,
   TonePreset,
 } from "../types";
+import { parsePlainTextDocument } from "../utils/documents/plainTextDoc";
 import { STORAGE_KEYS } from "../utils/preferences";
+import { DocumentWorkspace } from "./DocumentWorkspace";
 import { HistorySidebar } from "./HistorySidebar";
 import { GlossaryTab, type GlossaryTabProps } from "./personalization/GlossaryTab";
 import {
@@ -19,6 +22,7 @@ import {
   type PreferenceRulesTabProps,
 } from "./personalization/PreferenceRulesTab";
 import { ProfilesTab, type ProfilesTabProps } from "./personalization/ProfilesTab";
+import { QAPanel } from "./QAPanel";
 import { ConfirmDeleteBox } from "./ui/ConfirmDeleteBox";
 
 const en = LOCALE_MESSAGES.en;
@@ -300,5 +304,130 @@ describe("deleting one item asks first", () => {
       fireEvent.click(screen.getByRole("button", { name: p.profileConfirmDeleteButton }));
     });
     expect(remove).toHaveBeenCalledWith("work");
+  });
+});
+
+describe("clearing saved work asks first", () => {
+  const QA: QAMessage[] = [
+    {
+      id: "q1",
+      role: "user",
+      content: "Why this word?",
+      reasoning_text: "",
+      model_name: "",
+      created_at: NOW,
+    },
+    {
+      id: "a1",
+      role: "assistant",
+      content: "Because…",
+      reasoning_text: "",
+      model_name: "M",
+      created_at: NOW,
+    },
+  ];
+
+  function renderQaPanel(props: {
+    historyId: string;
+    isStreaming?: boolean;
+    onClearQA: () => void;
+  }) {
+    return (
+      <I18nProvider>
+        <QAPanel
+          historyId={props.historyId}
+          messages={QA}
+          suggestions={[]}
+          isStreaming={props.isStreaming ?? false}
+          streamingAnswer=""
+          streamingReasoning=""
+          error={null}
+          onSendQuestion={() => {}}
+          onStopStreaming={() => {}}
+          onClearQA={props.onClearQA}
+        />
+      </I18nProvider>
+    );
+  }
+
+  it("before the Q&A of a translation is cleared", () => {
+    const onClearQA = vi.fn();
+    render(renderQaPanel({ historyId: "h1", onClearQA }));
+
+    fireEvent.click(screen.getByTitle(en.qa.clearHistoryTitle));
+    expect(onClearQA).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Delete the Q&A for this translation (1 exchange)?",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: en.qa.clearConfirmButton }));
+    expect(onClearQA).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("and the question does not carry over to another record or a new answer", () => {
+    const onClearQA = vi.fn();
+    const { rerender } = render(renderQaPanel({ historyId: "h1", onClearQA }));
+
+    fireEvent.click(screen.getByTitle(en.qa.clearHistoryTitle));
+    rerender(renderQaPanel({ historyId: "h2", onClearQA }));
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.click(screen.getByTitle(en.qa.clearHistoryTitle));
+    rerender(renderQaPanel({ historyId: "h2", isStreaming: true, onClearQA }));
+    rerender(renderQaPanel({ historyId: "h2", onClearQA }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(onClearQA).not.toHaveBeenCalled();
+  });
+
+  it("before a document's saved progress is discarded", () => {
+    const doc = parsePlainTextDocument(
+      "Paragraph one.\n\nParagraph two.\n\nParagraph three.",
+      "notes.txt",
+      48,
+      20,
+    );
+    const onDiscardCheckpoint = vi.fn();
+    const workspace = (resumableChunks: number) => (
+      <I18nProvider>
+        <DocumentWorkspace
+          doc={doc}
+          isParsing={false}
+          parseError={null}
+          isTranslating={false}
+          progress={null}
+          output={null}
+          resumableChunks={resumableChunks}
+          staleSettings={[]}
+          translateError={null}
+          onSelectFile={() => {}}
+          onClearDocument={() => {}}
+          onTranslateDocument={() => {}}
+          onResumeDocument={() => {}}
+          onDiscardCheckpoint={onDiscardCheckpoint}
+          onStopDocumentTranslate={() => {}}
+          onSendToTextWorkspace={() => {}}
+        />
+      </I18nProvider>
+    );
+    const { rerender } = render(workspace(2));
+    const discard = () => screen.getByRole("button", { name: en.document.discardCheckpointButton });
+
+    fireEvent.click(discard());
+    expect(onDiscardCheckpoint).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain(
+      `Discard the saved progress (2 / ${doc.stats.chunkCount} chunks)?`,
+    );
+
+    // The question lapses with the banner and is not asked again when the banner returns
+    rerender(workspace(0));
+    rerender(workspace(2));
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.click(discard());
+    fireEvent.click(
+      screen.getByRole("button", { name: en.document.discardCheckpointConfirmButton }),
+    );
+    expect(onDiscardCheckpoint).toHaveBeenCalledTimes(1);
   });
 });

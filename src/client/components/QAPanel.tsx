@@ -34,6 +34,7 @@ import {
   PreferenceExtractPanel,
 } from "./PreferenceExtractPanel";
 import { ThinkingDisclosure } from "./ThinkingDisclosure";
+import { ConfirmDeleteBox } from "./ui/ConfirmDeleteBox";
 import { buttonClass, iconButtonClass } from "./ui/styles";
 
 export interface QAPanelHandle {
@@ -110,6 +111,8 @@ export const QAPanel = memo(function QAPanel({
   const [pendingAction, setPendingAction] = useState<PendingPanelAction | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
+  /** Clearing the Q&A waits for a confirmation; it applies only to the record shown when asked. */
+  const [confirmingClear, setConfirmingClear] = useState(false);
   const sectionRef = useRef<HTMLElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -138,8 +141,18 @@ export const QAPanel = memo(function QAPanel({
   useEffect(() => {
     if (isStreaming) {
       setExpanded(true);
+      setConfirmingClear(false);
     }
   }, [isStreaming]);
+
+  // A confirmation asked about one record never carries over to another
+  const confirmHistoryIdRef = useRef(historyId);
+  useEffect(() => {
+    if (confirmHistoryIdRef.current !== historyId) {
+      confirmHistoryIdRef.current = historyId;
+      setConfirmingClear(false);
+    }
+  }, [historyId]);
 
   useEffect(() => {
     if (!draftQuestion || draftQuestion.id === lastDraftIdRef.current) return;
@@ -299,7 +312,7 @@ export const QAPanel = memo(function QAPanel({
           {messages.length > 0 && !isStreaming && (
             <button
               type="button"
-              onClick={onClearQA}
+              onClick={() => setConfirmingClear(true)}
               title={qa.clearHistoryTitle}
               className={buttonClass("ghostDanger", "sm")}
             >
@@ -318,6 +331,27 @@ export const QAPanel = memo(function QAPanel({
           </button>
         </div>
       </div>
+
+      {confirmingClear && messages.length > 0 && !isStreaming && (
+        <div className={expanded ? "px-3 pt-3" : "p-3"}>
+          <ConfirmDeleteBox
+            message={interpolate(qa.clearConfirmMessage, {
+              exchanges: interpolate(
+                exchangeCount === 1 ? qa.exchangeSingular : qa.exchangePlural,
+                { count: exchangeCount },
+              ),
+            })}
+            confirmLabel={qa.clearConfirmButton}
+            cancelLabel={qa.cancelButton}
+            onConfirm={() => {
+              setConfirmingClear(false);
+              onClearQA();
+              textareaRef.current?.focus();
+            }}
+            onCancel={() => setConfirmingClear(false)}
+          />
+        </div>
+      )}
 
       {expanded && (
         <div className="p-3">

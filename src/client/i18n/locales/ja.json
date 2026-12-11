@@ -135,7 +135,10 @@
     "translateErrorFallback": "ドキュメントの翻訳中にエラーが発生しました。",
     "resumeBanner": "前回の途中経過が見つかりました（{completed} / {total} チャンク完了済み）。",
     "resumeButton": "続きから再開",
-    "discardCheckpointButton": "破棄"
+    "discardCheckpointButton": "破棄",
+    "discardCheckpointConfirmMessage": "途中経過（{completed} / {total} チャンク）を破棄しますか？破棄すると続きから再開できなくなります。",
+    "discardCheckpointConfirmButton": "破棄する",
+    "cancelButton": "キャンセル"
   },
   "toneBar": {
     "label": "トーン調整",
@@ -156,6 +159,9 @@
     "subtitle": "訳文のニュアンス・別の言い回し・文法や語彙のポイントをその場で質問できます",
     "clearHistoryTitle": "この翻訳の質疑履歴をクリア",
     "clearHistory": "履歴クリア",
+    "clearConfirmMessage": "この翻訳の質疑応答（{exchanges}）を削除しますか？",
+    "clearConfirmButton": "削除する",
+    "cancelButton": "キャンセル",
     "collapseAria": "質疑パネルを折りたたむ",
     "expandAria": "質疑パネルを展開する",
     "emptyTitle": "まずは上でテキストを翻訳してください",

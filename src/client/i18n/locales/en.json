@@ -135,7 +135,10 @@
     "translateErrorFallback": "An error occurred while translating the document.",
     "resumeBanner": "Interrupted translation found ({completed} / {total} chunks saved in this tab).",
     "resumeButton": "Resume",
-    "discardCheckpointButton": "Discard"
+    "discardCheckpointButton": "Discard",
+    "discardCheckpointConfirmMessage": "Discard the saved progress ({completed} / {total} chunks)? The translation can then no longer be resumed.",
+    "discardCheckpointConfirmButton": "Discard progress",
+    "cancelButton": "Cancel"
   },
   "toneBar": {
     "label": "Tone",
@@ -156,6 +159,9 @@
     "subtitle": "Ask about nuances, alternative phrasings, grammar, or vocabulary in context",
     "clearHistoryTitle": "Clear Q&A history for this translation",
     "clearHistory": "Clear Q&A",
+    "clearConfirmMessage": "Delete the Q&A for this translation ({exchanges})?",
+    "clearConfirmButton": "Delete",
+    "cancelButton": "Cancel",
     "collapseAria": "Collapse Q&A panel",
     "expandAria": "Expand Q&A panel",
     "emptyTitle": "Translate text above first",
