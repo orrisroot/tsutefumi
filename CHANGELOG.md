@@ -4,17 +4,55 @@ All notable changes to **TsuteFumi** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.4.0]
+## [0.4.0] - 2026-12-12
 
 ### Added
 
-- **Preference Learning & Personalization Rules**: Extract reusable preferences from follow-up Q&A exchanges via `POST /api/preferences/extract/stream`, review candidates in the inline PreferenceExtractPanel, and manage saved rules (add, edit, delete, enable/disable, JSON export/import) in the new Personalization modal; enabled rules are sanitized and injected as nonced sections into translate and Q&A prompts.
-- **IndexedDB v2 Storage**: Upgrade `tsutefumi_db` in place to v2 with profiles, preference rules, glossary entries, and meta stores — with JSON bundle import/export — as the foundation for glossaries and profiles, respecting Private Mode pause/block guards, stale-setting checks, and document checkpoint fingerprinting.
-- **User Manuals**: Add English and Japanese user manuals (`docs/manual.en.md`, `docs/manual.ja.md`) covering screen layout, text and document translation workflows, history management, and personalization settings, with localized UI screenshots linked from the README.
+- **Preference Learning & Personalization Rules**: Extract reusable preferences from follow-up Q&A threads via `POST /api/preferences/extract/stream`, review the candidates in an inline panel that scrolls into view when extraction starts, and manage saved rules (add, edit, delete, enable/disable, category and profile filters, origin labels) in the Personalization & Glossaries dialog. Only enabled rules whose language, tone, and target scope match are sent (up to 20 per request), inside nonced prompt sections.
+- **Glossaries**: Save glossary entries with target terms, do-not-translate terms, case sensitivity, context notes, and language scope. Text, document, and Q&A requests receive only the terms found in the source text (up to 50 per request, matched through an ASCII word index), and glossary changes count toward the unapplied-settings notice and document checkpoint checks. Glossaries import from CSV/TSV and export to CSV with formula neutralization, and Q&A extraction also proposes glossary candidates while skipping saved terms.
+- **Profiles**: Group rules and glossary entries into profiles that can be active at the same time, toggled from chips in the dialog. The default profile cannot be deleted, imported profiles can carry team and read-only badges, and deleting a profile removes its rules and terms.
+- **AI Rule Consolidation**: Propose merges of overlapping rules via `POST /api/preferences/consolidate/stream` and apply the reviewed groups in one transaction. Merged scope and targets are derived from the source rules rather than model output, groups with conflicting language or tone scopes are rejected, and groups whose rules changed after analysis are skipped.
+- **Opt-in Auto-Suggest**: Show a banner below the Q&A thread when a question states a lasting preference (cues such as "from now on" or 「今後」), offering to extract candidates, dismiss the banner, or turn auto-suggest off. Nothing is sent until extraction starts.
+- **Remember from Selection**: Add a "Remember" action to the translation selection toolbar that opens the glossary form prefilled with the selected phrase (as a do-not-translate source term when the phrase also appears in the source text), with an option to save it as a preference rule instead.
+- **Personalization Storage & Backup**: Upgrade the browser database in place with profile, preference rule, glossary, and metadata stores, and export or import rules, glossaries, and profiles together as a JSON bundle (up to 2 MB, merge or replace).
+- **Confirmations**: Ask before deleting a history record, rule, glossary term, or profile, clearing a translation's Q&A, discarding saved document progress, or starting a document over while progress is saved.
+- **Localized Errors & Warnings**: Add a machine-readable `code` next to the English `detail` of API error responses and stream error events, and `warning_code` with `retry_after_seconds` on model lists. The UI shows coded errors and model-list warnings in the active display language.
+- **User Manuals**: Add English and Japanese user manuals (`docs/manual.en.md`, `docs/manual.ja.md`) covering the screen layout, text and document translation, history, personalization, and glossaries, with localized screenshots linked from the README.
 
 ### Changed
 
-- **Dependencies**: Upgrade `hono` to `5.0.1` and `@types/node` to `26.6.12`.
+- **Model Picker**: Merge provider and model selection into one header button. Its menu lists providers above models when more than one provider is configured and holds the model-list refresh; on narrow screens the button shows only an icon.
+- **Workspace Bar**: Keep the input mode and language selectors on one row when they fit, and split them into two rows on phones.
+- **Control Styles**: Share button, field, switch, chip, badge, and dialog styles on a 36/32/28/24px size scale, with emerald selected states throughout.
+- **Dialog Focus Handling**: Give every dialog the same scroll lock, IME-aware Escape handling, Tab focus trap, initial focus, and focus return to the opener.
+- **Bundle Splitting**: Lazy-load the Markdown preview and on-demand dialogs, preload them once the browser is idle, and split React into a vendor chunk, reducing initial JavaScript from 787 kB to 544 kB. A failed chunk load no longer replaces the whole app.
+- **History Performance**: Keep history summaries in memory and update them on each write instead of rereading every record after each save, and choose records to prune from those summaries.
+- **Disclaimer Copy**: Describe browser-side storage without naming the storage technology.
+- **Dependencies**: Upgrade `hono` to `5.0.1` and `@types/node` to `26.6.12`. Add `unified` and `remark-parse` for Markdown image handling, and `@testing-library/react`, `@testing-library/dom`, and `happy-dom` for DOM tests.
+
+### Fixed
+
+- **Cut-off Streams**: Report upstream responses that end without `[DONE]` or a `finish_reason`, and client streams that end without a done or error event, as errors instead of keeping truncated output. Open streams receive an error event when the server shuts down.
+- **Mid-Stream Rate Limits**: Send status `429` with the retry wait for rate limits hit during a stream, so document translation waits and retries the chunk instead of failing the whole document.
+- **Stalled Clients**: Abort the upstream request and release the stream slot when a client stops reading for 30 seconds.
+- **Private Mode Consistency**: Skip history writes and checkpoints when Private Mode is on at the start or end of a response, follow Private Mode changes made in other tabs, and keep concurrent private Q&A and retranslation from overwriting each other.
+- **History Selection Races**: Ignore history loads overtaken by a newer selection, New, or a document transfer.
+- **Auto-Translate Timer**: Restart the auto-translate wait only when the input changes, not on every streamed frame.
+- **IME Escape in Save Dialog**: Keep the Markdown save dialog open when Escape cancels an IME conversion.
+- **Result Validation**: Check the shape of extraction and consolidation results on the client, and report unparseable model output with the `unexpected_format` code.
+- **Layout**: Remove a 1px overflow that always showed a page scrollbar, keep the header and personalization dialog within a 320px width, and name the profile in the profile edit and delete button labels.
+
+### Security
+
+- **Host Allowlist by Default**: Check `Host` headers against `localhost`, `127.0.0.1`, and `[::1]` on every bind address when `ALLOWED_HOSTS` is unset (previously only loopback binds without `TRUST_PROXY`), and warn when clients may use another name.
+- **Trusted Proxy Identity**: Believe `TRUSTED_AUTH_USER_HEADER` only from `TRUSTED_PROXY_IPS` (or loopback peers when unset), never treat an unknown socket peer as a trusted proxy, and warn at startup about `TRUST_PROXY=true` without `TRUSTED_PROXY_IPS` and `TRUSTED_AUTH_REQUIRED=true` without `TRUSTED_AUTH_USER_HEADER`.
+- **Early Request Refusal**: Refuse stream requests over the rate limit or during shutdown before the request body is buffered, so oversized bodies count toward the limit.
+- **Error Redaction**: Redact internal host names (`localhost`, `.local`, `.internal`, `.corp`, `.svc`, and similar) from upstream error text.
+- **On-Device Speech Only**: Read aloud only with on-device voices and show "No voice" when none fits, instead of falling back to online voices that receive the text.
+- **Private Data Handling**: Remove the history id, Q&A message ids, and excerpt that rules and glossary entries keep from a deleted history, discard document checkpoints when clearing history, and save the additional instruction only outside Private Mode.
+- **Remote Images**: Save remote images not present in the user's own text as links, and escape raw HTML pointing to them, in saved Markdown, Q&A downloads, Markdown document output, and history export. Preview links show their host.
+- **Linear-Time Parsing**: Parse `.docx` and `.md` files in linear time so crafted documents cannot freeze the page.
+- **Supply Chain**: Pin GitHub Actions to full commit SHAs, stop `actions/checkout` from persisting credentials, pin both `Dockerfile` stages to the `node:26-slim` image digest, and add a Renovate configuration that proposes weekly pin updates.
 
 ## [0.3.1] - 2026-12-09
 
@@ -86,7 +124,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Optional Auto-Translate Mode**: Opt-in debounced auto-translation toggle persisted in `localStorage` that pauses during IME composition and skips already-translated or restored records.
 - **Inline Selection Actions**: Floating toolbar on highlighted translation excerpts to request alternative phrasings, explain nuance, or prefill scoped Q&A questions.
 - **Browser Text-to-Speech (TTS)**: Web Speech API playback for source text, translated output, and back-translations with BCP 47 language resolution, local-voice preference, and sentence-boundary chunking.
-- **History Export**: Export displayed IndexedDB history records (including attached Q&A transcripts) to JSON, CSV (UTF-8 BOM with spreadsheet formula-injection neutralization), and Markdown.
+- **History Export**: Export displayed history records (including attached Q&A transcripts) to JSON, CSV (UTF-8 BOM with spreadsheet formula-injection neutralization), and Markdown.
 - **Structured Logging & Usage Telemetry**: NDJSON and `pretty` structured logging (`LOG_LEVEL`, `LOG_FORMAT`) with `X-Request-Id` correlation, request/TTFT latency, token tracking, and secret/user-text redaction, plus optional `GET /api/metrics` (JSON and Prometheus formats via `METRICS_ENABLED` and `METRICS_AUTH_TOKEN`).
 - **Deployment & Visual Assets**: Dedicated `DEPLOYMENT.md` guide, responsive light/dark washi watercolor backdrops, and redesigned brand icon, `/favicon.svg`, and `/apple-touch-icon.png`.
 
@@ -105,8 +143,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Initial TsuteFumi single-server contextual translation workspace (Node.js 26 + Hono backend and React 19 + Vite 8 + Tailwind CSS v4 frontend).
 - Bidirectional streaming translation across 9 language options (including automatic source-language detection), tone presets, custom style instructions, and scoped follow-up Q&A chat.
-- Backend-managed OpenAI-compatible provider registry (`providers.json`, `LLM_PROVIDERS_FILE`, `LLM_PROVIDERS_JSON`) with hot-reloading, model discovery, rate limiting, concurrent stream caps, and CSP security headers.
-- Browser-persisted translation and Q&A history via IndexedDB with cross-tab synchronization, search, favorite filtering, and cleanup actions.
+- Backend-managed LLM provider registry (`providers.json`, `LLM_PROVIDERS_FILE`, `LLM_PROVIDERS_JSON`) with hot-reloading, model discovery, rate limiting, concurrent stream caps, and CSP security headers.
+- Translation and Q&A history saved in the browser with cross-tab synchronization, search, favorite filtering, and cleanup actions.
 - English and Japanese UI localization (`src/client/i18n/locales/`) and footer metadata links (version, license, GitHub repository, and issues).
 - Production single-server bundling (`dist/client/` and `dist/server/index.mjs`) and multi-stage container setup (`Dockerfile` and `compose.yml`).
 

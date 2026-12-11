@@ -16,7 +16,7 @@ This document outlines candidate enhancements and future capabilities for **Tsut
 - **Backend Local TTS Endpoints**
   Extend browser-based text-to-speech with optional backend-configured local speech synthesis endpoints for higher-fidelity voice playback.
 - **Speech-to-Text (Microphone Input & Transcription)**
-  Capture microphone audio in the browser and transcribe speech into the source input via backend-configured OpenAI-compatible transcription endpoints (`/v1/audio/transcriptions`) or optional browser speech recognition.
+  Capture microphone audio in the browser and transcribe speech into the source input via backend-configured transcription endpoints or optional browser speech recognition.
 
 ## 3. Multi-User & Operational Controls
 

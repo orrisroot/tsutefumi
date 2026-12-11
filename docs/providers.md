@@ -1,7 +1,7 @@
 # Provider Configuration Reference
 
-TsuteFumi connects to OpenAI-compatible LLM servers through a single backend-only
-JSON configuration file. This document describes every field, default value, and
+TsuteFumi connects to LLM servers through a single backend-only JSON
+configuration file. This document describes every field, default value, and
 validation rule. For a quick start, see
 [Backend Provider Configuration](../README.md#backend-provider-configuration) in
 `README.md`.
@@ -41,7 +41,7 @@ only provider metadata, display names, and opaque model IDs.
 | `id`                          | string            | _(required)_          | Unique backend identifier used by the client (`provider_id`) and in API routes (max 128 chars). Duplicates are skipped.        |
 | `name`                        | string            | _(required)_          | Display name shown in the provider selector.                                                                                   |
 | `description`                 | string            | `""`                  | Optional tooltip text shown next to the provider selector.                                                                     |
-| `base_url`                    | string            | _(required)_          | OpenAI-compatible base URL. See [base_url rules](#base_url-rules).                                                             |
+| `base_url`                    | string            | _(required)_          | Base URL of the provider's API. See [base_url rules](#base_url-rules).                                                         |
 | `api_key`                     | string            | `""`                  | Sent as `Authorization: Bearer <api_key>` when non-empty; omitted when empty.                                                  |
 | `models`                      | array             | `[]`                  | Curated model list. See [Model entries](#model-entries).                                                                       |
 | `discover_models`             | boolean           | `models.length === 0` | Fetch the upstream `/models` list in addition to configured models.                                                            |
@@ -235,7 +235,7 @@ with the same real ID.
 [
   {
     "id": "private-llm",
-    "name": "Private OpenAI-Compatible Server",
+    "name": "Private LLM Server",
     "base_url": "http://192.168.1.100:8000/v1",
     "api_key": "sk-replace-with-your-api-key",
     "models": [

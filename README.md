@@ -6,7 +6,7 @@
   </picture>
 </div>
 
-**TsuteFumi** is a web-based contextual translation workspace powered by **backend-managed, OpenAI-compatible LLM providers**. It offers bidirectional streaming translation, structured document translation (`.md`, `.txt`, `.docx`, `.pdf`, `.srt`), auxiliary back-translation, tone and style customization, Markdown saving and AI formatting, scoped follow-up Q&A with inline selection actions, browser text-to-speech, reasoning output separation, UI internationalization, Private Mode, and browser-persisted translation history (IndexedDB) with export support.
+**TsuteFumi** is a web-based contextual translation workspace powered by **backend-managed LLM providers**. It offers bidirectional streaming translation, structured document translation (`.md`, `.txt`, `.docx`, `.pdf`, `.srt`), auxiliary back-translation, tone and style customization, personalization with preference rules, glossaries, and profiles, Markdown saving and AI formatting, scoped follow-up Q&A with inline selection actions, browser text-to-speech, reasoning output separation, UI internationalization, Private Mode, and translation history saved in the browser with export support.
 
 A single **Node.js 26 + Hono** server process serves the compiled frontend SPA at `/` and the backend API at `/api/*` on the same hostname and port. Production builds bundle both the frontend (`dist/client/`) and backend (`dist/server/index.mjs`), so deployments need only `dist/` and `providers.json`.
 
@@ -16,7 +16,7 @@ A single **Node.js 26 + Hono** server process serves the compiled frontend SPA a
 | :---------------------------------------------------------------------------: | :-------------------------------------------------------------------------: |
 | ![TsuteFumi main workspace in light mode](./docs/assets/screenshot-light.png) | ![TsuteFumi main workspace in dark mode](./docs/assets/screenshot-dark.png) |
 
-_Main workspace (shown in Japanese UI) featuring two-pane contextual translation, back-translation verification, tone presets with custom instructions, scoped follow-up Q&A, and local browser history._
+_Main workspace (shown in Japanese UI) featuring two-pane contextual translation, back-translation verification, tone presets with custom instructions, scoped follow-up Q&A, and translation history saved in the browser._
 
 ## Features
 
@@ -32,20 +32,25 @@ _Main workspace (shown in Japanese UI) featuring two-pane contextual translation
   - Infers the default target language from source-text script when `auto` detection is active and lets you switch the target language on demand.
 - **Tone & Style Adaptation**
   - Combines tone presets (`Standard`, `Casual`, `Polite`, `Business`, `Concise`, `Native`) with optional free-form style instructions (up to 1,000 characters).
-  - Displays an unapplied-settings notice whenever the model, languages, tone, or custom instructions change on an existing text or document result so you can re-translate on demand (or press `Enter` in the instruction field).
+  - Displays an unapplied-settings notice whenever the model, languages, tone, custom instructions, or applied personalization change on an existing text or document result so you can re-translate on demand (or press `Enter` in the instruction field).
 - **Markdown Save & AI Formatting**
   - Formats completed translations via streaming AI templates (`document`, `summary_bullets`, `bilingual`, `notes`) with optional formatting instructions (up to 1,000 characters), or exports directly in `translation`, `bilingual`, or `detailed` layouts.
   - Switches between sanitized live Markdown preview and raw Markdown editing, customizes the `.md` filename, copies to clipboard, or downloads as `.md`. Individual Q&A assistant responses also support direct `.md` download.
 - **Scoped Follow-up Q&A Chat & Inline Selection Actions**
   - Answers follow-up questions below the translation using the source text, translated output, tone, custom instruction, and up to the latest 12 conversation messages wrapped in a nonced data block.
-  - Highlighting any phrase in the translated output opens a floating toolbar with quick actions to request alternative phrasings, explain nuance, or prefill a scoped Q&A question.
+  - Highlighting any phrase in the translated output opens a floating toolbar with quick actions to request alternative phrasings, explain nuance, prefill a scoped Q&A question, or remember the phrase as a glossary term or preference rule.
   - Enforces a translation-only scope policy, input bounds (`1,000`-character questions, `8,000`-character past messages, `24,000`-character combined history budget), optional per-provider completion caps (`qa_max_tokens`, defaulting to `max_tokens`), and streaming Markdown rendering.
+- **Personalization, Glossaries & Profiles**
+  - Saves preference rules (style, tone, terminology, and Q&A style, each scoped by language pair, tone, and target) and glossary entries (target terms, do-not-translate terms, case sensitivity, and context notes) in the browser, grouped into profiles that can be active at the same time.
+  - Sends only the matching rules (up to 20) and the glossary terms found in the source text (up to 50) with translation, document, and Q&A requests, inside nonced prompt sections.
+  - Extracts preference and glossary candidates from a Q&A thread for review (`POST /api/preferences/extract/stream`), optionally offers extraction through an opt-in auto-suggest banner, and proposes AI merges of overlapping rules that are applied only after review (`POST /api/preferences/consolidate/stream`).
+  - Exports and imports settings as JSON and glossaries as CSV/TSV (with spreadsheet formula neutralization on export).
 - **Browser Text-to-Speech (TTS)**
   - Reads source text, translated output, and back-translations aloud via the browser Web Speech API (`speechSynthesis`) with BCP 47 language resolution, on-device voices only (online voices would receive the text), and sentence-boundary chunking.
 - **Reasoning Model Support**
   - Separates `reasoning_content` / `reasoning` deltas and `<think>...</think>` / `<thought>...</thought>` blocks (including templates emitting only a closing tag) into a collapsible disclosure panel.
   - Supports per-model and per-variant `reasoning_effort` and provider-specific `extra_body` fields in `providers.json`.
-- **Backend-Managed OpenAI-Compatible Providers**
+- **Backend-Managed LLM Providers**
   - Keeps provider endpoints (`base_url`), API keys, and custom HTTP headers exclusively on the backend via `providers.json` (or `LLM_PROVIDERS_FILE` / `LLM_PROVIDERS_JSON`), with automatic hot-reloading on file changes.
   - Maps upstream model IDs to server-generated opaque IDs (`m_...`) derived with HMAC-SHA256 using `MODEL_ID_SECRET` (or a per-process random secret), paired with optional client-facing display names (`name` and nested `variants`).
   - Applies bounded per-provider/model cooldowns after upstream HTTP `429` responses (honouring `Retry-After` up to 300 seconds) while keeping other models on the same provider available.
@@ -53,12 +58,13 @@ _Main workspace (shown in Japanese UI) featuring two-pane contextual translation
   - Emits structured NDJSON or `pretty` logs with `X-Request-Id` correlation, request latency, time-to-first-token (TTFT), provider health events, and token counts, with secrets redacted and user text omitted.
   - Exposes optional in-memory metrics at `GET /api/metrics` (JSON or Prometheus exposition format via `?format=prometheus`) when `METRICS_ENABLED=true`, with optional Bearer token authentication (`METRICS_AUTH_TOKEN`).
 - **Browser-Persisted History, Private Mode & Export**
-  - Stores translation records, reasoning output, favorites, and Q&A threads locally in IndexedDB (synced across tabs via `BroadcastChannel` and projected as lightweight sidebar summaries), with search, favorite filtering, restoration, and cleanup. Workspace preferences persist in `localStorage` under `tsutefumi_*` keys. The backend is stateless and needs no database.
+  - Stores translation records, reasoning output, favorites, and Q&A threads locally in the browser (synced across tabs via `BroadcastChannel` and projected as lightweight sidebar summaries), with search, favorite filtering, restoration, and cleanup. Workspace preferences persist in `localStorage` under `tsutefumi_*` keys. The backend is stateless and needs no database.
   - **Private Mode** (toggled from the header) keeps new translations, Q&A exchanges, custom instructions, and document runs strictly in memory.
+  - Asks for confirmation before deleting a history record, preference rule, glossary term, or profile, clearing a translation's Q&A, or discarding saved document progress.
   - Exports displayed history records (including Q&A transcripts) as `JSON`, `CSV` (UTF-8 BOM with spreadsheet formula neutralization), or `Markdown`.
 - **Internationalized UI, Theming & Usage Notices**
   - Supports English (`en`) and Japanese (`ja`) UI locales (`src/client/i18n/locales/`), auto-detected from browser language, plus light and dark themes with matching washi-and-watercolor backdrops (`src/client/assets/`).
-  - Backend system and error responses use English, while Q&A and Markdown formatting prompts receive the active UI display language (`ui_lang`).
+  - API errors carry an English `detail` (or stream `message`) plus, for errors users can meet, a stable `code`; the UI shows coded errors and model-list warnings in the active display language. Q&A, Markdown formatting, preference extraction, and rule consolidation prompts receive the active UI display language (`ui_lang`).
   - Provides a localized usage disclaimer modal accessible from the footer covering AI output accuracy, liability, input data handling, and usage responsibility.
 
 ## Tech Stack
@@ -70,7 +76,7 @@ _Main workspace (shown in Japanese UI) featuring two-pane contextual translation
 
 ## Backend Provider Configuration
 
-Copy `providers.example.json` to `providers.json` (`providers.json` is git-ignored) and configure your OpenAI-compatible LLM providers.
+Copy `providers.example.json` to `providers.json` (`providers.json` is git-ignored) and configure your LLM providers.
 
 ```bash
 cp providers.example.json providers.json
@@ -81,7 +87,7 @@ cp providers.example.json providers.json
   {
     "id": "lm-studio",
     "name": "LM Studio (Local)",
-    "description": "Local LM Studio OpenAI-compatible server",
+    "description": "Local LM Studio server",
     "base_url": "http://localhost:1234/v1",
     "api_key": "",
     "models": [],
@@ -91,7 +97,7 @@ cp providers.example.json providers.json
   },
   {
     "id": "private-llm",
-    "name": "Private OpenAI-Compatible Server",
+    "name": "Private LLM Server",
     "description": "Authenticated server with a curated model allowlist",
     "base_url": "http://192.168.1.100:8000/v1",
     "api_key": "sk-replace-with-your-api-key",
@@ -184,18 +190,20 @@ Copy `.env.example` to `.env` if needed (`.env` is loaded automatically at serve
 
 ## API Overview
 
-All API endpoints are mounted under `/api` (or `<BASE_PATH>/api`). Unmatched paths return JSON `404`, unsupported HTTP methods return JSON `405` with an `Allow` header, and backend error messages use English. `POST` endpoints enforce `Content-Type: application/json`, same-origin / `Sec-Fetch-Site` verification (unless CORS is configured), a `512 KB` request body limit, per-client rate limiting, and concurrent stream caps; `GET /api/providers/:providerId/models` also enforces same-origin verification and rate limiting.
+All API endpoints are mounted under `/api` (or `<BASE_PATH>/api`). Unmatched paths return JSON `404`, unsupported HTTP methods return JSON `405` with an `Allow` header, and error responses carry an English `detail` plus an optional machine-readable `code`. `POST` endpoints enforce `Content-Type: application/json`, same-origin / `Sec-Fetch-Site` verification (unless CORS is configured), a `512 KB` request body limit, per-client rate limiting, and concurrent stream caps; `GET /api/providers/:providerId/models` also enforces same-origin verification and rate limiting.
 
-| Method & Path                           | Description                                                                                                                               |
-| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/health`                       | Health check (`{"status": "ok"}`, or `503` `{"status": "shutting_down"}` during shutdown draining)                                        |
-| `GET /api/metrics`                      | In-memory telemetry in JSON or Prometheus (`?format=prometheus`) format when `METRICS_ENABLED=true`                                       |
-| `GET /api/meta`                         | Supported languages, tone presets, and default English Q&A suggestions                                                                    |
-| `GET /api/providers`                    | Public provider metadata (display names and opaque model IDs)                                                                             |
-| `GET /api/providers/:providerId/models` | Configured and/or upstream-discovered models for a provider (discovery cached 5 min; `?refresh=1` refetches)                              |
-| `POST /api/translate/stream`            | Server-Sent Events (`text/event-stream`) streaming translation endpoint                                                                   |
-| `POST /api/qa/stream`                   | Server-Sent Events (`text/event-stream`) scoped follow-up Q&A endpoint (accepts optional `ui_lang`)                                       |
-| `POST /api/format/stream`               | Server-Sent Events (`text/event-stream`) AI Markdown formatting endpoint (`document`, `summary_bullets`, `bilingual`, `notes`, `ui_lang`) |
+| Method & Path                              | Description                                                                                                                                   |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/health`                          | Health check (`{"status": "ok"}`, or `503` `{"status": "shutting_down"}` during shutdown draining)                                            |
+| `GET /api/metrics`                         | In-memory telemetry in JSON or Prometheus (`?format=prometheus`) format when `METRICS_ENABLED=true`                                           |
+| `GET /api/meta`                            | Supported languages, tone presets, and default English Q&A suggestions                                                                        |
+| `GET /api/providers`                       | Public provider metadata (display names and opaque model IDs)                                                                                 |
+| `GET /api/providers/:providerId/models`    | Configured and/or upstream-discovered models for a provider (discovery cached 5 min; `?refresh=1` refetches)                                  |
+| `POST /api/translate/stream`               | Server-Sent Events (`text/event-stream`) streaming translation endpoint                                                                       |
+| `POST /api/qa/stream`                      | Server-Sent Events (`text/event-stream`) scoped follow-up Q&A endpoint (accepts optional `ui_lang`)                                           |
+| `POST /api/format/stream`                  | Server-Sent Events (`text/event-stream`) AI Markdown formatting endpoint (`document`, `summary_bullets`, `bilingual`, `notes`, `ui_lang`)     |
+| `POST /api/preferences/extract/stream`     | Server-Sent Events (`text/event-stream`) extraction of preference-rule and glossary candidates from a Q&A thread (accepts optional `ui_lang`) |
+| `POST /api/preferences/consolidate/stream` | Server-Sent Events (`text/event-stream`) AI consolidation proposals for overlapping preference rules (accepts optional `ui_lang`)             |
 
 ## Local Development
 
