@@ -315,8 +315,8 @@ export function buildQaMessages({
     }
   }
 
-  // Enclose client-supplied conversation history inside a nonced untrusted data block
-  // rather than injecting raw `role: "assistant"` turns (prevents assistant-prefill jailbreaks).
+  // Client-supplied conversation history goes into a nonced untrusted data block inside the user
+  // turn, so it cannot act as assistant turns that prefill the reply.
   if (validPast.length > 0) {
     const transcript = validPast
       .map((msg) => `[${msg.role === "assistant" ? "Assistant" : "User"}]:\n${msg.content}`)

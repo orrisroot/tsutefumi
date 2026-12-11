@@ -124,7 +124,7 @@ describe("Markdown block edges", () => {
       "Hello\n\n\nWorld",
     ]);
 
-    // A long run of newlines that does not reach the end made /\n+$/ retry from every newline
+    // A long run of newlines that does not reach the end of the text is counted in linear time
     const crafted = `x${"\n".repeat(100_000)}y`;
     const started = performance.now();
     parseMarkdownDocument(crafted, "crafted.md", crafted.length);
@@ -320,8 +320,7 @@ describe("DOCX OOXML ZIP & XML preservation", () => {
       "Second",
     ]);
 
-    // Thousands of <w:t> without a closing tag: a lazy regex rescans the rest of the part for
-    // each one (seconds at this size); the scanner reads it once.
+    // Thousands of <w:t> without a closing tag are scanned in one pass
     const crafted = `<w:p>${"<w:t>a".repeat(100_000)}</w:p>`;
     const started = performance.now();
     expect(extractDocxParagraphs(crafted, "word/document.xml")).toEqual([]);

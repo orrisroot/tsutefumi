@@ -3,8 +3,8 @@ import { lazyWithPreload } from "../utils/lazyWithPreload";
 import { ErrorBoundary } from "./ErrorBoundary";
 import type { MarkdownPreviewProps } from "./MarkdownPreview";
 
-// The Markdown stack (react-markdown, remark-gfm, micromark, ...) is ~160 kB minified,
-// so it lives in its own chunk instead of the initial bundle.
+// The Markdown stack (react-markdown, remark-gfm, micromark, ...) is ~160 kB minified, so it
+// lives in its own chunk.
 const markdownPreview = lazyWithPreload<MarkdownPreviewProps>(() =>
   import("./MarkdownPreview").then((m) => m.MarkdownPreview),
 );

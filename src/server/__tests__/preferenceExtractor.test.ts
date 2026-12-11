@@ -102,7 +102,7 @@ describe("preferenceExtractor parser", () => {
       ],
     });
 
-    // Phase 1: includeGlossary=false ignores glossary candidate & dedupes existing rule
+    // includeGlossary=false ignores the glossary candidate and dedupes the existing rule
     const phase1 = parseExtractedRuleCandidates(raw, {
       includeGlossary: false,
       existingPreferences: [{ category: "style", rule: "avoid excessive katakana" }],
@@ -122,7 +122,7 @@ describe("preferenceExtractor parser", () => {
       });
     }
 
-    // Phase 2: includeGlossary=true preserves glossary candidate
+    // includeGlossary=true keeps the glossary candidate
     const phase2 = parseExtractedRuleCandidates(raw, {
       includeGlossary: true,
       existingPreferences: [{ category: "style", rule: "avoid excessive katakana" }],

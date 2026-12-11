@@ -51,9 +51,9 @@ import type {
 } from "../shared/types.ts";
 
 /**
- * A request after validation: every field present, with defaults filled in. Deriving it from the
- * shared request type keeps client and server in step: a field added to the shared type is a
- * compile error here until the validator returns it, instead of being dropped silently.
+ * A request after validation: every field present, with defaults filled in. It is derived from
+ * the shared request type, so a field added there is a compile error here until the validator
+ * returns it.
  */
 export type Validated<T> = { [K in keyof T]-?: NonNullable<T[K]> };
 

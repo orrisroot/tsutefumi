@@ -2,10 +2,10 @@
  * Unified IndexedDB connection, transaction, ID, tab-sync, and non-destructive
  * schema migration manager for `tsutefumi_db`.
  *
- * Version history:
+ * Schema versions:
  * - v1: `translation_histories` (keyPath: "id", index: "updated_at")
- * - v2: adds `rule_profiles`, `preference_rules`, `glossary_entries`, `personalization_meta`
- *       without modifying `translation_histories` or existing history records.
+ * - v2: v1 plus `rule_profiles`, `preference_rules`, `glossary_entries` and
+ *       `personalization_meta`; upgrading from v1 keeps `translation_histories` and its records.
  */
 
 export const TSUTEFUMI_DB_NAME = "tsutefumi_db";

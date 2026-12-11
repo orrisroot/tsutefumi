@@ -4,7 +4,7 @@
  * Uses `tsutefumi_db` v2 stores:
  * - `rule_profiles`
  * - `preference_rules`
- * - `glossary_entries` (Phase 2 ready from Day 1)
+ * - `glossary_entries`
  * - `personalization_meta`
  */
 

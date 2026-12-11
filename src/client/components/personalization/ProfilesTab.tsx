@@ -254,8 +254,8 @@ export function ProfilesTab({
                   </p>
                 </div>
 
-                {/* A read-only profile cannot be edited, but it can still be removed: otherwise one
-                    that arrived in an imported backup could never be taken out again. */}
+                {/* A read-only profile cannot be edited but can be deleted, so a profile from an
+                    imported backup can be removed. */}
                 {!readOnly && (!profile.read_only || !profile.is_default) && (
                   <div className="flex shrink-0 items-center gap-1">
                     {!profile.read_only && (

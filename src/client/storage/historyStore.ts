@@ -285,9 +285,9 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
 
   const openDb = () => dbOpener.openDb();
 
-  // Summaries of every stored record, kept in step with this tab's writes, so the history list
-  // does not read every full record (texts, reasoning, Q&A) again after each save. Searching
-  // still reads the records, and a change from another tab drops the cache.
+  // Summaries of every stored record, kept in step with this tab's writes, so refreshing the
+  // history list after a save reads no full records (texts, reasoning, Q&A). Searching reads the
+  // full records, and a change from another tab drops the cache.
   let summaryCache: Map<string, HistorySummaryRecord> | null = null;
   // Bumped by every change, so a scan that overlapped one does not become the cache
   let summaryGeneration = 0;

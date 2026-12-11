@@ -576,7 +576,7 @@ describe("historyStore summary cache (IndexedDB)", () => {
     await store.clear(true);
     expect(await expectInStep()).toEqual([]);
 
-    // Searching still reads the full texts
+    // Searching reads the full texts
     await store.upsertTranslation(translation(`${"x".repeat(300)} needle`));
     const searchReads = stats.fullReads;
     expect((await store.listSummaries({ q: "needle" })).total).toBe(1);

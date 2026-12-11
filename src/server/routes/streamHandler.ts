@@ -206,8 +206,8 @@ export interface StreamHandlerDeps {
   sseHeartbeatIntervalMs: number;
   /**
    * How long one SSE write may wait for the client to read before the client is treated as
-   * gone (<= 0 disables). Without it, a client that keeps the connection open but never reads
-   * holds a concurrency slot forever, because the server waits for the socket to drain.
+   * gone (<= 0 disables). This frees the concurrency slot of a client that keeps the connection
+   * open without reading.
    */
   streamWriteStallMs: number;
   shutdownSignal?: AbortSignal;

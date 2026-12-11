@@ -478,7 +478,7 @@ describe.each([
     expect(await store.listPreferenceRules()).toEqual([]);
   });
 
-  it("supports Phase 2 profiles, glossary entries, cascading delete, and metadata", async () => {
+  it("supports profiles, glossary entries, cascading delete, and metadata", async () => {
     const store = createPersonalizationStore({
       dbName: "test_phase2_foundation",
       idbFactory: factoryBuilder(),
@@ -542,7 +542,7 @@ describe.each([
     expect(await store.getActiveProfileIds()).toEqual([DEFAULT_PROFILE_ID]);
   });
 
-  it("reconciles active_profile_ids on replace import, preserves Phase 2 origins, strips sync, and guards default profile", async () => {
+  it("reconciles active_profile_ids on replace import, preserves origins, strips sync, and guards default profile", async () => {
     const store = createPersonalizationStore({
       dbName: "test_import_security",
       idbFactory: factoryBuilder(),
@@ -569,7 +569,7 @@ describe.each([
           id: "r1",
           profile_id: DEFAULT_PROFILE_ID,
           category: "style",
-          rule: "Preserve Phase 2 origin",
+          rule: "Preserve the auto-suggested origin",
           origin: "qa_auto",
           sync: { remote_id: "remote-leak-1" },
           created_at: "not-a-valid-date",
@@ -601,7 +601,7 @@ describe.each([
     expect(work?.is_default).toBe(false);
     expect(await store.deleteProfile("work")).toBe(true);
 
-    // Phase 2 origin preserved, sync metadata stripped, invalid timestamp replaced
+    // Origin preserved, sync metadata stripped, invalid timestamp replaced
     const rules = await store.listPreferenceRules();
     expect(rules[0]?.origin).toBe("qa_auto");
     expect(rules[0]?.sync).toBeUndefined();

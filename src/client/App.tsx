@@ -679,8 +679,8 @@ export function App() {
         </div>
       </div>
 
-      {/* Modals below are fetched on demand; each boundary keeps a failed chunk fetch
-          from taking down the whole app. */}
+      {/* Modals below are fetched on demand; each boundary limits a failed chunk fetch to
+          its own modal. */}
       {saveModalOpen && translatedText && (
         <ModalErrorBoundary
           onClose={handleCloseSaveModal}

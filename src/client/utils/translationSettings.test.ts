@@ -111,13 +111,13 @@ describe("translationSettings utilities", () => {
     ).toEqual([]);
   });
 
-  it("detects personalization signature changes without falsely flagging legacy snapshots", () => {
+  it("detects personalization signature changes and skips snapshots without a signature", () => {
     const withPref: TranslationSettingsSnapshot = {
       ...BASE_SNAPSHOT,
       personalizationSignature: "style\u001fAvoid katakana",
     };
 
-    // Legacy snapshot without personalizationSignature should not falsely flag
+    // A snapshot without personalizationSignature is not compared on personalization
     expect(getStaleTranslationSettings(BASE_SNAPSHOT, withPref)).toEqual([]);
 
     // Live snapshot detects changes when rules are added, modified, or toggled

@@ -109,9 +109,9 @@ const ENGLISH_DIRECTIVE_CUES: readonly RegExp[] = [
 ];
 
 /**
- * Requests for explanation ("教えてください", "please explain", "can you tell me") are
- * informational, so they are removed before directive matching to avoid treating
- * "敬語の使い方を教えてください" as a lasting preference.
+ * Requests for explanation ("please explain", "can you tell me" and their Japanese
+ * equivalents) are informational. They are removed before directive matching, so a question
+ * such as "please explain how to use honorifics" is not taken as a lasting preference.
  */
 const INFORMATIONAL_REQUEST_RE =
   /(?:教え|説明し|解説し|比較し|確認し)て(?:ください|下さい|ほしい|欲しい|くれ(?:ます|ませ)?ん?か?)|\b(?:(?:please|can you|could you|would you)(?: please)? )?(?:explain|tell me|describe|clarify|compare|show me)\b/g;

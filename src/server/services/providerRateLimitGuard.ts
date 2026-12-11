@@ -2,10 +2,10 @@
  * In-memory per-provider/model cooldown guard for upstream HTTP 429 responses.
  *
  * When an OpenAI-compatible provider rejects a request with `429 Too Many
- * Requests`, the affected provider+model scope is skipped for a short period
- * instead of being hammered on every subsequent request. The cooldown honours
- * the upstream `Retry-After` header when present (bounded by `maxCooldownSeconds`)
- * and otherwise falls back to the provider's configured `rate_limit_cooldown_seconds`.
+ * Requests`, the affected provider+model scope is skipped for a short period.
+ * The cooldown honours the upstream `Retry-After` header when present (bounded
+ * by `maxCooldownSeconds`) and otherwise falls back to the provider's configured
+ * `rate_limit_cooldown_seconds`.
  */
 
 import type { CooldownBlock, CooldownStore } from "../stores/interfaces.ts";

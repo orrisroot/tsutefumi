@@ -117,7 +117,7 @@ export function AppErrorBoundary({ children }: { children: ReactNode }) {
 
 /**
  * Boundary for a modal whose code is fetched on demand. A failed chunk fetch shows a
- * dismissible notice in place of the modal instead of replacing the whole app. Closing
+ * dismissible notice in place of the modal, and the rest of the app keeps working. Closing
  * unmounts the boundary; pass the chunk's `resetAfterError` as `onError` so that
  * reopening the modal fetches again.
  */

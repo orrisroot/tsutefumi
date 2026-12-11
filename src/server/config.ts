@@ -20,8 +20,7 @@ export interface ServerConfig {
   trustedProxyIps: string[];
   /**
    * Peers whose TRUSTED_AUTH_USER_HEADER is believed: TRUSTED_PROXY_IPS when set, otherwise
-   * loopback only. Never the private-network default, so another host on the LAN or container
-   * network cannot sign in as anyone by sending the header itself.
+   * loopback only. Other hosts on the LAN or container network cannot set the identity themselves.
    */
   trustedAuthProxyIps: string[];
   trustedAuthUserHeader: string;

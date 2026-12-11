@@ -105,10 +105,9 @@ function startsElement(xml: string, at: number, name: string): boolean {
 }
 
 /**
- * The `<w:p …>`, `</w:p>` and `<w:t …>…</w:t>` tokens of `xml`, in order, found in linear time.
- * It yields what `/<\/?w:p(?:\s[^>]*)?>|<w:t(?:\s[^>]*)?>[\s\S]*?<\/w:t>/g` would match, but the
- * regex rescans the rest of the part for every `<w:t>` left unclosed, which a crafted .docx can
- * use to freeze the page. Here each `>` and `</w:t>` search starts where the last one ended.
+ * The `<w:p …>`, `</w:p>` and `<w:t …>…</w:t>` tokens of `xml`, in order. Each `>` and `</w:t>`
+ * search starts where the last one ended, so the scan is linear even when a crafted .docx leaves
+ * many `<w:t>` tags unclosed.
  */
 function* scanDocxTokens(xml: string): Generator<{ token: string; start: number }> {
   let pos = 0;
@@ -138,7 +137,7 @@ function* scanDocxTokens(xml: string): Generator<{ token: string; start: number 
     if (nextTextClose !== -1 && nextTextClose <= gt) {
       nextTextClose = xml.indexOf(TEXT_CLOSE_TAG, gt + 1);
     }
-    // Unclosed: like the regex, skip this <w:t> and keep looking for paragraph tags
+    // An unclosed <w:t> is skipped; the scan keeps looking for paragraph tags
     if (nextTextClose === -1) continue;
     const end = nextTextClose + TEXT_CLOSE_TAG.length;
     yield { token: xml.slice(lt, end), start: lt };

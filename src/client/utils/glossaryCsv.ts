@@ -192,8 +192,8 @@ type LangCell = { kind: "absent" } | { kind: "value"; lang: string | null } | { 
 
 /**
  * Resolve an optional language cell case-insensitively to a canonical code, or to null
- * for "any language". Unsupported codes are reported as invalid so the row is skipped
- * and counted, instead of silently falling back to a different (often wider) scope.
+ * for "any language". An unsupported code is reported as invalid: the row is skipped and
+ * counted.
  */
 function resolveLangCell(raw: string | undefined): LangCell {
   if (raw === undefined) return { kind: "absent" };

@@ -86,9 +86,8 @@ export function useTextTranslation({
   const translateAbortRef = useRef<AbortController | null>(null);
   const lastAutoTranslatedSigRef = useRef("");
   const { startPrivateWork } = usePrivateModeTracker(privateMode);
-  // The translation and history change on every streamed frame: read them through refs so
-  // executeTranslation keeps one identity while a response streams (otherwise the auto-translate
-  // debounce restarts on every frame and every handler built on it is recreated).
+  // The translation and history change on every streamed frame. Reading them through refs keeps
+  // executeTranslation, and every handler built on it, stable while a response streams.
   const translatedTextRef = useRef(translatedText);
   translatedTextRef.current = translatedText;
   const currentHistoryRef = useRef(currentHistory);

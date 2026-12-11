@@ -8,10 +8,9 @@ import {
 import { usePrivateModeTracker } from "./usePrivateModeTracker";
 
 /**
- * The Private Mode switch. It is one setting for the whole browser, so it follows changes made in
- * other tabs: a tab left open does not keep saving history after Private Mode was turned on
- * elsewhere. Turning it on also drops the saved progress of document translations, which holds
- * document text.
+ * The Private Mode switch. It is one setting for the whole browser and follows changes made in
+ * other tabs, so turning it on in one tab stops history saving in every open tab. Turning it on
+ * also drops the saved progress of document translations, which holds document text.
  */
 export function usePrivateMode() {
   const [privateMode, setPrivateMode] = useState<boolean>(() => loadPrivateModePreference());

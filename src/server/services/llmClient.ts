@@ -591,8 +591,8 @@ export async function* streamChatCompletion(
           throw upstreamAbort.signal.reason ?? new Error("Upstream stream aborted");
         }
 
-        // The kept remainder never holds a newline, so only the new text needs scanning: searching
-        // the whole buffer again would make a long line sent in small pieces cost O(n^2).
+        // The kept remainder never holds a newline, so only the new text is scanned. A long line
+        // sent in small pieces stays linear.
         const scanFrom = lineBuffer.length;
         lineBuffer += decoder.decode(value, { stream: true });
         if (lineBuffer.length > MAX_SSE_LINE_BUFFER_CHARS) {

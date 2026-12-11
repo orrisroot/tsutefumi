@@ -178,14 +178,6 @@ function loadFromJsonString(
 }
 
 /**
- * Synchronously load configured backend providers (used at startup and in unit tests).
- *
- * Priority:
- * 1. options.providers (direct array, useful for programmatic config / tests)
- * 2. options.providersJson (cached JSON string from LLM_PROVIDERS_JSON)
- * 3. options.providersFile (JSON file path, hot-reloaded on mtime/size/inode change)
- */
-/**
  * The configured providers: `providers` (tests), else LLM_PROVIDERS_JSON, else the providers
  * file, which is re-read only when its mtime, size or inode changes. Never blocks the event loop.
  */

@@ -443,7 +443,7 @@ export function selectExistingGlossaryForExtraction(
       (entry.do_not_translate || Boolean(entry.target_term.trim())) &&
       (!profileSet || profileSet.has(entry.profile_id)),
   );
-  // Match each entry once (not inside the comparator, which would rescan the text per comparison).
+  // Each entry is matched once, before sorting.
   const index = sourceText.trim() ? buildGlossaryTextIndex(sourceText) : null;
   const inSource = new Map<GlossaryEntryRecord, boolean>(
     index

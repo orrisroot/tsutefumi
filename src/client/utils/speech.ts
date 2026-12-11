@@ -44,7 +44,7 @@ export function resolveSpeechLang(langCode: string, text: string, fallbackLocale
 /**
  * Pick the best on-device browser voice matching a BCP 47 language tag.
  *
- * Remote voices (`localService: false`, e.g. Chrome's "Google 日本語") send the
+ * Remote voices (`localService: false`, e.g. Chrome's "Google US English") send the
  * spoken text to an online speech service, so they are never chosen: TsuteFumi
  * only sends text to the LLM provider the user picked. Returns null when no
  * on-device voice fits; callers must then not speak, because the browser's

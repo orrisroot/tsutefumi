@@ -338,13 +338,14 @@ describe("personalizationPrompt utilities", () => {
       enabled: true,
     });
 
-    // Higher-priority "Tenant -> 組織" wins collision; TsuteFumi matched; unmatched/wrong-lang/disabled excluded
+    // The higher-priority "Tenant" entry wins the collision; TsuteFumi matches; unmatched,
+    // wrong-language and disabled entries are excluded
     expect(matched).toEqual([
       { source_term: "Tenant", target_term: "組織" },
       { source_term: "TsuteFumi", do_not_translate: true },
     ]);
 
-    // Signature changes when glossary matches change while preserving backwards compatibility when empty
+    // The signature is empty without rules or glossary matches, and changes with the matches
     const sigNoGloss = buildPersonalizationSignature([]);
     const sigWithGloss = buildPersonalizationSignature([], matched);
     expect(sigNoGloss).toBe("");

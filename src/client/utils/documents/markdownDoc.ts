@@ -13,8 +13,8 @@ interface MarkdownBlock {
 const HEADING_RE = /^\s{0,3}#{1,6}\s+\S/;
 const FENCE_OPEN_RE = /^(\s{0,3})(`{3,}|~{3,})/;
 /**
- * How many "\n" a string starts or ends with. A loop rather than `/\n+$/`, which retries from
- * every newline in a long run that does not reach the end and so takes quadratic time.
+ * How many "\n" a string starts or ends with, counted in one pass so long runs of newlines stay
+ * linear.
  */
 function countEdgeNewlines(text: string, edge: "start" | "end"): number {
   let count = 0;
