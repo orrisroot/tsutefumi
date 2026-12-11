@@ -29,10 +29,8 @@ import type {
 } from "../types";
 import type { StatusNotice } from "../utils/personalizationUi";
 import { type GlossaryEntryPrefill, GlossaryTab } from "./personalization/GlossaryTab";
-import {
-  type PreferenceRulePrefill,
-  PreferenceRulesTab,
-} from "./personalization/PreferenceRulesTab";
+import type { PreferenceRulePrefill } from "./personalization/PreferenceRuleForm";
+import { PreferenceRulesTab } from "./personalization/PreferenceRulesTab";
 import { ProfilesTab } from "./personalization/ProfilesTab";
 import { MODAL_BODY_CLASS, ModalFooter, ModalFrame, ModalHeader } from "./ui/Modal";
 import { LabeledSwitch } from "./ui/Switch";

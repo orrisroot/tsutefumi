@@ -4,7 +4,7 @@ import type {
   PersonalizationModalTab,
 } from "../components/PersonalizationModal";
 import type { GlossaryEntryPrefill } from "../components/personalization/GlossaryTab";
-import type { PreferenceRulePrefill } from "../components/personalization/PreferenceRulesTab";
+import type { PreferenceRulePrefill } from "../components/personalization/PreferenceRuleForm";
 
 export interface OpenPersonalizationOptions {
   tab?: PersonalizationModalTab;

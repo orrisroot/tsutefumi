@@ -1,33 +1,14 @@
-import {
-  AlertCircle,
-  Check,
-  Loader2,
-  Merge,
-  Pencil,
-  Plus,
-  RotateCcw,
-  Square,
-  Trash2,
-  X,
-} from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
-import {
-  DEFAULT_PROFILE_ID,
-  MAX_USER_PREFERENCE_RULE_CHARS,
-  PREFERENCE_RULE_CATEGORIES,
-} from "../../../shared/constants.ts";
+import { Loader2, Merge, Pencil, Plus, Trash2 } from "lucide-react";
+import { useId, useRef, useState } from "react";
+import { PREFERENCE_RULE_CATEGORIES } from "../../../shared/constants.ts";
 import type { PreferenceRuleActions } from "../../hooks/usePersonalization";
 import type { ConsolidationController } from "../../hooks/useRuleConsolidation";
-import { interpolate, useI18n } from "../../i18n";
+import { useI18n } from "../../i18n";
 import type {
-  ConsolidatedRuleGroup,
   LanguageOption,
   PreferenceRuleCategory,
   PreferenceRuleRecord,
-  RuleApplyTarget,
-  RuleOrigin,
   RuleProfileRecord,
-  RuleProvenance,
   TonePreset,
 } from "../../types";
 import {
@@ -35,52 +16,18 @@ import {
   getPreferenceCategoryLabel,
   getPreferenceOriginLabel,
   getSpecificLanguages,
-  resolveAppliesToForCategoryChange,
   type StatusNotice,
-  toggleRuleApplyTarget,
 } from "../../utils/personalizationUi";
-import { ThinkingDisclosure } from "../ThinkingDisclosure";
 import { Switch } from "../ui/Switch";
+import { badgeClass, buttonClass, chipClass, iconButtonClass, listItemClass } from "../ui/styles";
 import {
-  AI_PANEL_CLASS,
-  badgeClass,
-  buttonClass,
-  CHECKBOX_CLASS,
-  chipClass,
-  DANGER_BOX_CLASS,
-  FIELD_LABEL_CLASS,
-  FORM_PANEL_CLASS,
-  fieldClass,
-  iconButtonClass,
-  listItemClass,
-} from "../ui/styles";
-
-interface RuleFormState {
-  id?: string;
-  profile_id: string;
-  rule: string;
-  category: PreferenceRuleCategory;
-  applies_to: RuleApplyTarget[];
-  source_lang: string;
-  target_lang: string;
-  tones: string[];
-  origin?: RuleOrigin;
-  provenance?: RuleProvenance | null;
-}
-
-interface EditableConsolidationGroup extends ConsolidatedRuleGroup {
-  _key: string;
-  selected: boolean;
-}
-
-export interface PreferenceRulePrefill {
-  rule?: string;
-  category?: PreferenceRuleCategory;
-  sourceLang?: string | null;
-  targetLang?: string | null;
-  origin?: RuleOrigin;
-  provenance?: RuleProvenance | null;
-}
+  makeEmptyForm,
+  PreferenceRuleForm,
+  type PreferenceRulePrefill,
+  type RuleFormState,
+  ruleToForm,
+} from "./PreferenceRuleForm";
+import { RuleConsolidationPanel } from "./RuleConsolidationPanel";
 
 export interface PreferenceRulesTabProps {
   rules: readonly PreferenceRuleRecord[];
@@ -99,45 +46,6 @@ export interface PreferenceRulesTabProps {
   actions: PreferenceRuleActions;
   consolidation: ConsolidationController;
   onStatusNotice: (notice: StatusNotice) => void;
-}
-
-function makeEmptyForm(
-  defaultTargetLang: string,
-  profileId: string,
-  prefill?: PreferenceRulePrefill | null,
-): RuleFormState {
-  const category = prefill?.category ?? "style";
-  return {
-    profile_id: profileId,
-    rule: prefill?.rule ?? "",
-    category,
-    applies_to: category === "qa" ? ["qa"] : ["translate", "qa"],
-    source_lang: prefill?.sourceLang ?? "",
-    target_lang:
-      prefill?.targetLang !== undefined
-        ? (prefill.targetLang ?? "")
-        : defaultTargetLang && defaultTargetLang !== "auto"
-          ? defaultTargetLang
-          : "",
-    tones: [],
-    origin: prefill?.origin ?? "manual",
-    provenance: prefill?.provenance ?? null,
-  };
-}
-
-function toEditableGroups(groups: readonly ConsolidatedRuleGroup[]): EditableConsolidationGroup[] {
-  return groups.map((group, idx) => ({
-    ...group,
-    source_rule_ids: [...group.source_rule_ids],
-    applies_to: [...group.applies_to],
-    scope: {
-      source_lang: group.scope.source_lang,
-      target_lang: group.scope.target_lang,
-      tones: [...group.scope.tones],
-    },
-    _key: `${idx}-${group.source_rule_ids.join(",")}`,
-    selected: true,
-  }));
 }
 
 export function PreferenceRulesTab({
@@ -164,48 +72,28 @@ export function PreferenceRulesTab({
     remove: onDeleteRule,
     clear: onClearRules,
   } = actions;
-  const {
-    isRunning: isConsolidating,
-    reasoning: consolidateReasoning,
-    groups: consolidateGroups,
-    error: consolidateError,
-    completed: consolidateCompleted,
-    run: onRunConsolidation,
-    stop: onStopConsolidation,
-    clear: onClearConsolidation,
-    apply: onApplyConsolidation,
-  } = consolidation;
+  const { isRunning: isConsolidating, run: onRunConsolidation } = consolidation;
   const ruleIdPrefix = useId();
-  const ruleInputRef = useRef<HTMLInputElement | null>(null);
-  const { messages, formatNumber } = useI18n();
+  const { messages } = useI18n();
   const p = messages.personalization;
-  const w = messages.workspace;
 
   const [categoryFilter, setCategoryFilter] = useState<"all" | PreferenceRuleCategory>("all");
-  const [formOpen, setFormOpen] = useState(
-    (initialOpenAddForm || Boolean(initialPrefill)) && !readOnly,
+  // The rule being added or edited; `key` restarts the form each time it opens.
+  const formKeyRef = useRef(0);
+  const [editing, setEditing] = useState<{ key: number; initial: RuleFormState } | null>(() =>
+    (initialOpenAddForm || initialPrefill) && !readOnly
+      ? {
+          key: 0,
+          initial: makeEmptyForm(defaultTargetLang, defaultWritableProfileId, initialPrefill),
+        }
+      : null,
   );
-  const [form, setForm] = useState<RuleFormState>(() =>
-    makeEmptyForm(defaultTargetLang, defaultWritableProfileId, initialPrefill),
-  );
-  const [formError, setFormError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const openForm = (initial: RuleFormState) => {
+    formKeyRef.current += 1;
+    setEditing({ key: formKeyRef.current, initial });
+  };
+  const closeForm = () => setEditing(null);
   const [confirmingClear, setConfirmingClear] = useState(false);
-
-  const [groupDrafts, setGroupDrafts] = useState<EditableConsolidationGroup[]>(() =>
-    toEditableGroups(consolidateGroups),
-  );
-  const [applyingMerge, setApplyingMerge] = useState(false);
-
-  useEffect(() => {
-    setGroupDrafts(toEditableGroups(consolidateGroups));
-  }, [consolidateGroups]);
-
-  useEffect(() => {
-    if (formOpen && !readOnly) {
-      ruleInputRef.current?.focus();
-    }
-  }, [formOpen, readOnly]);
 
   const specificLanguages = getSpecificLanguages(languages);
   const writableProfiles = profiles.filter((prof) => !prof.read_only);
@@ -234,83 +122,11 @@ export function PreferenceRulesTab({
   ).length;
   const rulesById = new Map(rules.map((r) => [r.id, r]));
 
-  const openAddForm = () => {
-    setForm(makeEmptyForm(defaultTargetLang, consolidateTargetProfileId));
-    setFormError(null);
-    setFormOpen(true);
-  };
+  const openAddForm = () => openForm(makeEmptyForm(defaultTargetLang, consolidateTargetProfileId));
 
   const openEditForm = (rule: PreferenceRuleRecord) => {
     if (profileById.get(rule.profile_id)?.read_only) return;
-    setForm({
-      id: rule.id,
-      profile_id: rule.profile_id,
-      rule: rule.rule,
-      category: rule.category,
-      applies_to: [...rule.applies_to],
-      source_lang: rule.scope.source_lang ?? "",
-      target_lang: rule.scope.target_lang ?? "",
-      tones: [...rule.scope.tones],
-      origin: rule.origin,
-      provenance: rule.provenance,
-    });
-    setFormError(null);
-    setFormOpen(true);
-  };
-
-  const toggleFormApplyTarget = (target: RuleApplyTarget) => {
-    setForm((prev) => ({
-      ...prev,
-      applies_to: toggleRuleApplyTarget(prev.applies_to, target),
-    }));
-  };
-
-  const toggleFormTone = (toneId: string) => {
-    setForm((prev) => {
-      const has = prev.tones.includes(toneId);
-      return {
-        ...prev,
-        tones: has ? prev.tones.filter((t) => t !== toneId) : [...prev.tones, toneId],
-      };
-    });
-  };
-
-  const handleSubmitForm = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (submitting) return;
-    const trimmed = form.rule.trim();
-    if (!trimmed) return;
-
-    setSubmitting(true);
-    setFormError(null);
-    try {
-      const payload = {
-        profile_id: form.profile_id || DEFAULT_PROFILE_ID,
-        rule: trimmed,
-        category: form.category,
-        applies_to: form.applies_to,
-        scope: {
-          source_lang: form.source_lang || null,
-          target_lang: form.target_lang || null,
-          tones: form.tones,
-        },
-      };
-      if (form.id) {
-        await onUpdateRule({ id: form.id, ...payload });
-      } else {
-        await onAddRule({
-          ...payload,
-          origin: form.origin ?? "manual",
-          ...(form.provenance ? { provenance: form.provenance } : {}),
-        });
-      }
-      setFormOpen(false);
-      setForm(makeEmptyForm(defaultTargetLang, consolidateTargetProfileId));
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : p.saveErrorFallback);
-    } finally {
-      setSubmitting(false);
-    }
+    openForm(ruleToForm(rule));
   };
 
   const handleToggleRule = async (id: string, nextEnabled: boolean) => {
@@ -327,10 +143,7 @@ export function PreferenceRulesTab({
   const handleDeleteRule = async (id: string) => {
     try {
       await onDeleteRule(id);
-      if (formOpen && form.id === id) {
-        setFormOpen(false);
-        setForm(makeEmptyForm(defaultTargetLang, consolidateTargetProfileId));
-      }
+      if (editing?.initial.id === id) closeForm();
     } catch (err) {
       onStatusNotice({
         kind: "error",
@@ -348,8 +161,7 @@ export function PreferenceRulesTab({
             ? activeProfileIds
             : [selectedProfileFilter];
       await onClearRules(clearProfileIds);
-      setFormOpen(false);
-      setForm(makeEmptyForm(defaultTargetLang, consolidateTargetProfileId));
+      closeForm();
     } catch (err) {
       onStatusNotice({
         kind: "error",
@@ -359,50 +171,6 @@ export function PreferenceRulesTab({
       setConfirmingClear(false);
     }
   };
-
-  const selectedGroups = groupDrafts.filter((g) => g.selected && g.merged_rule.trim().length > 0);
-
-  const handleApplySelectedGroups = async () => {
-    if (applyingMerge || selectedGroups.length === 0) return;
-    setApplyingMerge(true);
-    try {
-      const result = await onApplyConsolidation(
-        selectedGroups.map((g) => ({
-          source_rule_ids: g.source_rule_ids,
-          merged_rule: g.merged_rule.trim().slice(0, MAX_USER_PREFERENCE_RULE_CHARS),
-          category: g.category,
-          reason: g.reason,
-        })),
-      );
-      if (result.skippedGroups > 0) {
-        onStatusNotice({
-          kind: "error",
-          text: interpolate(p.consolidateSkippedNotice, {
-            skipped: result.skippedGroups,
-            created: result.created.length,
-          }),
-        });
-      } else if (result.created.length > 0) {
-        onStatusNotice({
-          kind: "ok",
-          text: interpolate(p.consolidateAppliedNotice, {
-            removed: result.removedIds.length,
-            created: result.created.length,
-          }),
-        });
-      }
-    } catch (err) {
-      onStatusNotice({
-        kind: "error",
-        text: err instanceof Error ? err.message : p.saveErrorFallback,
-      });
-    } finally {
-      setApplyingMerge(false);
-    }
-  };
-
-  const showConsolidationPanel =
-    isConsolidating || Boolean(consolidateError) || consolidateCompleted;
 
   return (
     <div className="space-y-3">
@@ -453,7 +221,7 @@ export function PreferenceRulesTab({
               </button>
             )}
 
-            {!formOpen && (
+            {!editing && (
               <button type="button" onClick={openAddForm} className={buttonClass("primary", "md")}>
                 <Plus className="h-3.5 w-3.5" />
                 <span>{p.addRuleButton}</span>
@@ -463,389 +231,27 @@ export function PreferenceRulesTab({
         )}
       </div>
 
-      {/* AI Rule Consolidation Panel */}
-      {showConsolidationPanel && !readOnly && (
-        <section aria-label={p.consolidatePanelTitle} className={AI_PANEL_CLASS}>
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                {p.consolidatePanelTitle}
-              </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {p.consolidatePanelSubtitle}
-              </p>
-            </div>
-            {isConsolidating ? (
-              <button
-                type="button"
-                onClick={onStopConsolidation}
-                className={buttonClass("danger", "sm")}
-              >
-                <Square className="h-3 w-3 fill-current" />
-                <span>{p.extractStop}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onClearConsolidation}
-                aria-label={p.dismissNoticeAria}
-                className={iconButtonClass("ghost", "sm")}
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-
-          {isConsolidating && (
-            <div className="mt-2.5 space-y-2">
-              {consolidateReasoning && (
-                <ThinkingDisclosure reasoning={consolidateReasoning} isThinking compact />
-              )}
-              <div className="flex items-center gap-2 text-xs text-teal-800 dark:text-teal-200">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-teal-600 dark:text-teal-400" />
-                <span>{p.consolidatingStatus}</span>
-              </div>
-            </div>
-          )}
-
-          {!isConsolidating && consolidateError && (
-            <div role="alert" className={`${DANGER_BOX_CLASS} mt-2.5`}>
-              <span className="flex min-w-0 items-center gap-1.5">
-                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                <span>{consolidateError}</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => onRunConsolidation(consolidateTargetProfileId)}
-                className={buttonClass("secondary", "sm")}
-              >
-                <RotateCcw className="h-3 w-3" />
-                <span>{p.extractRetry}</span>
-              </button>
-            </div>
-          )}
-
-          {!isConsolidating &&
-            !consolidateError &&
-            consolidateCompleted &&
-            groupDrafts.length === 0 && (
-              <div className="mt-2.5 space-y-2">
-                {consolidateReasoning && (
-                  <ThinkingDisclosure reasoning={consolidateReasoning} compact />
-                )}
-                <p className="rounded-lg border border-slate-200/80 bg-white/80 px-3 py-2 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-300">
-                  {p.consolidateEmptyTitle}
-                </p>
-              </div>
-            )}
-
-          {!isConsolidating &&
-            !consolidateError &&
-            consolidateCompleted &&
-            groupDrafts.length > 0 && (
-              <div className="mt-2.5 space-y-2.5">
-                {consolidateReasoning && (
-                  <ThinkingDisclosure reasoning={consolidateReasoning} compact />
-                )}
-                <div className="space-y-2">
-                  {groupDrafts.map((group, idx) => (
-                    <div key={group._key} className={listItemClass(group.selected)}>
-                      <div className="flex items-start gap-2">
-                        <input
-                          type="checkbox"
-                          checked={group.selected}
-                          aria-label={p.consolidateSelectGroupAria}
-                          onChange={(e) =>
-                            setGroupDrafts((prev) =>
-                              prev.map((item, i) =>
-                                i === idx ? { ...item, selected: e.target.checked } : item,
-                              ),
-                            )
-                          }
-                          className={`${CHECKBOX_CLASS} mt-1`}
-                        />
-                        <div className="min-w-0 flex-1 space-y-2">
-                          <div className="space-y-1">
-                            <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                              {interpolate(p.consolidateSourceRulesLabel, {
-                                count: group.source_rule_ids.length,
-                              })}
-                            </span>
-                            <ul className="space-y-0.5 pl-2">
-                              {group.source_rule_ids.map((sourceId) => {
-                                const orig = rulesById.get(sourceId);
-                                return (
-                                  <li
-                                    key={sourceId}
-                                    className="text-[11px] text-slate-500 line-through dark:text-slate-400"
-                                  >
-                                    {orig ? orig.rule : sourceId}
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          </div>
-
-                          <div className="space-y-1">
-                            <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                              {p.consolidateMergedRuleLabel}
-                            </span>
-                            <input
-                              type="text"
-                              value={group.merged_rule}
-                              maxLength={MAX_USER_PREFERENCE_RULE_CHARS}
-                              aria-label={p.consolidateMergedRuleLabel}
-                              onChange={(e) =>
-                                setGroupDrafts((prev) =>
-                                  prev.map((item, i) =>
-                                    i === idx
-                                      ? {
-                                          ...item,
-                                          merged_rule: e.target.value.slice(
-                                            0,
-                                            MAX_USER_PREFERENCE_RULE_CHARS,
-                                          ),
-                                        }
-                                      : item,
-                                  ),
-                                )
-                              }
-                              className={`${fieldClass("md")} w-full`}
-                            />
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                            <span className={badgeClass("emerald")}>
-                              {getPreferenceCategoryLabel(group.category, p)}
-                            </span>
-                            <span className={badgeClass("neutral")}>
-                              {formatRuleScopeBadge(group.scope, specificLanguages, p)}
-                            </span>
-                          </div>
-
-                          {group.reason && (
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                              {group.reason}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={onClearConsolidation}
-                    className={buttonClass("secondary", "md")}
-                  >
-                    {p.cancelButton}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={applyingMerge || selectedGroups.length === 0}
-                    onClick={() => void handleApplySelectedGroups()}
-                    className={buttonClass("primary", "md")}
-                  >
-                    {applyingMerge ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Check className="h-3.5 w-3.5" />
-                    )}
-                    <span>
-                      {interpolate(p.consolidateApplySelected, { count: selectedGroups.length })}
-                    </span>
-                  </button>
-                </div>
-              </div>
-            )}
-        </section>
+      {!readOnly && (
+        <RuleConsolidationPanel
+          consolidation={consolidation}
+          targetProfileId={consolidateTargetProfileId}
+          rulesById={rulesById}
+          specificLanguages={specificLanguages}
+          onStatusNotice={onStatusNotice}
+        />
       )}
 
-      {/* Add / Edit Rule Form */}
-      {formOpen && !readOnly && (
-        <form onSubmit={(e) => void handleSubmitForm(e)} className={FORM_PANEL_CLASS}>
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-              {form.id ? p.editRuleTitle : p.newRuleTitle}
-            </h3>
-            <span className="text-[11px] text-slate-400 tabular-nums">
-              {interpolate(w.charCountRatio, {
-                current: formatNumber(form.rule.length),
-                max: formatNumber(MAX_USER_PREFERENCE_RULE_CHARS),
-              })}
-            </span>
-          </div>
-
-          <input
-            ref={ruleInputRef}
-            type="text"
-            required
-            maxLength={MAX_USER_PREFERENCE_RULE_CHARS}
-            value={form.rule}
-            onChange={(e) =>
-              setForm((prev) => ({
-                ...prev,
-                rule: e.target.value.slice(0, MAX_USER_PREFERENCE_RULE_CHARS),
-              }))
-            }
-            placeholder={p.ruleInputPlaceholder}
-            aria-label={p.ruleInputLabel}
-            className={`${fieldClass("md")} w-full`}
-          />
-
-          <div
-            className={`grid grid-cols-1 gap-2.5 ${
-              writableProfiles.length > 1 ? "sm:grid-cols-4" : "sm:grid-cols-3"
-            }`}
-          >
-            {writableProfiles.length > 1 && (
-              <label className={FIELD_LABEL_CLASS}>
-                <span>{p.profileLabel}</span>
-                <select
-                  value={form.profile_id}
-                  onChange={(e) => setForm((prev) => ({ ...prev, profile_id: e.target.value }))}
-                  className={`${fieldClass("md")} w-full`}
-                >
-                  {writableProfiles.map((prof) => (
-                    <option key={prof.id} value={prof.id}>
-                      {prof.is_default ? p.defaultProfileName : prof.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-
-            <label className={FIELD_LABEL_CLASS}>
-              <span>{p.categoryLabel}</span>
-              <select
-                value={form.category}
-                onChange={(e) => {
-                  const nextCat = e.target.value as PreferenceRuleCategory;
-                  setForm((prev) => ({
-                    ...prev,
-                    category: nextCat,
-                    applies_to: resolveAppliesToForCategoryChange(
-                      prev.category,
-                      nextCat,
-                      prev.applies_to,
-                    ),
-                  }));
-                }}
-                className={`${fieldClass("md")} w-full`}
-              >
-                {PREFERENCE_RULE_CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {getPreferenceCategoryLabel(cat, p)}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className={FIELD_LABEL_CLASS}>
-              <span>{p.scopeSourceLabel}</span>
-              <select
-                value={form.source_lang}
-                onChange={(e) => setForm((prev) => ({ ...prev, source_lang: e.target.value }))}
-                className={`${fieldClass("md")} w-full`}
-              >
-                <option value="">{p.scopeAnyLang}</option>
-                {specificLanguages.map((lang) => (
-                  <option key={lang.code} value={lang.code}>
-                    {lang.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className={FIELD_LABEL_CLASS}>
-              <span>{p.scopeTargetLabel}</span>
-              <select
-                value={form.target_lang}
-                onChange={(e) => setForm((prev) => ({ ...prev, target_lang: e.target.value }))}
-                className={`${fieldClass("md")} w-full`}
-              >
-                <option value="">{p.scopeAnyLang}</option>
-                {specificLanguages.map((lang) => (
-                  <option key={lang.code} value={lang.code}>
-                    {lang.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span className="font-medium text-slate-600 dark:text-slate-300">
-                {p.appliesToLabel}:
-              </span>
-              <button
-                type="button"
-                aria-pressed={form.applies_to.includes("translate")}
-                onClick={() => toggleFormApplyTarget("translate")}
-                className={chipClass(form.applies_to.includes("translate"))}
-              >
-                {p.applyTranslate}
-              </button>
-              <button
-                type="button"
-                aria-pressed={form.applies_to.includes("qa")}
-                onClick={() => toggleFormApplyTarget("qa")}
-                className={chipClass(form.applies_to.includes("qa"))}
-              >
-                {p.applyQa}
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1 text-[11px]">
-              <span className="font-medium text-slate-500 dark:text-slate-400">
-                {p.scopeTonesLabel}:
-              </span>
-              {tones.map((tone) => {
-                const selected = form.tones.includes(tone.id);
-                return (
-                  <button
-                    key={tone.id}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => toggleFormTone(tone.id)}
-                    className={chipClass(selected)}
-                  >
-                    {tone.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {formError && (
-            <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
-              {formError}
-            </p>
-          )}
-
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setFormOpen(false);
-                setFormError(null);
-              }}
-              className={buttonClass("secondary", "md")}
-            >
-              {p.cancelButton}
-            </button>
-            <button
-              type="submit"
-              disabled={!form.rule.trim() || submitting}
-              className={buttonClass("primary", "md")}
-            >
-              {p.saveButton}
-            </button>
-          </div>
-        </form>
+      {editing && !readOnly && (
+        <PreferenceRuleForm
+          key={editing.key}
+          initial={editing.initial}
+          writableProfiles={writableProfiles}
+          specificLanguages={specificLanguages}
+          tones={tones}
+          onAdd={onAddRule}
+          onUpdate={onUpdateRule}
+          onClose={closeForm}
+        />
       )}
 
       {/* Rules List */}
