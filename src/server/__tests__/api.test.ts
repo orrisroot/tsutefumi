@@ -1166,6 +1166,85 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     ]);
   });
 
+  it("rejects upstream streams that end without [DONE] or a finish_reason", async () => {
+    const encoder = new TextEncoder();
+    const fetchWith = (chunks: string[]): typeof fetch =>
+      vi.fn(async () => {
+        const stream = new ReadableStream({
+          start(controller) {
+            for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      });
+    const collect = async (chunks: string[]) => {
+      const events: StreamEvent[] = [];
+      for await (const evt of streamChatCompletion(
+        {
+          baseUrl: "http://127.0.0.1:1234/v1",
+          model: "qwen3",
+          messages: [{ role: "user", content: "Hi" }],
+        },
+        fetchWith(chunks),
+      )) {
+        events.push(evt);
+      }
+      return events;
+    };
+
+    // Cut off mid-answer (upstream crash, proxy idle timeout)
+    await expect(collect(['data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n'])).rejects.toThrow(
+      /ended before it was complete/,
+    );
+
+    // A finish_reason without [DONE] is a complete answer
+    expect(
+      await collect(['data: {"choices":[{"delta":{"content":"Hi"},"finish_reason":"stop"}]}\n\n']),
+    ).toEqual([
+      { kind: "content", text: "Hi" },
+      { kind: "finish", finishReason: "stop" },
+    ]);
+  });
+
+  it("ends open streams with an error event when the server shuts down", async () => {
+    const shutdown = new AbortController();
+    const mockStream = vi.fn(async function* (
+      params: StreamChatCompletionParams,
+    ): AsyncGenerator<StreamEvent> {
+      yield { kind: "content", text: "Partial" };
+      await new Promise<void>((resolve) => {
+        params.signal?.addEventListener("abort", () => resolve(), { once: true });
+      });
+    });
+    const app = createApp({
+      registry: {
+        providers: [
+          { id: "local", name: "Local", base_url: "http://127.0.0.1:1234/v1", models: ["model-a"] },
+        ],
+      },
+      streamChatCompletion: mockStream,
+      shutdownSignal: shutdown.signal,
+    });
+
+    const res = await app.request("/api/translate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider_id: "local", source_text: "Hello", target_lang: "ja" }),
+    });
+    expect(res.status).toBe(200);
+    setTimeout(() => shutdown.abort(), 20);
+    const raw = await res.text();
+
+    expect(raw).toContain('"type":"content"');
+    expect(raw).toContain('"type":"error"');
+    expect(raw).toContain("server is shutting down");
+    expect(raw).not.toContain('"type":"done"');
+  });
+
   it("applies provider qa_max_tokens override and max_tokens fallback for Q&A", async () => {
     const mockStream = vi.fn(async function* (
       _params: StreamChatCompletionParams,

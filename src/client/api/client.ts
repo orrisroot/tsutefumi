@@ -102,7 +102,10 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 120_000;
 
-async function streamPost<TEvent>(
+/** Every server stream ends with one of these; without one, the response was cut off. */
+const TERMINAL_STREAM_EVENT_TYPES: ReadonlySet<string> = new Set(["done", "error"]);
+
+async function streamPost<TEvent extends { type: string }>(
   path: string,
   body: unknown,
   onEvent: (event: TEvent) => void,
@@ -168,6 +171,11 @@ async function streamPost<TEvent>(
     activeReader = reader;
     const decoder = new TextDecoder("utf-8");
     const parser = new SseBufferParser<TEvent>();
+    let terminated = false;
+    const deliver = (evt: TEvent) => {
+      if (TERMINAL_STREAM_EVENT_TYPES.has(evt.type)) terminated = true;
+      onEvent(evt);
+    };
 
     try {
       while (true) {
@@ -180,7 +188,7 @@ async function streamPost<TEvent>(
         const chunk = decoder.decode(value, { stream: true });
         for (const evt of parser.feed(chunk)) {
           if (signal?.aborted) return;
-          onEvent(evt);
+          deliver(evt);
         }
       }
       if (signal?.aborted) return;
@@ -188,12 +196,17 @@ async function streamPost<TEvent>(
       if (tail) {
         for (const evt of parser.feed(tail)) {
           if (signal?.aborted) return;
-          onEvent(evt);
+          deliver(evt);
         }
       }
       for (const evt of parser.flush()) {
         if (signal?.aborted) return;
-        onEvent(evt);
+        deliver(evt);
+      }
+      if (!terminated) {
+        // Server stopped, a proxy timed out, or the connection dropped mid-answer:
+        // never let callers treat the partial text as a finished result.
+        throw new ApiError("The response ended before it was complete. Please try again.", 502);
       }
     } finally {
       activeReader = null;

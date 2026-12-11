@@ -156,6 +156,44 @@ describe("createRafBatcher", () => {
   });
 });
 
+const DONE_EVENT = `data: ${JSON.stringify({
+  type: "done",
+  result: {
+    provider_id: "local-lm",
+    provider_name: "Local",
+    model_name: "Test",
+    translated_text: "こんにちは",
+    reasoning_text: "",
+  },
+})}\n\n`;
+
+const TRANSLATE_PAYLOAD = {
+  provider_id: "local-lm",
+  model: "m_test",
+  source_text: "Hello",
+  source_lang: "en",
+  target_lang: "ja",
+  tone: "standard",
+  custom_instruction: "",
+  previous_translation: "",
+};
+
+function mockSseFetch(chunks: string[]): typeof fetch {
+  const encoder = new TextEncoder();
+  return vi.fn(async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+        controller.close();
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream" },
+    });
+  }) as typeof fetch;
+}
+
 describe("api streaming idle timeout", () => {
   const originalFetch = globalThis.fetch;
 
@@ -211,6 +249,7 @@ describe("api streaming idle timeout", () => {
           setTimeout(() => controller.enqueue(encoder.encode(": keepalive\n\n")), 50);
           setTimeout(() => {
             controller.enqueue(encoder.encode('data: {"type":"content","delta":"こんにちは"}\n\n'));
+            controller.enqueue(encoder.encode(DONE_EVENT));
             controller.close();
           }, 75);
         },
@@ -242,5 +281,36 @@ describe("api streaming idle timeout", () => {
     );
 
     expect(events).toEqual(["こんにちは"]);
+  });
+
+  it("rejects a stream that closes without a done or error event as cut off", async () => {
+    globalThis.fetch = mockSseFetch(['data: {"type":"content","delta":"途中"}\n\n']);
+    const types: string[] = [];
+
+    await expect(
+      api.streamTranslate(TRANSLATE_PAYLOAD, (evt) => types.push(evt.type)),
+    ).rejects.toSatisfy((err: unknown) => {
+      expect(err).toBeInstanceOf(ApiError);
+      expect((err as ApiError).status).toBe(502);
+      expect((err as ApiError).message).toContain("ended before it was complete");
+      return true;
+    });
+    // The partial content is still delivered; the caller learns it is incomplete.
+    expect(types).toEqual(["content"]);
+  });
+
+  it("accepts streams that end with a done or error event", async () => {
+    globalThis.fetch = mockSseFetch(['data: {"type":"content","delta":"こん"}\n\n', DONE_EVENT]);
+    const types: string[] = [];
+    await api.streamTranslate(TRANSLATE_PAYLOAD, (evt) => types.push(evt.type));
+    expect(types).toEqual(["content", "done"]);
+
+    // The final event may arrive without a trailing blank line before the body closes
+    globalThis.fetch = mockSseFetch(['data: {"type":"error","message":"Upstream failed"}']);
+    const messages: string[] = [];
+    await api.streamTranslate(TRANSLATE_PAYLOAD, (evt) => {
+      if (evt.type === "error") messages.push(evt.message);
+    });
+    expect(messages).toEqual(["Upstream failed"]);
   });
 });

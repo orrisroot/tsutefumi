@@ -81,6 +81,10 @@ export interface StreamEndpointSpec<TData, TEvent extends AnyStreamEvent> {
   }) => TEvent;
 }
 
+/** Sent to streams still open when the server stops, so clients do not keep a cut-off answer. */
+const SERVER_SHUTDOWN_MESSAGE =
+  "The server is shutting down, so the response was cut off. Please try again shortly.";
+
 const EMPTY_RESPONSE_MESSAGES: Record<
   EmptyResponseKind,
   {
@@ -368,7 +372,9 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
           heartbeatTimer.unref?.();
         };
 
+        let shutdownRequested = false;
         const onServerShutdown = () => {
+          shutdownRequested = true;
           clearHeartbeat();
           abortController.abort(new Error("Server shutting down"));
         };
@@ -427,6 +433,15 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
           });
         };
 
+        // Every stream ends with a done or error event, so clients never mistake a cut-off
+        // response for a finished one. A client that went away gets nothing.
+        const finishAborted = async () => {
+          recordAborted();
+          if (shutdownRequested && !stream.aborted) {
+            await sendEvent({ type: "error", message: SERVER_SHUTDOWN_MESSAGE }).catch(() => {});
+          }
+        };
+
         const contentParts: string[] = [];
         const reasoningParts: string[] = [];
         let accumulatedChars = 0;
@@ -455,7 +470,7 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
             signal: abortController.signal,
           })) {
             if (stream.aborted || abortController.signal.aborted) {
-              recordAborted();
+              await finishAborted();
               return;
             }
             if (evt.kind === "usage") {
@@ -524,7 +539,7 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
           }
 
           if (stream.aborted || abortController.signal.aborted) {
-            recordAborted();
+            await finishAborted();
             return;
           }
 
@@ -641,7 +656,7 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
           }
           const durationMs = Math.round((performance.now() - streamStartedAt) * 10) / 10;
           if (stream.aborted || abortController.signal.aborted) {
-            recordAborted();
+            await finishAborted();
             return;
           }
           const errorKind = err instanceof LLMClientError ? err.errorKind : "unexpected";

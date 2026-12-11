@@ -963,6 +963,16 @@ export async function* streamChatCompletion(
         }
       }
 
+      // A complete response ends with [DONE] or a finish_reason; anything else was cut off
+      // (upstream crash, proxy idle timeout) and must not be reported as a finished answer.
+      if (!finished && !lastFinishReason && !upstreamAbort.signal.aborted) {
+        throw new LLMClientError(
+          `Response from "${providerLabel}" ended before it was complete.`,
+          null,
+          "stream",
+        );
+      }
+
       for (const evt of parser.flush()) {
         yield evt;
       }
