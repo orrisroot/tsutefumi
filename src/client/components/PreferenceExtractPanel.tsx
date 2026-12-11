@@ -12,7 +12,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type Ref, useEffect, useState } from "react";
 import {
   DEFAULT_PROFILE_ID,
   MAX_GLOSSARY_NOTE_CHARS,
@@ -67,6 +67,7 @@ export interface PreferenceExtractPanelProps {
   onClose: () => void;
   onSaveSelected: (selected: ExtractedRuleCandidate[], profileId?: string) => Promise<number>;
   onOpenManualAdd: () => void;
+  ref?: Ref<HTMLElement>;
 }
 
 function toEditableDrafts(candidates: readonly ExtractedRuleCandidate[]): EditableCandidate[] {
@@ -124,6 +125,7 @@ export function PreferenceExtractPanel({
   onClose,
   onSaveSelected,
   onOpenManualAdd,
+  ref,
 }: PreferenceExtractPanelProps) {
   const { messages } = useI18n();
   const p = messages.personalization;
@@ -223,8 +225,9 @@ export function PreferenceExtractPanel({
 
   return (
     <section
+      ref={ref}
       aria-label={p.extractPanelTitle}
-      className="rounded-xl border border-teal-200/85 bg-teal-50/45 p-3 dark:border-teal-800/70 dark:bg-teal-950/25"
+      className="scroll-mt-16 rounded-xl border border-teal-200/85 bg-teal-50/45 p-3 dark:border-teal-800/70 dark:bg-teal-950/25"
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-2">

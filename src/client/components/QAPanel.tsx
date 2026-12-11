@@ -109,6 +109,7 @@ export const QAPanel = memo(function QAPanel({
   const sectionRef = useRef<HTMLElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const extractPanelRef = useRef<HTMLElement | null>(null);
   const lastDraftIdRef = useRef<number | null>(null);
   const nextActionIdRef = useRef(0);
   const { messages: i18nMessages, formatNumber } = useI18n();
@@ -149,6 +150,19 @@ export const QAPanel = memo(function QAPanel({
       bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
   }, [messages.length, streamingAnswer.length, isStreaming]);
+
+  // The candidates panel renders below the chat log, often off-screen, so bring it into
+  // view when an extraction starts. Only the false -> true transition counts, so mounting
+  // mid-extraction or later candidate updates do not move the page.
+  const isExtracting = personalization?.isExtracting ?? false;
+  const wasExtractingRef = useRef(isExtracting);
+  useEffect(() => {
+    const started = isExtracting && !wasExtractingRef.current;
+    wasExtractingRef.current = isExtracting;
+    if (started) {
+      extractPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [isExtracting]);
 
   useEffect(() => {
     if (!pendingAction || !expanded) return;
@@ -436,6 +450,7 @@ export const QAPanel = memo(function QAPanel({
                   personalization.extractError ||
                   personalization.extractCompleted) && (
                   <PreferenceExtractPanel
+                    ref={extractPanelRef}
                     isExtracting={personalization.isExtracting}
                     reasoning={personalization.extractReasoning}
                     candidates={personalization.extractCandidates}
