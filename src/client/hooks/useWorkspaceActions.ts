@@ -1,13 +1,13 @@
 import { useCallback, useRef } from "react";
 import { MAX_SOURCE_TEXT_CHARS } from "../../shared/constants.ts";
 import type { QAPanelHandle } from "../components/QAPanel";
-import type { WorkspaceMode } from "../components/TranslatorWorkspace";
 import { useI18n } from "../i18n";
+import type { WorkspaceAction, WorkspaceState } from "../state/workspaceState";
 import { documentCheckpointStore } from "../storage/documentCheckpointStore";
 import { historyStore, isPrivateHistoryId } from "../storage/historyStore";
 import { historyWriterFor } from "../storage/historyWriter";
 import { personalizationStore } from "../storage/personalizationStore";
-import type { HistorySummaryRecord, LLMProvider, TranslationHistoryRecord } from "../types";
+import type { HistorySummaryRecord, LLMProvider } from "../types";
 import type { DocumentTranslationOutput, ParsedDocument } from "../utils/documents";
 import {
   normalizeTonePreset,
@@ -25,25 +25,11 @@ function forgetDeletedHistories(historyIds: readonly string[]): void {
 }
 
 export interface UseWorkspaceActionsParams {
-  workspaceMode: WorkspaceMode;
-  setWorkspaceMode: (mode: WorkspaceMode) => void;
+  workspace: WorkspaceState;
+  dispatch: React.Dispatch<WorkspaceAction>;
   privateMode: boolean;
   providers: LLMProvider[];
   activeProvider: LLMProvider | null;
-  sourceLang: string;
-  setSourceLang: (lang: string) => void;
-  targetLang: string;
-  setTargetLang: (lang: string) => void;
-  sourceText: string;
-  setSourceText: (text: string) => void;
-  translatedText: string;
-  setTranslatedText: (text: string) => void;
-  setReasoningText: (text: string) => void;
-  setSelectedTone: (tone: string) => void;
-  setCustomInstruction: (instruction: string) => void;
-  currentHistory: TranslationHistoryRecord | null;
-  setCurrentHistory: React.Dispatch<React.SetStateAction<TranslationHistoryRecord | null>>;
-  setTextAppliedSettings: (snapshot: TranslationSettingsSnapshot | null) => void;
   currentTranslationSettings: TranslationSettingsSnapshot;
   computePersonalizationSignature?: (params: {
     sourceLang: string;
@@ -77,25 +63,11 @@ export interface UseWorkspaceActionsParams {
 }
 
 export function useWorkspaceActions({
-  workspaceMode,
-  setWorkspaceMode,
+  workspace,
+  dispatch,
   privateMode,
   providers,
   activeProvider,
-  sourceLang,
-  setSourceLang,
-  targetLang,
-  setTargetLang,
-  sourceText,
-  setSourceText,
-  translatedText,
-  setTranslatedText,
-  setReasoningText,
-  setSelectedTone,
-  setCustomInstruction,
-  currentHistory,
-  setCurrentHistory,
-  setTextAppliedSettings,
   currentTranslationSettings,
   computePersonalizationSignature,
   isTranslating,
@@ -121,16 +93,17 @@ export function useWorkspaceActions({
   const { messages } = useI18n();
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
+  const {
+    mode: workspaceMode,
+    sourceLang,
+    targetLang,
+    sourceText,
+    translatedText,
+    currentHistory,
+  } = workspace;
   // Bumped whenever the workspace is replaced, so a slower history load that finishes later
   // (click A, then B; or click A, then New) cannot overwrite the newer content.
   const historyLoadSeqRef = useRef(0);
-
-  const handleSelectTone = useCallback(
-    (toneId: string) => {
-      setSelectedTone(normalizeTonePreset(toneId));
-    },
-    [setSelectedTone],
-  );
 
   const handleSubmitCustomInstruction = useCallback(() => {
     if (workspaceMode === "document") {
@@ -153,7 +126,7 @@ export function useWorkspaceActions({
 
   const handleSendDocumentToTextWorkspace = useCallback(async () => {
     if (!parsedDoc || !docOutput) return;
-    historyLoadSeqRef.current += 1;
+    const loadSeq = ++historyLoadSeqRef.current;
     resetBackTranslation();
     const nextSource = parsedDoc.sourcePreview.slice(0, MAX_SOURCE_TEXT_CHARS);
     const nextTranslated = docOutput.previewText;
@@ -168,10 +141,12 @@ export function useWorkspaceActions({
       targetLang,
       sourceText: nextSource,
     });
-    setSourceText(nextSource);
-    setTranslatedText(nextTranslated);
-    setReasoningText("");
-    setTextAppliedSettings(transferredSettings);
+    dispatch({
+      type: "documentSentToText",
+      sourceText: nextSource,
+      translatedText: nextTranslated,
+      appliedSettings: transferredSettings,
+    });
     setTranslateError(null);
     setQaError(null);
 
@@ -191,13 +166,16 @@ export function useWorkspaceActions({
         tone: transferredSettings.tone,
         custom_instruction: transferredSettings.customInstruction,
       });
-      setCurrentHistory(saved);
+      // Opening another record (or starting anew) while this one was saved wins
+      if (loadSeq === historyLoadSeqRef.current) {
+        dispatch({ type: "historyRecorded", record: saved });
+      }
       if (historyWriter.persistent) void loadHistories();
     } catch {
       // Fall back gracefully without blocking mode switch
     }
 
-    setWorkspaceMode("text");
+    dispatch({ type: "modeChanged", mode: "text" });
     qaPanelRef.current?.focusInput();
   }, [
     parsedDoc,
@@ -210,16 +188,11 @@ export function useWorkspaceActions({
     markAutoTranslated,
     sourceLang,
     targetLang,
-    setSourceText,
-    setTranslatedText,
-    setReasoningText,
-    setTextAppliedSettings,
+    dispatch,
     setTranslateError,
     setQaError,
     privateMode,
-    setCurrentHistory,
     loadHistories,
-    setWorkspaceMode,
     qaPanelRef,
   ]);
 
@@ -227,36 +200,17 @@ export function useWorkspaceActions({
     if (isTranslating) return;
     resetBackTranslation();
     markAutoTranslated();
-    const prevSource = sourceLang;
-    const prevTarget = targetLang;
-    const nextSource = prevTarget;
-    const nextTarget = prevSource === "auto" ? (prevTarget === "ja" ? "en" : "ja") : prevSource;
-
-    setSourceLang(nextSource);
-    setTargetLang(nextTarget);
-
+    dispatch({ type: "languagesSwapped" });
+    // The translation becomes the text to translate, so its Q&A no longer applies
     if (translatedText.trim()) {
-      setSourceText(translatedText.slice(0, MAX_SOURCE_TEXT_CHARS));
-      setTranslatedText("");
-      setReasoningText("");
-      setCurrentHistory(null);
-      setTextAppliedSettings(null);
       resetQaState();
     }
   }, [
     isTranslating,
     resetBackTranslation,
     markAutoTranslated,
-    sourceLang,
-    targetLang,
-    setSourceLang,
-    setTargetLang,
+    dispatch,
     translatedText,
-    setSourceText,
-    setTranslatedText,
-    setReasoningText,
-    setCurrentHistory,
-    setTextAppliedSettings,
     resetQaState,
   ]);
 
@@ -265,27 +219,15 @@ export function useWorkspaceActions({
     abortTranslation();
     resetBackTranslation();
     markAutoTranslated();
-    setSourceText("");
-    setTranslatedText("");
-    setReasoningText("");
-    setSelectedTone("standard");
-    setCustomInstruction("");
+    dispatch({ type: "cleared" });
     setTranslateError(null);
-    setCurrentHistory(null);
-    setTextAppliedSettings(null);
     resetQaState();
   }, [
     abortTranslation,
     resetBackTranslation,
     markAutoTranslated,
-    setSourceText,
-    setTranslatedText,
-    setReasoningText,
-    setSelectedTone,
-    setCustomInstruction,
+    dispatch,
     setTranslateError,
-    setCurrentHistory,
-    setTextAppliedSettings,
     resetQaState,
   ]);
 
@@ -309,35 +251,13 @@ export function useWorkspaceActions({
           targetLang: detail.target_lang,
           sourceText: detail.source_text,
         });
-        const normalizedTone = normalizeTonePreset(detail.tone);
-        setCurrentHistory(detail);
-        setWorkspaceMode("text");
-        setSourceLang(detail.source_lang);
-        setTargetLang(detail.target_lang);
-        setSourceText(detail.source_text);
-        setTranslatedText(detail.translated_text);
-        setReasoningText(detail.reasoning_text || "");
-        setSelectedTone(normalizedTone);
-        setCustomInstruction(detail.custom_instruction || "");
-        const loadedPersonalizationSignature = computePersonalizationSignature
-          ? computePersonalizationSignature({
-              sourceLang: detail.source_lang,
-              targetLang: detail.target_lang,
-              sourceText: detail.source_text,
-              tone: normalizedTone,
-            })
-          : undefined;
-        setTextAppliedSettings({
-          providerId: detail.provider_id,
-          modelName: detail.model_name,
+        const personalizationSignature = computePersonalizationSignature?.({
           sourceLang: detail.source_lang,
           targetLang: detail.target_lang,
-          tone: normalizedTone,
-          customInstruction: detail.custom_instruction || "",
-          ...(loadedPersonalizationSignature !== undefined
-            ? { personalizationSignature: loadedPersonalizationSignature }
-            : {}),
+          sourceText: detail.source_text,
+          tone: normalizeTonePreset(detail.tone),
         });
+        dispatch({ type: "historyOpened", record: detail, personalizationSignature });
         resetQaState();
         if (window.innerWidth < 1024) {
           setSidebarOpen(false);
@@ -356,16 +276,7 @@ export function useWorkspaceActions({
       setQaError,
       loadHistories,
       markAutoTranslated,
-      setCurrentHistory,
-      setWorkspaceMode,
-      setSourceLang,
-      setTargetLang,
-      setSourceText,
-      setTranslatedText,
-      setReasoningText,
-      setSelectedTone,
-      setCustomInstruction,
-      setTextAppliedSettings,
+      dispatch,
       computePersonalizationSignature,
       resetQaState,
       setSidebarOpen,
@@ -381,11 +292,7 @@ export function useWorkspaceActions({
         setHistories((prev) =>
           prev.map((h) => (h.id === id ? { ...h, is_favorite: updated.is_favorite } : h)),
         );
-        if (currentHistory?.id === id) {
-          setCurrentHistory((prev) =>
-            prev ? { ...prev, is_favorite: updated.is_favorite } : null,
-          );
-        }
+        dispatch({ type: "favoriteChanged", id, isFavorite: updated.is_favorite });
         if (onlyFavorites && !nextValue) {
           void loadHistories();
         }
@@ -393,7 +300,7 @@ export function useWorkspaceActions({
         // ignore
       }
     },
-    [setHistories, currentHistory?.id, setCurrentHistory, onlyFavorites, loadHistories],
+    [setHistories, dispatch, onlyFavorites, loadHistories],
   );
 
   const handleDeleteHistory = useCallback(
@@ -447,7 +354,6 @@ export function useWorkspaceActions({
   );
 
   return {
-    handleSelectTone,
     handleSubmitCustomInstruction,
     handleSendDocumentToTextWorkspace,
     handleSwapLanguages,

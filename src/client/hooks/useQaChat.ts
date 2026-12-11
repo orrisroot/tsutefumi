@@ -9,6 +9,7 @@ import {
 import { api } from "../api/client";
 import { releaseAbortController, replaceAbortController, runLlmStream } from "../api/llmStream";
 import { useI18n } from "../i18n";
+import type { WorkspaceAction } from "../state/workspaceState";
 import { generateHistoryId } from "../storage/historyStore";
 import { historyWriterFor, withQaExchange } from "../storage/historyWriter";
 import type {
@@ -99,25 +100,23 @@ export function shownQaMessages(
 export interface UseQaChatParams {
   /** The record the questions are about; its Q&A is the conversation shown. */
   currentHistory: TranslationHistoryRecord | null;
-  currentHistoryIdRef: React.RefObject<string | null>;
+  dispatch: React.Dispatch<WorkspaceAction>;
   activeProvider: LLMProvider | null;
   selectedModel: string;
   activePreferences?: PromptPreferenceRule[];
   activeGlossary?: PromptGlossaryEntry[];
   privateMode?: boolean;
-  onUpdateCurrentHistory: (record: TranslationHistoryRecord) => void;
   onRefreshHistories: () => void;
 }
 
 export function useQaChat({
   currentHistory,
-  currentHistoryIdRef,
+  dispatch,
   activeProvider,
   selectedModel,
   activePreferences = [],
   activeGlossary = [],
   privateMode = false,
-  onUpdateCurrentHistory,
   onRefreshHistories,
 }: UseQaChatParams) {
   const { locale, messages } = useI18n();
@@ -260,11 +259,14 @@ export function useQaChat({
           } catch {
             // Keep the reply visible even if browser storage persistence fails
           }
-          if (!controller.signal.aborted && currentHistoryIdRef.current === targetHistory.id) {
-            // A record storage could not update still shows the exchange, kept in memory
-            onUpdateCurrentHistory(
-              updatedHistory ?? withQaExchange(targetHistory, userMessage, assistantMessage),
-            );
+          if (!controller.signal.aborted) {
+            // A record storage could not update still shows the exchange, kept in memory. The
+            // update is dropped if the workspace has moved on to another record.
+            dispatch({
+              type: "historyUpdated",
+              record:
+                updatedHistory ?? withQaExchange(targetHistory, userMessage, assistantMessage),
+            });
           }
           clearPendingQuestion(userMessage.id);
         } else {
@@ -288,8 +290,7 @@ export function useQaChat({
       activeGlossary,
       startPrivateWork,
       locale,
-      currentHistoryIdRef,
-      onUpdateCurrentHistory,
+      dispatch,
       onRefreshHistories,
     ],
   );
@@ -299,13 +300,16 @@ export function useQaChat({
     const historyWriter = historyWriterFor(isPrivateNow(), currentHistory);
     try {
       const updated = await historyWriter.clearQa(currentHistory);
-      onUpdateCurrentHistory(updated ?? { ...currentHistory, qa_messages: [] });
+      dispatch({
+        type: "historyUpdated",
+        record: updated ?? { ...currentHistory, qa_messages: [] },
+      });
       setQaError(null);
       if (historyWriter.persistent) onRefreshHistories();
     } catch {
       // ignore
     }
-  }, [currentHistory, isPrivateNow, onUpdateCurrentHistory, onRefreshHistories]);
+  }, [currentHistory, isPrivateNow, dispatch, onRefreshHistories]);
 
   const prefillDraftQuestion = useCallback((prefix: string) => {
     setQaDraftQuestion({ id: Date.now(), text: prefix });

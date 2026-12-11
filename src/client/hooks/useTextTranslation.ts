@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import { releaseAbortController, replaceAbortController, runLlmStream } from "../api/llmStream";
-import type { WorkspaceMode } from "../components/TranslatorWorkspace";
 import { useI18n } from "../i18n";
+import type { WorkspaceAction, WorkspaceState } from "../state/workspaceState";
 import { historyWriterFor } from "../storage/historyWriter";
 import type {
   LLMProvider,
   PromptGlossaryEntry,
   PromptPreferenceRule,
   TranslateStreamResult,
-  TranslationHistoryRecord,
 } from "../types";
 import {
   AUTO_TRANSLATE_DEBOUNCE_MS,
@@ -19,22 +18,14 @@ import {
   shouldScheduleAutoTranslate,
 } from "../utils/autoTranslate";
 import { buildPersonalizationSignature } from "../utils/personalizationPrompt";
-import {
-  normalizeTonePreset,
-  type TranslationSettingsSnapshot,
-} from "../utils/translationSettings";
+import { normalizeTonePreset } from "../utils/translationSettings";
 import { usePrivateModeTracker } from "./usePrivateModeTracker";
 
 export interface UseTextTranslationParams {
-  workspaceMode: WorkspaceMode;
+  workspace: WorkspaceState;
+  dispatch: React.Dispatch<WorkspaceAction>;
   activeProvider: LLMProvider | null;
   selectedModel: string;
-  sourceLang: string;
-  targetLang: string;
-  sourceText: string;
-  translatedText: string;
-  selectedTone: string;
-  customInstruction: string;
   resolvePreferences?: (params: {
     sourceLang: string;
     targetLang: string;
@@ -48,11 +39,6 @@ export interface UseTextTranslationParams {
     tone: string;
   }) => PromptGlossaryEntry[];
   privateMode?: boolean;
-  currentHistory: TranslationHistoryRecord | null;
-  onSetTranslatedText: (text: string) => void;
-  onSetReasoningText: (text: string) => void;
-  onSetCurrentHistory: (record: TranslationHistoryRecord | null) => void;
-  onSetAppliedSettings: (snapshot: TranslationSettingsSnapshot | null) => void;
   onResetBackTranslation: () => void;
   onResetQaState: () => void;
   onRefreshHistories: () => void;
@@ -66,23 +52,13 @@ export interface ExecuteTranslationOptions {
 }
 
 export function useTextTranslation({
-  workspaceMode,
+  workspace,
+  dispatch,
   activeProvider,
   selectedModel,
-  sourceLang,
-  targetLang,
-  sourceText,
-  translatedText,
-  selectedTone,
-  customInstruction,
   resolvePreferences,
   resolveGlossary,
   privateMode = false,
-  currentHistory,
-  onSetTranslatedText,
-  onSetReasoningText,
-  onSetCurrentHistory,
-  onSetAppliedSettings,
   onResetBackTranslation,
   onResetQaState,
   onRefreshHistories,
@@ -90,6 +66,16 @@ export function useTextTranslation({
   const { messages } = useI18n();
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
+  const {
+    mode: workspaceMode,
+    sourceLang,
+    targetLang,
+    sourceText,
+    translatedText,
+    tone: selectedTone,
+    customInstruction,
+    currentHistory,
+  } = workspace;
 
   const [isTranslating, setIsTranslating] = useState(false);
   const [translateError, setTranslateError] = useState<string | null>(null);
@@ -180,12 +166,7 @@ export function useTextTranslation({
       onResetBackTranslation();
       const controller = replaceAbortController(translateAbortRef);
 
-      setIsTranslating(true);
-      setTranslateError(null);
-      onSetTranslatedText("");
-      onSetReasoningText("");
-      onSetAppliedSettings(null);
-
+      // A translation of the shown record's text, settings aside, updates that record
       const shouldReuseHistory =
         !options?.saveAsNew &&
         historyAtStart !== null &&
@@ -193,8 +174,10 @@ export function useTextTranslation({
         historyAtStart.source_lang === sourceLang &&
         historyAtStart.target_lang === targetLang;
 
+      setIsTranslating(true);
+      setTranslateError(null);
+      dispatch({ type: "translationStarted", keepsHistory: shouldReuseHistory });
       if (!shouldReuseHistory) {
-        onSetCurrentHistory(null);
         onResetQaState();
       }
 
@@ -218,8 +201,11 @@ export function useTextTranslation({
           ),
         signal: controller.signal,
         onProgress: ({ content, reasoning }) => {
-          onSetReasoningText(reasoning);
-          onSetTranslatedText(content);
+          dispatch({
+            type: "translationProgressed",
+            translatedText: content,
+            reasoningText: reasoning,
+          });
         },
         fallbackMessage: messagesRef.current.app.translateErrorFallback,
         errorMessages: messagesRef.current.apiErrors,
@@ -230,17 +216,20 @@ export function useTextTranslation({
           setTranslateError(outcome.error.message);
         } else if (outcome.status === "done") {
           const result = outcome.result;
-          onSetTranslatedText(result.translated_text);
-          onSetReasoningText(result.reasoning_text);
-          onSetAppliedSettings({
-            providerId: result.provider_id || requestedProviderId,
-            modelId: requestedModelId || undefined,
-            modelName: result.model_name,
-            sourceLang: requestedSourceLang,
-            targetLang: requestedTargetLang,
-            tone: toneToUse,
-            customInstruction: instructionToUse,
-            personalizationSignature,
+          dispatch({
+            type: "translationFinished",
+            translatedText: result.translated_text,
+            reasoningText: result.reasoning_text,
+            appliedSettings: {
+              providerId: result.provider_id || requestedProviderId,
+              modelId: requestedModelId || undefined,
+              modelName: result.model_name,
+              sourceLang: requestedSourceLang,
+              targetLang: requestedTargetLang,
+              tone: toneToUse,
+              customInstruction: instructionToUse,
+              personalizationSignature,
+            },
           });
           // Private mode keeps the result out of history if it was on when the request started
           // or was switched on while it streamed.
@@ -261,7 +250,7 @@ export function useTextTranslation({
               custom_instruction: instructionToUse,
             });
             if (controller.signal.aborted) return;
-            onSetCurrentHistory(saved);
+            dispatch({ type: "historyRecorded", record: saved });
             if (historyWriter.persistent) onRefreshHistories();
           } catch {
             // Do not overwrite a completed translation with an IndexedDB storage error
@@ -284,10 +273,7 @@ export function useTextTranslation({
       sourceLang,
       targetLang,
       selectedModel,
-      onSetTranslatedText,
-      onSetReasoningText,
-      onSetCurrentHistory,
-      onSetAppliedSettings,
+      dispatch,
       onResetBackTranslation,
       onResetQaState,
       onRefreshHistories,

@@ -7,7 +7,7 @@ import { Header } from "./components/Header";
 import { HistorySidebar } from "./components/HistorySidebar";
 import { preloadMarkdownPreview } from "./components/LazyMarkdownPreview";
 import { QAPanel, type QAPanelHandle, type QAPersonalizationProps } from "./components/QAPanel";
-import { TranslatorWorkspace, type WorkspaceMode } from "./components/TranslatorWorkspace";
+import { TranslatorWorkspace } from "./components/TranslatorWorkspace";
 import { useBackTranslation } from "./hooks/useBackTranslation";
 import { useDocumentTranslation } from "./hooks/useDocumentTranslation";
 import { useHistoryManager } from "./hooks/useHistoryManager";
@@ -19,14 +19,10 @@ import { useQaAutoSuggest } from "./hooks/useQaAutoSuggest";
 import { useQaChat } from "./hooks/useQaChat";
 import { useTextTranslation } from "./hooks/useTextTranslation";
 import { useWorkspaceActions } from "./hooks/useWorkspaceActions";
+import { useWorkspaceState } from "./hooks/useWorkspaceState";
 import { useI18n } from "./i18n";
 import { isPrivateContext, isPrivateHistoryId } from "./storage/historyStore";
-import type {
-  ExtractedRuleCandidate,
-  PromptGlossaryEntry,
-  PromptPreferenceRule,
-  TranslationHistoryRecord,
-} from "./types";
+import type { ExtractedRuleCandidate, PromptGlossaryEntry, PromptPreferenceRule } from "./types";
 import { lazyWithPreload, runWhenIdle } from "./utils/lazyWithPreload";
 import {
   buildPersonalizationSignature,
@@ -35,20 +31,10 @@ import {
   selectMatchingGlossaryTerms,
 } from "./utils/personalizationPrompt";
 import {
-  loadCustomInstructionPreference,
   loadSidebarOpenPreference,
-  loadSourceLangPreference,
-  loadTargetLangPreference,
   loadThemePreference,
-  loadTonePreference,
-  loadWorkspaceModePreference,
-  saveCustomInstructionPreference,
   saveSidebarOpenPreference,
-  saveSourceLangPreference,
-  saveTargetLangPreference,
   saveThemePreference,
-  saveTonePreference,
-  saveWorkspaceModePreference,
 } from "./utils/preferences";
 import {
   getStaleTranslationSettings,
@@ -117,19 +103,21 @@ export function App() {
     fetchFullHistoriesForExport,
   } = useHistoryManager();
 
-  // Shared workspace state read across text, back-translation, document, and Q&A hooks
-  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() =>
-    loadWorkspaceModePreference(),
-  );
-  const [sourceLang, setSourceLang] = useState(() => loadSourceLangPreference());
-  const [targetLang, setTargetLang] = useState(() => loadTargetLangPreference());
-  const [sourceText, setSourceText] = useState("");
-  const [translatedText, setTranslatedText] = useState("");
-  const [reasoningText, setReasoningText] = useState("");
-  const [selectedTone, setSelectedTone] = useState(() => loadTonePreference());
-  const [customInstruction, setCustomInstruction] = useState(() =>
-    loadCustomInstructionPreference(),
-  );
+  // Shared workspace state read across text, back-translation, document, and Q&A hooks; the
+  // current history record in it is the one place the shown Q&A is kept
+  const { workspace, dispatch, edits } = useWorkspaceState({ isPrivateNow });
+  const {
+    mode: workspaceMode,
+    sourceLang,
+    targetLang,
+    sourceText,
+    translatedText,
+    reasoningText,
+    tone: selectedTone,
+    customInstruction,
+    currentHistory,
+    appliedSettings: textAppliedSettings,
+  } = workspace;
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [disclaimerModalOpen, setDisclaimerModalOpen] = useState(false);
   const personalizationModal = usePersonalizationModalState();
@@ -137,9 +125,6 @@ export function App() {
     historyId: string | null;
     count: number;
   } | null>(null);
-  const [currentHistory, setCurrentHistory] = useState<TranslationHistoryRecord | null>(null);
-  const [textAppliedSettings, setTextAppliedSettings] =
-    useState<TranslationSettingsSnapshot | null>(null);
 
   const qaPanelRef = useRef<QAPanelHandle | null>(null);
 
@@ -154,12 +139,6 @@ export function App() {
       }),
     [],
   );
-  const currentHistoryIdRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    currentHistoryIdRef.current = currentHistory?.id ?? null;
-  }, [currentHistory]);
-
   // Theme sync
   useEffect(() => {
     const root = document.documentElement;
@@ -175,30 +154,6 @@ export function App() {
   useEffect(() => {
     saveSidebarOpenPreference(sidebarOpen);
   }, [sidebarOpen]);
-
-  useEffect(() => {
-    saveWorkspaceModePreference(workspaceMode);
-  }, [workspaceMode]);
-
-  useEffect(() => {
-    saveSourceLangPreference(sourceLang);
-  }, [sourceLang]);
-
-  useEffect(() => {
-    saveTargetLangPreference(targetLang);
-  }, [targetLang]);
-
-  useEffect(() => {
-    saveTonePreference(selectedTone);
-  }, [selectedTone]);
-
-  // Saves only edits made outside private mode: reading the live mode (not a dependency) keeps
-  // text typed during private mode from being saved when private mode is turned off.
-  useEffect(() => {
-    if (!isPrivateNow()) {
-      saveCustomInstructionPreference(customInstruction);
-    }
-  }, [customInstruction, isPrivateNow]);
 
   const handleToggleSidebar = useCallback(() => {
     setSidebarOpen((prev) => !prev);
@@ -434,13 +389,12 @@ export function App() {
     resetQaState,
   } = useQaChat({
     currentHistory,
-    currentHistoryIdRef,
+    dispatch,
     activeProvider,
     selectedModel,
     activePreferences: activeQaPreferences,
     activeGlossary: activeQaGlossary,
     privateMode,
-    onUpdateCurrentHistory: setCurrentHistory,
     onRefreshHistories: refreshHistoriesSync,
   });
 
@@ -458,23 +412,13 @@ export function App() {
     toggleAutoTranslate,
     markAutoTranslated,
   } = useTextTranslation({
-    workspaceMode,
+    workspace,
+    dispatch,
     activeProvider,
     selectedModel,
-    sourceLang,
-    targetLang,
-    sourceText,
-    translatedText,
-    selectedTone,
-    customInstruction,
     resolvePreferences: resolveTranslatePreferences,
     resolveGlossary: resolveTranslateGlossary,
     privateMode,
-    currentHistory,
-    onSetTranslatedText: setTranslatedText,
-    onSetReasoningText: setReasoningText,
-    onSetCurrentHistory: setCurrentHistory,
-    onSetAppliedSettings: setTextAppliedSettings,
     onResetBackTranslation: resetBackTranslation,
     onResetQaState: resetQaState,
     onRefreshHistories: refreshHistoriesSync,
@@ -556,7 +500,6 @@ export function App() {
   );
 
   const {
-    handleSelectTone,
     handleSubmitCustomInstruction,
     handleSendDocumentToTextWorkspace,
     handleSwapLanguages,
@@ -568,25 +511,11 @@ export function App() {
     handleFocusQA,
     handleAskSelection,
   } = useWorkspaceActions({
-    workspaceMode,
-    setWorkspaceMode,
+    workspace,
+    dispatch,
     privateMode,
     providers,
     activeProvider,
-    sourceLang,
-    setSourceLang,
-    targetLang,
-    setTargetLang,
-    sourceText,
-    setSourceText,
-    translatedText,
-    setTranslatedText,
-    setReasoningText,
-    setSelectedTone,
-    setCustomInstruction,
-    currentHistory,
-    setCurrentHistory,
-    setTextAppliedSettings,
     currentTranslationSettings,
     computePersonalizationSignature: computeHistoryPersonalizationSignature,
     isTranslating,
@@ -934,14 +863,14 @@ export function App() {
               {/* Main Translation Card (Translate + Document + Tone Adjustment) */}
               <TranslatorWorkspace
                 workspaceMode={workspaceMode}
-                onWorkspaceModeChange={setWorkspaceMode}
+                onWorkspaceModeChange={edits.setMode}
                 languages={{
                   sourceOptions: localizedSourceLanguages,
                   targetOptions: localizedTargetLanguages,
                   sourceLang,
                   targetLang,
-                  onSourceChange: setSourceLang,
-                  onTargetChange: setTargetLang,
+                  onSourceChange: edits.setSourceLang,
+                  onTargetChange: edits.setTargetLang,
                   onSwap: handleSwapLanguages,
                 }}
                 translation={{
@@ -957,7 +886,7 @@ export function App() {
                   activeModelLabel,
                   staleSettings: textStaleSettings,
                   error: translateError,
-                  onSourceTextChange: setSourceText,
+                  onSourceTextChange: edits.setSourceText,
                   onClearSource: handleNewTranslation,
                   onTranslate: () => void executeTranslation({ usePreviousTranslation: false }),
                   onStopTranslate: stopTranslate,
@@ -980,8 +909,8 @@ export function App() {
                   tones: localizedTones,
                   selectedTone,
                   customInstruction,
-                  onSelectTone: handleSelectTone,
-                  onCustomInstructionChange: setCustomInstruction,
+                  onSelectTone: edits.setTone,
+                  onCustomInstructionChange: edits.setCustomInstruction,
                   onSubmitCustomInstruction: handleSubmitCustomInstruction,
                 }}
                 backTranslation={{
