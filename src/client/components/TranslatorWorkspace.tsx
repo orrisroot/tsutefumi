@@ -13,8 +13,6 @@ import {
   Sparkles,
   Square,
   Star,
-  Volume2,
-  VolumeX,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -33,6 +31,7 @@ import { BackTranslationPanel } from "./BackTranslationPanel";
 import { DocumentWorkspace } from "./DocumentWorkspace";
 import { Dropdown } from "./Dropdown";
 import { InlineSelectionToolbar } from "./InlineSelectionToolbar";
+import { SpeakButton, speakButtonState } from "./SpeakButton";
 import { ThinkingDisclosure } from "./ThinkingDisclosure";
 import { ToneBar } from "./ToneBar";
 import { ModelBadge } from "./ui/ModelBadge";
@@ -153,6 +152,7 @@ export function TranslatorWorkspace({
   const {
     isSupported: ttsSupported,
     speakingKey,
+    voiceUnavailableKey,
     speak,
     stop: stopSpeaking,
   } = useSpeechSynthesis();
@@ -497,32 +497,13 @@ export function TranslatorWorkspace({
                       <span>{w.paste}</span>
                     </button>
                   ) : ttsSupported ? (
-                    <button
-                      type="button"
+                    <SpeakButton
+                      state={speakButtonState("source", speakingKey, voiceUnavailableKey)}
+                      idleTitle={w.speakSourceTitle}
                       onClick={() =>
                         speak("source", translation.sourceText, languages.sourceLang, locale)
                       }
-                      title={speakingKey === "source" ? w.stopSpeakingTitle : w.speakSourceTitle}
-                      aria-label={
-                        speakingKey === "source" ? w.stopSpeakingTitle : w.speakSourceTitle
-                      }
-                      className={buttonClass(
-                        speakingKey === "source" ? "selected" : "secondary",
-                        "xs",
-                      )}
-                    >
-                      {speakingKey === "source" ? (
-                        <>
-                          <VolumeX className="h-3 w-3" />
-                          <span>{w.speaking}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Volume2 className="h-3 w-3" />
-                          <span>{w.speak}</span>
-                        </>
-                      )}
-                    </button>
+                    />
                   ) : null}
                 </div>
 
@@ -682,8 +663,9 @@ export function TranslatorWorkspace({
                         })}
                       </span>
                       {!translation.isStreaming && ttsSupported && (
-                        <button
-                          type="button"
+                        <SpeakButton
+                          state={speakButtonState("target", speakingKey, voiceUnavailableKey)}
+                          idleTitle={w.speakTranslationTitle}
                           onClick={() =>
                             speak(
                               "target",
@@ -692,29 +674,7 @@ export function TranslatorWorkspace({
                               locale,
                             )
                           }
-                          title={
-                            speakingKey === "target" ? w.stopSpeakingTitle : w.speakTranslationTitle
-                          }
-                          aria-label={
-                            speakingKey === "target" ? w.stopSpeakingTitle : w.speakTranslationTitle
-                          }
-                          className={buttonClass(
-                            speakingKey === "target" ? "selected" : "secondary",
-                            "xs",
-                          )}
-                        >
-                          {speakingKey === "target" ? (
-                            <>
-                              <VolumeX className="h-3 w-3" />
-                              <span>{w.speaking}</span>
-                            </>
-                          ) : (
-                            <>
-                              <Volume2 className="h-3 w-3" />
-                              <span>{w.speak}</span>
-                            </>
-                          )}
-                        </button>
+                        />
                       )}
                     </>
                   ) : (
@@ -817,7 +777,7 @@ export function TranslatorWorkspace({
               isBackTranslating={backTranslation.isStreaming}
               backTranslateError={backTranslation.error}
               ttsSupported={ttsSupported}
-              isSpeaking={speakingKey === "backTranslation"}
+              speakState={speakButtonState("backTranslation", speakingKey, voiceUnavailableKey)}
               onSpeak={() =>
                 speak("backTranslation", backTranslation.text, backTranslation.lang, locale)
               }

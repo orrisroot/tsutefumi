@@ -41,7 +41,7 @@ _Main workspace (shown in Japanese UI) featuring two-pane contextual translation
   - Highlighting any phrase in the translated output opens a floating toolbar with quick actions to request alternative phrasings, explain nuance, or prefill a scoped Q&A question.
   - Enforces a translation-only scope policy, input bounds (`1,000`-character questions, `8,000`-character past messages, `24,000`-character combined history budget), optional per-provider completion caps (`qa_max_tokens`, defaulting to `max_tokens`), and streaming Markdown rendering.
 - **Browser Text-to-Speech (TTS)**
-  - Reads source text, translated output, and back-translations aloud via the browser Web Speech API (`speechSynthesis`) with BCP 47 language resolution, local-voice preference, and sentence-boundary chunking.
+  - Reads source text, translated output, and back-translations aloud via the browser Web Speech API (`speechSynthesis`) with BCP 47 language resolution, on-device voices only (online voices would receive the text), and sentence-boundary chunking.
 - **Reasoning Model Support**
   - Separates `reasoning_content` / `reasoning` deltas and `<think>...</think>` / `<thought>...</thought>` blocks (including templates emitting only a closing tag) into a collapsible disclosure panel.
   - Supports per-model and per-variant `reasoning_effort` and provider-specific `extra_body` fields in `providers.json`.

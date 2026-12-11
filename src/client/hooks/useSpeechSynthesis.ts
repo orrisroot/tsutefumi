@@ -6,9 +6,14 @@ import {
   splitTextForSpeech,
 } from "../utils/speech";
 
+/** How long a button reports that no on-device voice fits its language. */
+const VOICE_UNAVAILABLE_NOTICE_MS = 4000;
+
 export interface UseSpeechSynthesisResult {
   isSupported: boolean;
   speakingKey: string | null;
+  /** Key of the button whose last press found no on-device voice (shown briefly). */
+  voiceUnavailableKey: string | null;
   speak: (key: string, text: string, langCode: string, fallbackLocale?: string) => void;
   stop: () => void;
 }
@@ -16,6 +21,8 @@ export interface UseSpeechSynthesisResult {
 export function useSpeechSynthesis(): UseSpeechSynthesisResult {
   const isSupported = isSpeechSynthesisSupported();
   const [speakingKey, setSpeakingKey] = useState<string | null>(null);
+  const [voiceUnavailableKey, setVoiceUnavailableKey] = useState<string | null>(null);
+  const unavailableTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const speakingKeyRef = useRef<string | null>(null);
   const sessionIdRef = useRef(0);
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
@@ -23,6 +30,12 @@ export function useSpeechSynthesis(): UseSpeechSynthesisResult {
   useEffect(() => {
     speakingKeyRef.current = speakingKey;
   }, [speakingKey]);
+
+  useEffect(() => {
+    return () => {
+      if (unavailableTimerRef.current !== null) clearTimeout(unavailableTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!isSupported) return;
@@ -75,14 +88,6 @@ export function useSpeechSynthesis(): UseSpeechSynthesisResult {
       if (chunks.length === 0) return;
 
       const synth = window.speechSynthesis;
-      const sessionId = ++sessionIdRef.current;
-
-      try {
-        synth.cancel();
-      } catch {
-        // Ignore cancel errors
-      }
-
       const bcp47 = resolveSpeechLang(langCode, text, fallbackLocale);
       let voices = voicesRef.current;
       if (voices.length === 0) {
@@ -93,7 +98,26 @@ export function useSpeechSynthesis(): UseSpeechSynthesisResult {
           voices = [];
         }
       }
+      // Only on-device voices: without one, the browser's default voice may be an online
+      // service that receives the text, so do not speak at all.
       const selectedVoice = pickBestVoice(voices, bcp47);
+      if (!selectedVoice) {
+        if (unavailableTimerRef.current !== null) clearTimeout(unavailableTimerRef.current);
+        setVoiceUnavailableKey(key);
+        unavailableTimerRef.current = setTimeout(() => {
+          unavailableTimerRef.current = null;
+          setVoiceUnavailableKey(null);
+        }, VOICE_UNAVAILABLE_NOTICE_MS);
+        return;
+      }
+      setVoiceUnavailableKey((prev) => (prev === key ? null : prev));
+
+      const sessionId = ++sessionIdRef.current;
+      try {
+        synth.cancel();
+      } catch {
+        // Ignore cancel errors
+      }
 
       setSpeakingKey(key);
 
@@ -106,10 +130,8 @@ export function useSpeechSynthesis(): UseSpeechSynthesisResult {
         }
 
         const utterance = new SpeechSynthesisUtterance(chunk);
-        utterance.lang = selectedVoice?.lang || bcp47;
-        if (selectedVoice) {
-          utterance.voice = selectedVoice;
-        }
+        utterance.lang = selectedVoice.lang || bcp47;
+        utterance.voice = selectedVoice;
 
         utterance.onend = () => {
           if (sessionIdRef.current !== sessionId) return;
@@ -139,5 +161,5 @@ export function useSpeechSynthesis(): UseSpeechSynthesisResult {
     [isSupported, stop],
   );
 
-  return { isSupported, speakingKey, speak, stop };
+  return { isSupported, speakingKey, voiceUnavailableKey, speak, stop };
 }

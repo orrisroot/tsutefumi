@@ -42,40 +42,32 @@ export function resolveSpeechLang(langCode: string, text: string, fallbackLocale
 }
 
 /**
- * Pick the best available browser voice matching a BCP 47 language tag.
+ * Pick the best on-device browser voice matching a BCP 47 language tag.
+ *
+ * Remote voices (`localService: false`, e.g. Chrome's "Google 日本語") send the
+ * spoken text to an online speech service, so they are never chosen: TsuteFumi
+ * only sends text to the LLM provider the user picked. Returns null when no
+ * on-device voice fits; callers must then not speak, because the browser's
+ * default voice for the language may itself be remote.
  */
 export function pickBestVoice<T extends SpeechVoiceLike>(
   voices: readonly T[],
   bcp47Lang: string,
 ): T | null {
-  if (voices.length === 0) return null;
+  const localVoices = voices.filter((v) => v.localService === true);
+  if (localVoices.length === 0) return null;
   const target = bcp47Lang.toLowerCase();
   const base = target.split("-")[0] ?? target;
 
-  const exactMatches = voices.filter((v) => v.lang.toLowerCase() === target);
-  if (exactMatches.length > 0) {
-    return (
-      exactMatches.find((v) => v.localService && v.default) ??
-      exactMatches.find((v) => v.localService) ??
-      exactMatches[0] ??
-      null
-    );
-  }
-
-  const baseMatches = voices.filter((v) => {
-    const vLang = v.lang.toLowerCase();
-    return vLang === base || vLang.startsWith(`${base}-`);
-  });
-  if (baseMatches.length > 0) {
-    return (
-      baseMatches.find((v) => v.localService && v.default) ??
-      baseMatches.find((v) => v.localService) ??
-      baseMatches[0] ??
-      null
-    );
-  }
-
-  return null;
+  const exactMatches = localVoices.filter((v) => v.lang.toLowerCase() === target);
+  const candidates =
+    exactMatches.length > 0
+      ? exactMatches
+      : localVoices.filter((v) => {
+          const vLang = v.lang.toLowerCase();
+          return vLang === base || vLang.startsWith(`${base}-`);
+        });
+  return candidates.find((v) => v.default) ?? candidates[0] ?? null;
 }
 
 /**

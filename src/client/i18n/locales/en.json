@@ -75,6 +75,8 @@
     "stopSpeakingTitle": "Stop reading aloud",
     "speak": "Listen",
     "speaking": "Stop",
+    "noLocalVoice": "No voice",
+    "noLocalVoiceTitle": "No on-device voice for this language. Text is never sent to online voice services.",
     "backTranslateButton": "Back-translate",
     "backTranslateTitle": "Translate the output back to the source language to verify nuance",
     "backTranslatePanelTitle": "Back-Translation",

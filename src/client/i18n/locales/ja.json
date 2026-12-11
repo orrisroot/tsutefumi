@@ -75,6 +75,8 @@
     "stopSpeakingTitle": "読み上げを停止",
     "speak": "読み上げ",
     "speaking": "停止",
+    "noLocalVoice": "音声なし",
+    "noLocalVoiceTitle": "この言語の端末内の音声がないため読み上げできません（文章を外部の音声サービスへ送らないため）",
     "backTranslateButton": "逆翻訳",
     "backTranslateTitle": "訳文を元の言語へ逆翻訳してニュアンスを確認",
     "backTranslatePanelTitle": "逆翻訳（ニュアンス確認）",

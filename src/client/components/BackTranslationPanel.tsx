@@ -1,18 +1,9 @@
-import {
-  ArrowLeftRight,
-  Check,
-  Copy,
-  Loader2,
-  RotateCcw,
-  Square,
-  Volume2,
-  VolumeX,
-  X,
-} from "lucide-react";
+import { ArrowLeftRight, Check, Copy, Loader2, RotateCcw, Square, X } from "lucide-react";
 import { useState } from "react";
 import { useI18n } from "../i18n";
 import type { LanguageOption } from "../types";
 import { Dropdown } from "./Dropdown";
+import { SpeakButton, type SpeakButtonState } from "./SpeakButton";
 import { ThinkingDisclosure } from "./ThinkingDisclosure";
 import { buttonClass, iconButtonClass } from "./ui/styles";
 
@@ -25,7 +16,7 @@ export interface BackTranslationPanelProps {
   isBackTranslating: boolean;
   backTranslateError: string | null;
   ttsSupported: boolean;
-  isSpeaking: boolean;
+  speakState: SpeakButtonState;
   onSpeak: () => void;
   onChangeLang: (lang: string) => void;
   onRun: () => void;
@@ -42,7 +33,7 @@ export function BackTranslationPanel({
   isBackTranslating,
   backTranslateError,
   ttsSupported,
-  isSpeaking,
+  speakState,
   onSpeak,
   onChangeLang,
   onRun,
@@ -93,25 +84,11 @@ export function BackTranslationPanel({
           </div>
 
           {!isBackTranslating && ttsSupported && backTranslatedText && (
-            <button
-              type="button"
+            <SpeakButton
+              state={speakState}
+              idleTitle={w.speakBackTranslationTitle}
               onClick={onSpeak}
-              title={isSpeaking ? w.stopSpeakingTitle : w.speakBackTranslationTitle}
-              aria-label={isSpeaking ? w.stopSpeakingTitle : w.speakBackTranslationTitle}
-              className={buttonClass(isSpeaking ? "selected" : "secondary", "xs")}
-            >
-              {isSpeaking ? (
-                <>
-                  <VolumeX className="h-3 w-3" />
-                  <span>{w.speaking}</span>
-                </>
-              ) : (
-                <>
-                  <Volume2 className="h-3 w-3" />
-                  <span>{w.speak}</span>
-                </>
-              )}
-            </button>
+            />
           )}
         </div>
 
