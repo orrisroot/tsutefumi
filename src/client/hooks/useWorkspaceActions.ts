@@ -121,6 +121,9 @@ export function useWorkspaceActions({
   const { messages } = useI18n();
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
+  // Bumped whenever the workspace is replaced, so a slower history load that finishes later
+  // (click A, then B; or click A, then New) cannot overwrite the newer content.
+  const historyLoadSeqRef = useRef(0);
 
   const handleSelectTone = useCallback(
     (toneId: string) => {
@@ -150,6 +153,7 @@ export function useWorkspaceActions({
 
   const handleSendDocumentToTextWorkspace = useCallback(async () => {
     if (!parsedDoc || !docOutput) return;
+    historyLoadSeqRef.current += 1;
     resetBackTranslation();
     const nextSource = parsedDoc.sourcePreview.slice(0, MAX_SOURCE_TEXT_CHARS);
     const nextTranslated = docOutput.previewText;
@@ -280,6 +284,7 @@ export function useWorkspaceActions({
   ]);
 
   const handleNewTranslation = useCallback(() => {
+    historyLoadSeqRef.current += 1;
     abortTranslation();
     resetBackTranslation();
     markAutoTranslated();
@@ -309,12 +314,14 @@ export function useWorkspaceActions({
 
   const handleSelectHistory = useCallback(
     async (id: string) => {
+      const loadSeq = ++historyLoadSeqRef.current;
       abortTranslation();
       resetBackTranslation();
       setTranslateError(null);
       setQaError(null);
       try {
         const detail = await historyStore.get(id);
+        if (loadSeq !== historyLoadSeqRef.current) return;
         if (!detail) {
           setTranslateError(messagesRef.current.app.historyNotFound);
           void loadHistories();
@@ -359,6 +366,7 @@ export function useWorkspaceActions({
           setSidebarOpen(false);
         }
       } catch (err) {
+        if (loadSeq !== historyLoadSeqRef.current) return;
         setTranslateError(
           err instanceof Error ? err.message : messagesRef.current.app.historyLoadFailed,
         );
