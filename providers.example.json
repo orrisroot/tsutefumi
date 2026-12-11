@@ -2,7 +2,7 @@
   {
     "id": "lm-studio",
     "name": "LM Studio (Local)",
-    "description": "Local LM Studio OpenAI-compatible server",
+    "description": "Local LM Studio server",
     "base_url": "http://localhost:1234/v1",
     "api_key": "",
     "models": [],
@@ -13,7 +13,7 @@
   {
     "id": "ollama",
     "name": "Ollama (Local)",
-    "description": "Local Ollama OpenAI-compatible endpoint",
+    "description": "Local Ollama endpoint",
     "base_url": "http://localhost:11434/v1",
     "api_key": "",
     "models": [],
@@ -23,7 +23,7 @@
   },
   {
     "id": "private-llm",
-    "name": "Private OpenAI-Compatible Server (Example)",
+    "name": "Private LLM Server (Example)",
     "description": "Example authenticated server with a curated model allowlist",
     "base_url": "http://192.168.1.100:8000/v1",
     "api_key": "sk-replace-with-your-api-key",

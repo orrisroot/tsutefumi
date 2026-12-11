@@ -219,7 +219,7 @@
     "minutesAgo": "{count}m ago",
     "hoursAgo": "{count}h ago",
     "privateModeBanner": "Private Mode is active — new translations and Q&A are kept only in memory and not saved to this browser.",
-    "memoryFallbackNotice": "Browser storage (IndexedDB) is unavailable; history is kept only for this tab session."
+    "memoryFallbackNotice": "Browser storage is unavailable; history is kept only for this tab session."
   },
   "languages": {
     "auto": "Auto Detect",
@@ -349,7 +349,7 @@
         "title": "3. Input Data and Browser History",
         "paragraphs": [
           "Text, documents, and questions you submit are sent to the LLM provider configured on the server for processing. Before submitting personal, confidential, proprietary, or otherwise restricted information, review the policies of your organization or environment and the data-handling practices of the configured provider, and exercise your own judgment.",
-          "By default, translation and Q&A histories are stored locally in your browser (IndexedDB). If you use a shared device or do not want to keep a local history, enable Private Mode in the header or clear your history after use."
+          "By default, translation and Q&A histories are stored locally in your browser. If you use a shared device or do not want to keep a local history, enable Private Mode in the header or clear your history after use."
         ]
       },
       "usageRights": {
@@ -438,7 +438,7 @@
     "profileConfirmDeleteButton": "Delete profile",
     "privateModeBanner": "Private Mode is active — saved rules and glossaries are paused during translation/Q&A, and adding, editing, or importing is disabled.",
     "privateModeReadOnly": "Changes cannot be saved to this browser while Private Mode is active.",
-    "memoryFallbackNotice": "Browser storage (IndexedDB) is unavailable; rules are kept only for this tab session.",
+    "memoryFallbackNotice": "Browser storage is unavailable; rules are kept only for this tab session.",
     "addRuleButton": "Add rule",
     "editRuleTitle": "Edit rule",
     "newRuleTitle": "New preference rule",

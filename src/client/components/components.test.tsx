@@ -350,7 +350,7 @@ describe("React component rendering & security invariants", () => {
     expect(html).toContain("お見積りの件についてご連絡いたしました。");
     expect(html).toContain("I am writing regarding the quotation.");
     expect(html).toContain("Private Mode is active");
-    expect(html).toContain("IndexedDB");
+    expect(html).toContain("Browser storage is unavailable");
     expect(html).toContain(">4<");
 
     const closedHtml = renderWithI18n(

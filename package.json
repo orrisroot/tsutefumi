@@ -2,7 +2,7 @@
   "name": "tsutefumi",
   "private": true,
   "version": "0.4.0",
-  "description": "Contextual translation workspace with backend-managed OpenAI-compatible local LLM providers",
+  "description": "Contextual translation workspace with backend-managed local LLM providers",
   "license": "MIT",
   "homepage": "https://github.com/orrisroot/tsutefumi",
   "repository": {

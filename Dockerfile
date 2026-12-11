@@ -16,7 +16,7 @@ FROM node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f42
 WORKDIR /app
 
 LABEL org.opencontainers.image.title="TsuteFumi" \
-      org.opencontainers.image.description="Contextual translation workspace with backend-managed OpenAI-compatible local LLM providers" \
+      org.opencontainers.image.description="Contextual translation workspace with backend-managed local LLM providers" \
       org.opencontainers.image.url="https://github.com/orrisroot/tsutefumi" \
       org.opencontainers.image.source="https://github.com/orrisroot/tsutefumi" \
       org.opencontainers.image.documentation="https://github.com/orrisroot/tsutefumi/blob/main/docs/deployment.md" \
