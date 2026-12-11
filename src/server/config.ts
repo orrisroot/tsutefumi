@@ -17,13 +17,13 @@ export interface ServerConfig {
   corsAllowAllOrigins: boolean;
   trustProxy: boolean;
   trustedProxyHops: number;
-  trustedProxyIps: string[];
   /**
-   * Peers whose TRUSTED_AUTH_USER_HEADER is believed: TRUSTED_PROXY_IPS when set, otherwise
-   * loopback only. Other hosts on the LAN or container network cannot set the identity themselves.
+   * Peers whose X-Forwarded-* and TRUSTED_AUTH_USER_HEADER are believed: TRUSTED_PROXY_IPS when
+   * set, otherwise loopback only.
    */
-  trustedAuthProxyIps: string[];
+  trustedProxyIps: string[];
   trustedAuthUserHeader: string;
+  /** Defaults to true when TRUSTED_AUTH_USER_HEADER is set. */
   trustedAuthRequired: boolean;
   rateLimitWindowSeconds: number;
   rateLimitMaxRequests: number;
@@ -31,6 +31,7 @@ export interface ServerConfig {
   maxConcurrentStreamsPerIp: number;
   logLevel: LogLevel;
   logFormat: LogFormat;
+  /** True only with METRICS_ENABLED=true and a METRICS_AUTH_TOKEN. */
   metricsEnabled: boolean;
   metricsAuthToken: string;
   warnings: string[];
@@ -40,7 +41,6 @@ const BASE_PATH_SEGMENT_RE = /^[A-Za-z0-9._~-]+$/;
 const STRICT_NON_NEGATIVE_INT_RE = /^\d+$/;
 const LOOPBACK_BIND_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 const DEFAULT_LOOPBACK_ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
-const LOOPBACK_PROXY_IPS = ["127.0.0.1/8", "::1/128"];
 
 /**
  * Normalize a configured reverse-proxy subpath (e.g. `translate`, `/translate/`,
@@ -174,10 +174,8 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerCo
   const configuredProxyIps = parseCsvList(env.TRUSTED_PROXY_IPS);
   const trustedProxyIps =
     configuredProxyIps.length > 0 ? configuredProxyIps : [...DEFAULT_TRUSTED_PROXY_IPS];
-  const trustedAuthProxyIps =
-    configuredProxyIps.length > 0 ? configuredProxyIps : [...LOOPBACK_PROXY_IPS];
   const trustedAuthUserHeader = (env.TRUSTED_AUTH_USER_HEADER || "").trim();
-  const trustedAuthRequired = parseBool(env.TRUSTED_AUTH_REQUIRED, false);
+  const trustedAuthRequired = parseBool(env.TRUSTED_AUTH_REQUIRED, trustedAuthUserHeader !== "");
   if (trustedAuthRequired && !trustedAuthUserHeader) {
     warnings.push(
       "TRUSTED_AUTH_REQUIRED=true has no effect without TRUSTED_AUTH_USER_HEADER: /api/* stays open to unauthenticated requests.",
@@ -185,18 +183,10 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerCo
   }
   if (trustedAuthUserHeader && !trustProxy) {
     warnings.push(
-      "TRUSTED_AUTH_USER_HEADER is set while TRUST_PROXY=false; proxy auth header will be ignored until TRUST_PROXY=true.",
+      trustedAuthRequired
+        ? "TRUSTED_AUTH_USER_HEADER is ignored while TRUST_PROXY=false, so /api/* answers 401 until TRUST_PROXY=true."
+        : "TRUSTED_AUTH_USER_HEADER is ignored while TRUST_PROXY=false.",
     );
-  }
-  if (trustProxy && configuredProxyIps.length === 0) {
-    warnings.push(
-      `TRUST_PROXY=true without TRUSTED_PROXY_IPS trusts X-Forwarded-For from any private-network peer (${DEFAULT_TRUSTED_PROXY_IPS.join(", ")}), so hosts on those networks can pick their rate-limit bucket. Set TRUSTED_PROXY_IPS to your reverse proxy's address.`,
-    );
-    if (trustedAuthUserHeader) {
-      warnings.push(
-        `TRUSTED_AUTH_USER_HEADER is only accepted from loopback peers (${LOOPBACK_PROXY_IPS.join(", ")}) until TRUSTED_PROXY_IPS lists your authenticating proxy.`,
-      );
-    }
   }
 
   const rawAllowedHosts = parseCsvList(env.ALLOWED_HOSTS);
@@ -241,17 +231,18 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerCo
   );
   const logLevel = parseLogLevel(env.LOG_LEVEL, "info");
   const logFormat = parseLogFormat(env.LOG_FORMAT, "json");
-  const metricsEnabled = parseBool(env.METRICS_ENABLED, false);
   const metricsAuthToken = (env.METRICS_AUTH_TOKEN || "").trim();
+  const metricsRequested = parseBool(env.METRICS_ENABLED, false);
+  const metricsEnabled = metricsRequested && metricsAuthToken !== "";
 
   if (corsAllowAllOrigins) {
     warnings.push(
       "CORS_ALLOW_ALL_ORIGINS=true disables cross-origin POST restrictions; avoid using this on private networks or behind proxy authentication.",
     );
   }
-  if (metricsEnabled && !metricsAuthToken) {
+  if (metricsRequested && !metricsAuthToken) {
     warnings.push(
-      "METRICS_ENABLED=true without METRICS_AUTH_TOKEN exposes /api/metrics without authentication.",
+      "METRICS_ENABLED=true is ignored without METRICS_AUTH_TOKEN: /api/metrics stays disabled.",
     );
   }
   if (rateLimitMaxRequests === 0) {
@@ -275,7 +266,6 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerCo
     trustProxy,
     trustedProxyHops,
     trustedProxyIps,
-    trustedAuthProxyIps,
     trustedAuthUserHeader,
     trustedAuthRequired,
     rateLimitWindowSeconds,

@@ -56,7 +56,6 @@ Environment=HOST=127.0.0.1
 Environment=PORT=8000
 Environment=ALLOWED_HOSTS=translate.example.com
 Environment=TRUST_PROXY=true
-Environment=TRUSTED_PROXY_IPS=127.0.0.1/8,::1/128
 Environment=LLM_PROVIDERS_FILE=/opt/tsutefumi/providers.json
 ExecStart=/usr/bin/node /opt/tsutefumi/dist/server/index.mjs
 Restart=on-failure
@@ -172,13 +171,13 @@ Container configuration notes:
 - **SELinux Hosts (Podman)**: Append `,Z` to the read-only directory mount in `compose.yml`:
   `./config:/app/config:ro,Z`.
 - **Provider Secrets**: Prefer mounting `./config/providers.json` (or Docker/Podman secrets referenced by `LLM_PROVIDERS_FILE`) over `LLM_PROVIDERS_JSON` so API keys stay out of container environment metadata (`docker inspect` / `/proc`).
-- **Reverse Proxy**: Uncomment `TRUST_PROXY: "true"`, `TRUSTED_PROXY_IPS`, and `ALLOWED_HOSTS` under `environment` in `compose.yml` when serving behind Caddy, Nginx, or Apache.
+- **Reverse Proxy**: Uncomment `TRUST_PROXY: "true"`, `TRUSTED_PROXY_IPS`, and `ALLOWED_HOSTS` under `environment` in `compose.yml` when serving behind Caddy, Nginx, or Apache. Set `TRUSTED_PROXY_IPS` to the proxy's address as the container sees it; for a proxy on the host, that is the gateway of the Compose network (`docker network inspect <project>_default`). Only loopback peers are trusted when it is unset.
 
 ## HTTPS Reverse Proxy
 
-Because `/api/translate/stream`, `/api/qa/stream`, and `/api/format/stream` use Server-Sent Events (SSE), disable proxy response buffering and set an upstream read timeout of `600s` so streamed tokens flush immediately. A client that stops reading a stream for 30 seconds is disconnected so it cannot hold a concurrency slot. When running behind a trusted reverse proxy, set `TRUST_PROXY=true`, preserve the incoming `Host` header, and set `TRUST_PROXY_HOPS` if multiple trusted proxies sit in front of TsuteFumi.
+Because `/api/translate/stream`, `/api/qa/stream`, and `/api/format/stream` use Server-Sent Events (SSE), disable proxy response buffering and set an upstream read timeout of `600s` so streamed tokens flush immediately. A client that stops reading a stream for 30 seconds is disconnected so it cannot hold a concurrency slot. When running behind a trusted reverse proxy, set `TRUST_PROXY=true`, set `TRUSTED_PROXY_IPS` unless the proxy connects from loopback, preserve the incoming `Host` header, and set `TRUST_PROXY_HOPS` if multiple trusted proxies sit in front of TsuteFumi.
 
-> **Access Control & Trusted Auth Header Integration:** TsuteFumi delegates user authentication to your reverse proxy or network layer (such as Basic Auth, OAuth2 Proxy, Authelia, Tailscale, or Cloudflare Access). When your authenticating proxy injects a verified identity header (such as `X-Forwarded-User` or `Cf-Access-Authenticated-User-Email`), configure `TRUST_PROXY=true`, `TRUSTED_PROXY_IPS`, `TRUSTED_AUTH_USER_HEADER=<header>`, and optionally `TRUSTED_AUTH_REQUIRED=true` to require authentication on `/api/*` (`401` when missing) and scope rate and concurrency limits per hashed user identity. Set `TRUSTED_PROXY_IPS` to the authenticating proxy's address: without it, the identity header is believed only from loopback peers (unlike `X-Forwarded-For`, which then falls back to all private networks), so a proxy on a container or LAN network is ignored. Configure the proxy to overwrite or strip the identity header on every request so clients cannot supply their own.
+> **Access Control & Trusted Auth Header Integration:** TsuteFumi delegates user authentication to your reverse proxy or network layer (such as Basic Auth, OAuth2 Proxy, Authelia, Tailscale, or Cloudflare Access). When your authenticating proxy injects a verified identity header (such as `X-Forwarded-User` or `Cf-Access-Authenticated-User-Email`), configure `TRUST_PROXY=true`, `TRUSTED_PROXY_IPS`, and `TRUSTED_AUTH_USER_HEADER=<header>`. `/api/*` then answers `401` to requests without the header (set `TRUSTED_AUTH_REQUIRED=false` to make authentication optional), and rate and concurrency limits apply per hashed user identity. Set `TRUSTED_PROXY_IPS` to the authenticating proxy's address: without it, only loopback peers are trusted, so a proxy on a container or LAN network is ignored. Configure the proxy to overwrite or strip the identity header on every request so clients cannot supply their own.
 
 ### Caddy
 
@@ -315,6 +314,6 @@ ProxyPassReverse /translate/ http://127.0.0.1:8000/translate/
 
 - **Health Check**: Verify the running server with `curl http://127.0.0.1:8000/api/health` (expected response: `{"status":"ok"}`).
 - **Structured Logging**: The server writes NDJSON logs to stdout/stderr by default (`LOG_FORMAT=json`, `LOG_LEVEL=info`), recording request latency, TTFT, provider status, and token counts while redacting secrets and omitting user text. Use `LOG_FORMAT=pretty` for human-readable terminal logs.
-- **Metrics Endpoint**: Set `METRICS_ENABLED=true` (and optionally `METRICS_AUTH_TOKEN=<secret>`) to enable `GET /api/metrics` for JSON snapshots or `GET /api/metrics?format=prometheus` for Prometheus scraping (`Authorization: Bearer <secret>` when protected).
+- **Metrics Endpoint**: Set `METRICS_ENABLED=true` and `METRICS_AUTH_TOKEN=<secret>` to enable `GET /api/metrics` for JSON snapshots or `GET /api/metrics?format=prometheus` for Prometheus scraping, with `Authorization: Bearer <secret>`. Without a token the endpoint stays disabled.
 - **Hot-Reloading Providers**: Edits to `providers.json` (or `LLM_PROVIDERS_FILE`) reload automatically on the running server.
 - **Rate & Stream Limits**: Tune `RATE_LIMIT_WINDOW_SECONDS`, `RATE_LIMIT_MAX_REQUESTS`, `MAX_CONCURRENT_STREAMS`, and `MAX_CONCURRENT_STREAMS_PER_IP` as documented in [README.md](../README.md#environment-variables).

@@ -45,7 +45,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Security
 
 - **Host Allowlist by Default**: Check `Host` headers against `localhost`, `127.0.0.1`, and `[::1]` on every bind address when `ALLOWED_HOSTS` is unset (previously only loopback binds without `TRUST_PROXY`), and warn when clients may use another name.
-- **Trusted Proxy Identity**: Believe `TRUSTED_AUTH_USER_HEADER` only from `TRUSTED_PROXY_IPS` (or loopback peers when unset), never treat an unknown socket peer as a trusted proxy, and warn at startup about `TRUST_PROXY=true` without `TRUSTED_PROXY_IPS` and `TRUSTED_AUTH_REQUIRED=true` without `TRUSTED_AUTH_USER_HEADER`.
+- **Trusted Proxies**: Believe `X-Forwarded-*` headers and `TRUSTED_AUTH_USER_HEADER` only from `TRUSTED_PROXY_IPS`, which now defaults to loopback peers instead of all private networks, never treat an unknown socket peer as a trusted proxy, and warn at startup when `TRUSTED_AUTH_REQUIRED=true` has no `TRUSTED_AUTH_USER_HEADER`.
+- **Fail-Closed Authentication & Metrics**: Require the identity header on `/api/*` by default once `TRUSTED_AUTH_USER_HEADER` is set (`TRUSTED_AUTH_REQUIRED=false` makes it optional), and keep `/api/metrics` disabled unless `METRICS_AUTH_TOKEN` is set.
 - **Early Request Refusal**: Refuse stream requests over the rate limit or during shutdown before the request body is buffered, so oversized bodies count toward the limit.
 - **Error Redaction**: Redact internal host names (`localhost`, `.local`, `.internal`, `.corp`, `.svc`, and similar) from upstream error text.
 - **On-Device Speech Only**: Read aloud only with on-device voices and show "No voice" when none fits, instead of falling back to online voices that receive the text.

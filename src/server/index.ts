@@ -43,7 +43,7 @@ const authProvider = config.trustedAuthUserHeader
       isTrustedProxy: (c) =>
         isTrustedProxyRequest(c, {
           trustProxy: config.trustProxy,
-          trustedProxyIps: config.trustedAuthProxyIps,
+          trustedProxyIps: config.trustedProxyIps,
         }),
     })
   : undefined;

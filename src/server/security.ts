@@ -22,18 +22,8 @@ export interface ClientIpOptions {
   socketIp?: string | null;
 }
 
-/**
- * Default trusted proxy CIDRs applied when `TRUST_PROXY=true` and `TRUSTED_PROXY_IPS`
- * is not explicitly narrowed (loopback + RFC1918/ULA internal proxy networks).
- */
-export const DEFAULT_TRUSTED_PROXY_IPS: readonly string[] = [
-  "127.0.0.1/8",
-  "::1/128",
-  "10.0.0.0/8",
-  "172.16.0.0/12",
-  "192.168.0.0/16",
-  "fc00::/7",
-];
+/** Trusted proxy CIDRs when `TRUST_PROXY=true` and `TRUSTED_PROXY_IPS` is unset: loopback only. */
+export const DEFAULT_TRUSTED_PROXY_IPS: readonly string[] = ["127.0.0.1/8", "::1/128"];
 
 const MAX_TRACKED_IPS = 10_000;
 const MAX_IP_LENGTH = 64;

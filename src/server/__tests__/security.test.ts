@@ -1081,6 +1081,15 @@ describe("API security controls", () => {
     expect(riskyCfg.allowedHosts).toEqual([]);
     expect(riskyCfg.warnings.length).toBeGreaterThanOrEqual(5);
 
+    // Metrics need a token: without one they stay off
+    expect(riskyCfg.metricsEnabled).toBe(false);
+    expect(riskyCfg.warnings).toContain(
+      "METRICS_ENABLED=true is ignored without METRICS_AUTH_TOKEN: /api/metrics stays disabled.",
+    );
+    const metricsCfg = loadServerConfig({ METRICS_ENABLED: "true", METRICS_AUTH_TOKEN: "token" });
+    expect(metricsCfg.metricsEnabled).toBe(true);
+    expect(metricsCfg.warnings).toEqual([]);
+
     const authWithoutProxyCfg = loadServerConfig({
       TRUST_PROXY: "false",
       TRUSTED_AUTH_USER_HEADER: "X-Forwarded-User",
@@ -1092,32 +1101,30 @@ describe("API security controls", () => {
       true,
     );
 
-    // Without TRUSTED_PROXY_IPS, forwarded client addresses keep the private-network default but
-    // the identity header is believed only from loopback peers, and both choices are warned about.
+    // Without TRUSTED_PROXY_IPS only loopback peers are trusted, for forwarded addresses and the
+    // identity header alike; the identity header makes authentication required by default.
     const authDefaultProxyCfg = loadServerConfig({
       TRUST_PROXY: "true",
       TRUSTED_AUTH_USER_HEADER: "X-Forwarded-User",
+      ALLOWED_HOSTS: "translate.example.com",
     });
-    expect(authDefaultProxyCfg.trustedProxyIps).toContain("192.168.0.0/16");
-    expect(authDefaultProxyCfg.trustedAuthProxyIps).toEqual(["127.0.0.1/8", "::1/128"]);
-    expect(authDefaultProxyCfg.warnings.some((w) => w.startsWith("TRUST_PROXY=true without"))).toBe(
-      true,
-    );
-    expect(
-      authDefaultProxyCfg.warnings.some((w) => w.includes("only accepted from loopback peers")),
-    ).toBe(true);
+    expect(authDefaultProxyCfg.trustedProxyIps).toEqual(["127.0.0.1/8", "::1/128"]);
+    expect(authDefaultProxyCfg.trustedAuthRequired).toBe(true);
+    expect(authDefaultProxyCfg.warnings).toEqual([]);
     const lanProxy = new Hono().get("/", (c) =>
       c.json({
         lanPeer: isTrustedProxyRequest(c, {
           trustProxy: true,
-          trustedProxyIps: authDefaultProxyCfg.trustedAuthProxyIps,
+          trustedProxyIps: authDefaultProxyCfg.trustedProxyIps,
           socketIp: "192.168.1.20",
         }),
         loopbackPeer: isTrustedProxyRequest(c, {
           trustProxy: true,
-          trustedProxyIps: authDefaultProxyCfg.trustedAuthProxyIps,
+          trustedProxyIps: authDefaultProxyCfg.trustedProxyIps,
           socketIp: "127.0.0.1",
         }),
+        // The built-in default is loopback only too
+        lanPeerWithoutList: isTrustedProxyRequest(c, { trustProxy: true, socketIp: "10.0.0.8" }),
         // A peer that cannot be identified is never trusted
         unknownPeer: isTrustedProxyRequest(c, { trustProxy: true }),
       }),
@@ -1125,15 +1132,28 @@ describe("API security controls", () => {
     expect(await (await lanProxy.request("/")).json()).toEqual({
       lanPeer: false,
       loopbackPeer: true,
+      lanPeerWithoutList: false,
       unknownPeer: false,
     });
+
+    // Optional authentication has to be asked for explicitly
+    const authOptionalCfg = loadServerConfig({
+      TRUST_PROXY: "true",
+      TRUSTED_PROXY_IPS: "127.0.0.1/32",
+      ALLOWED_HOSTS: "translate.example.com",
+      TRUSTED_AUTH_USER_HEADER: "X-Forwarded-User",
+      TRUSTED_AUTH_REQUIRED: "false",
+    });
+    expect(authOptionalCfg.trustedAuthRequired).toBe(false);
+    expect(authOptionalCfg.warnings).toEqual([]);
 
     const authExplicitProxyCfg = loadServerConfig({
       TRUST_PROXY: "true",
       TRUSTED_PROXY_IPS: "172.18.0.5/32",
       TRUSTED_AUTH_USER_HEADER: "X-Forwarded-User",
     });
-    expect(authExplicitProxyCfg.trustedAuthProxyIps).toEqual(["172.18.0.5/32"]);
+    expect(authExplicitProxyCfg.trustedProxyIps).toEqual(["172.18.0.5/32"]);
+    expect(authExplicitProxyCfg.trustedAuthRequired).toBe(true);
     expect(authExplicitProxyCfg.warnings).toEqual([
       expect.stringMatching(/^ALLOWED_HOSTS is not set/),
     ]);

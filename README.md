@@ -56,7 +56,7 @@ _Main workspace (shown in Japanese UI) featuring two-pane contextual translation
   - Applies bounded per-provider/model cooldowns after upstream HTTP `429` responses (honouring `Retry-After` up to 300 seconds) while keeping other models on the same provider available.
 - **Usage Telemetry & Structured Logging**
   - Emits structured NDJSON or `pretty` logs with `X-Request-Id` correlation, request latency, time-to-first-token (TTFT), provider health events, and token counts, with secrets redacted and user text omitted.
-  - Exposes optional in-memory metrics at `GET /api/metrics` (JSON or Prometheus exposition format via `?format=prometheus`) when `METRICS_ENABLED=true`, with optional Bearer token authentication (`METRICS_AUTH_TOKEN`).
+  - Exposes optional in-memory metrics at `GET /api/metrics` (JSON or Prometheus exposition format via `?format=prometheus`) when `METRICS_ENABLED=true` and a Bearer token is set in `METRICS_AUTH_TOKEN`.
 - **Browser-Persisted History, Private Mode & Export**
   - Stores translation records, reasoning output, favorites, and Q&A threads locally in the browser (synced across tabs via `BroadcastChannel` and projected as lightweight sidebar summaries), with search, favorite filtering, restoration, and cleanup. Workspace preferences persist in `localStorage` under `tsutefumi_*` keys. The backend is stateless and needs no database.
   - **Private Mode** (toggled from the header) keeps new translations, Q&A exchanges, custom instructions, and document runs strictly in memory.
@@ -161,32 +161,32 @@ See [docs/providers.md](./docs/providers.md) for the full field reference, valid
 
 Copy `.env.example` to `.env` if needed (`.env` is loaded automatically at server startup when present).
 
-| Variable                        | Default                    | Description                                                                                                         |
-| ------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `HOST`                          | `127.0.0.1`                | Bind address for the HTTP server (container image sets `0.0.0.0` internally while `compose.yml` binds `127.0.0.1`)  |
-| `PORT`                          | `8000`                     | Listen port for `/` and `/api/*`                                                                                    |
-| `BASE_PATH`                     | _(empty)_                  | Optional URL subpath prefix (e.g. `/translate`) when a reverse proxy preserves the prefix                           |
-| `ALLOWED_HOSTS`                 | _(loopback names)_         | Comma-separated allowed `Host` headers for DNS rebinding defense (`*` disables; loopback `/api/health` is exempt)   |
-| `LLM_PROVIDERS_FILE`            | `./providers.json`         | Path to the JSON provider configuration file (hot-reloaded on change)                                               |
-| `LLM_PROVIDERS_JSON`            | _(empty)_                  | Inline JSON array taking precedence over `LLM_PROVIDERS_FILE` (cached; prefer mounted files or secrets in prod)     |
-| `MODEL_ID_SECRET`               | _(random per process)_     | Optional HMAC secret for stable opaque model IDs (`m_...`) across server restarts and multiple replicas             |
-| `STATIC_DIR`                    | `./dist/client`            | Path to the compiled frontend static assets directory                                                               |
-| `CORS_ALLOWED_ORIGINS`          | _(empty)_                  | Comma-separated allowed origins for `/api/*` when serving the frontend from a different origin                      |
-| `CORS_ALLOW_ALL_ORIGINS`        | `false`                    | Set `true` to allow all CORS origins on `/api/*`                                                                    |
-| `TRUST_PROXY`                   | `false`                    | Set `true` behind a trusted reverse proxy so client IP detection reads `X-Forwarded-For` / `X-Real-IP`              |
-| `TRUST_PROXY_HOPS`              | `1`                        | Number of trusted reverse proxies in front of TsuteFumi (selects rightmost untrusted `X-Forwarded-For` IP)          |
-| `TRUSTED_PROXY_IPS`             | _(loopback + RFC1918/ULA)_ | Comma-separated proxy IPs/CIDRs permitted to supply `X-Forwarded-For` / `X-Forwarded-Proto` when `TRUST_PROXY=true` |
-| `TRUSTED_AUTH_USER_HEADER`      | _(empty)_                  | Proxy identity header (e.g. `X-Forwarded-User`), believed only from `TRUSTED_PROXY_IPS` (loopback when unset)       |
-| `TRUSTED_AUTH_REQUIRED`         | `false`                    | Set `true` (with `TRUST_PROXY=true` and `TRUSTED_AUTH_USER_HEADER`) to reject unauthenticated `/api/*` with `401`   |
-| `RATE_LIMIT_WINDOW_SECONDS`     | `60`                       | Sliding window duration in seconds for API rate limiting (IPv6 clients are bucketed by `/64` prefix)                |
-| `RATE_LIMIT_MAX_REQUESTS`       | `60`                       | Maximum rate-limited `/api/*` requests per client key per window (`0` disables)                                     |
-| `MAX_CONCURRENT_STREAMS`        | `10`                       | Maximum active SSE streams across all clients (`0` disables)                                                        |
-| `MAX_CONCURRENT_STREAMS_PER_IP` | `3`                        | Maximum active SSE streams per client key (`0` disables)                                                            |
-| `LOG_LEVEL`                     | `info`                     | Structured log verbosity (`debug`, `info`, `warn`, `error`, `silent`)                                               |
-| `LOG_FORMAT`                    | `json`                     | Structured log output format (`json` NDJSON or human-readable `pretty`)                                             |
-| `METRICS_ENABLED`               | `false`                    | Set `true` to enable `GET /api/metrics` (JSON and Prometheus formats)                                               |
-| `METRICS_AUTH_TOKEN`            | _(empty)_                  | Optional Bearer token required for `GET /api/metrics` when `METRICS_ENABLED=true`                                   |
-| `VITE_BACKEND_ORIGIN`           | `http://127.0.0.1:${PORT}` | Development-only Vite proxy target for `/api/*`                                                                     |
+| Variable                        | Default                    | Description                                                                                                        |
+| ------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `HOST`                          | `127.0.0.1`                | Bind address for the HTTP server (container image sets `0.0.0.0` internally while `compose.yml` binds `127.0.0.1`) |
+| `PORT`                          | `8000`                     | Listen port for `/` and `/api/*`                                                                                   |
+| `BASE_PATH`                     | _(empty)_                  | Optional URL subpath prefix (e.g. `/translate`) when a reverse proxy preserves the prefix                          |
+| `ALLOWED_HOSTS`                 | _(loopback names)_         | Comma-separated allowed `Host` headers for DNS rebinding defense (`*` disables; loopback `/api/health` is exempt)  |
+| `LLM_PROVIDERS_FILE`            | `./providers.json`         | Path to the JSON provider configuration file (hot-reloaded on change)                                              |
+| `LLM_PROVIDERS_JSON`            | _(empty)_                  | Inline JSON array taking precedence over `LLM_PROVIDERS_FILE` (cached; prefer mounted files or secrets in prod)    |
+| `MODEL_ID_SECRET`               | _(random per process)_     | Optional HMAC secret for stable opaque model IDs (`m_...`) across server restarts and multiple replicas            |
+| `STATIC_DIR`                    | `./dist/client`            | Path to the compiled frontend static assets directory                                                              |
+| `CORS_ALLOWED_ORIGINS`          | _(empty)_                  | Comma-separated allowed origins for `/api/*` when serving the frontend from a different origin                     |
+| `CORS_ALLOW_ALL_ORIGINS`        | `false`                    | Set `true` to allow all CORS origins on `/api/*`                                                                   |
+| `TRUST_PROXY`                   | `false`                    | Set `true` behind a trusted reverse proxy so client IP detection reads `X-Forwarded-For` / `X-Real-IP`             |
+| `TRUST_PROXY_HOPS`              | `1`                        | Number of trusted reverse proxies in front of TsuteFumi (selects rightmost untrusted `X-Forwarded-For` IP)         |
+| `TRUSTED_PROXY_IPS`             | _(loopback)_               | Proxy IPs/CIDRs whose `X-Forwarded-*` and identity headers are believed when `TRUST_PROXY=true`                    |
+| `TRUSTED_AUTH_USER_HEADER`      | _(empty)_                  | Identity header set by an authenticating proxy (e.g. `X-Forwarded-User`)                                           |
+| `TRUSTED_AUTH_REQUIRED`         | _(auto)_                   | `401` for `/api/*` without the identity header; `true` when `TRUSTED_AUTH_USER_HEADER` is set                      |
+| `RATE_LIMIT_WINDOW_SECONDS`     | `60`                       | Sliding window duration in seconds for API rate limiting (IPv6 clients are bucketed by `/64` prefix)               |
+| `RATE_LIMIT_MAX_REQUESTS`       | `60`                       | Maximum rate-limited `/api/*` requests per client key per window (`0` disables)                                    |
+| `MAX_CONCURRENT_STREAMS`        | `10`                       | Maximum active SSE streams across all clients (`0` disables)                                                       |
+| `MAX_CONCURRENT_STREAMS_PER_IP` | `3`                        | Maximum active SSE streams per client key (`0` disables)                                                           |
+| `LOG_LEVEL`                     | `info`                     | Structured log verbosity (`debug`, `info`, `warn`, `error`, `silent`)                                              |
+| `LOG_FORMAT`                    | `json`                     | Structured log output format (`json` NDJSON or human-readable `pretty`)                                            |
+| `METRICS_ENABLED`               | `false`                    | Set `true` to enable `GET /api/metrics` (JSON and Prometheus); requires `METRICS_AUTH_TOKEN`                       |
+| `METRICS_AUTH_TOKEN`            | _(empty)_                  | Bearer token for `GET /api/metrics`; the endpoint stays disabled without it                                        |
+| `VITE_BACKEND_ORIGIN`           | `http://127.0.0.1:${PORT}` | Development-only Vite proxy target for `/api/*`                                                                    |
 
 ## API Overview
 
@@ -195,7 +195,7 @@ All API endpoints are mounted under `/api` (or `<BASE_PATH>/api`). Unmatched pat
 | Method & Path                              | Description                                                                                                                                   |
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/health`                          | Health check (`{"status": "ok"}`, or `503` `{"status": "shutting_down"}` during shutdown draining)                                            |
-| `GET /api/metrics`                         | In-memory telemetry in JSON or Prometheus (`?format=prometheus`) format when `METRICS_ENABLED=true`                                           |
+| `GET /api/metrics`                         | In-memory telemetry in JSON or Prometheus (`?format=prometheus`) format when `METRICS_ENABLED=true` and `METRICS_AUTH_TOKEN` is set           |
 | `GET /api/meta`                            | Supported languages, tone presets, and default English Q&A suggestions                                                                        |
 | `GET /api/providers`                       | Public provider metadata (display names and opaque model IDs)                                                                                 |
 | `GET /api/providers/:providerId/models`    | Configured and/or upstream-discovered models for a provider (discovery cached 5 min; `?refresh=1` refetches)                                  |
