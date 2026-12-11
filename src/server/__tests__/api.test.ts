@@ -2029,6 +2029,58 @@ describe("Personalization & preference extraction API", () => {
     expect(badCtrl.status).toBe(400);
   });
 
+  it("reports model output that cannot be parsed with a code the client can localize", async () => {
+    const app = createApp({
+      registry: { providers: TEST_PROVIDERS },
+      streamChatCompletion: async function* () {
+        yield { kind: "content", text: "Sure! Here are some preferences." };
+      },
+    });
+    const requests = [
+      {
+        path: "/api/preferences/extract/stream",
+        body: {
+          provider_id: "local-lm",
+          source_text: "Could you take a look at this?",
+          translated_text: "こちらをご確認いただけますでしょうか。",
+          source_lang: "en",
+          target_lang: "ja",
+          tone: "standard",
+          qa_messages: [
+            { role: "user", content: "もう少し柔らかくしたいです。" },
+            { role: "assistant", content: "「見てもらえますか？」などが自然です。" },
+          ],
+          existing_preferences: [],
+          ui_lang: "ja",
+        },
+      },
+      {
+        path: "/api/preferences/consolidate/stream",
+        body: {
+          provider_id: "local-lm",
+          rules: ["r1", "r2"].map((id) => ({
+            id,
+            category: "style",
+            rule: `Rule ${id}`,
+            applies_to: ["translate"],
+            scope: { source_lang: "en", target_lang: "ja", tones: [] },
+          })),
+          ui_lang: "ja",
+        },
+      },
+    ];
+    for (const { path, body } of requests) {
+      const res = await app.request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      expect(res.status, path).toBe(200);
+      const events = await parseSseResponse(res);
+      expect(events.at(-1), path).toMatchObject({ type: "error", code: "unexpected_format" });
+    }
+  });
+
   it("streams reasoning and parsed candidates from /api/preferences/extract/stream without leaking raw JSON deltas", async () => {
     const app = createApp({
       registry: { providers: TEST_PROVIDERS },

@@ -197,6 +197,7 @@ export type ApiErrorCode =
   | "reasoning_only"
   | "empty_response"
   | "content_filter"
+  | "unexpected_format"
   | "internal_error";
 
 /** JSON body of an API error response. */

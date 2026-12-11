@@ -380,6 +380,7 @@
     "reasoningOnly": "The model returned only its reasoning, without a result. Please try again or choose another model.",
     "emptyResponse": "The model returned an empty response. Please try again or choose another model.",
     "contentFilter": "The response was blocked by the model's content filter.",
+    "unexpectedFormat": "The model replied in an unexpected format. Please try again or choose another model.",
     "internalError": "An unexpected error occurred on the server. Please try again.",
     "streamTimeout": "The server stopped responding. Please try again.",
     "streamIncomplete": "The response ended before it was complete. Please try again.",

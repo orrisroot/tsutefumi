@@ -23,6 +23,7 @@ const MESSAGE_KEYS: Record<ErrorCode, keyof ApiErrorMessages> = {
   reasoning_only: "reasoningOnly",
   empty_response: "emptyResponse",
   content_filter: "contentFilter",
+  unexpected_format: "unexpectedFormat",
   internal_error: "internalError",
   stream_timeout: "streamTimeout",
   stream_incomplete: "streamIncomplete",

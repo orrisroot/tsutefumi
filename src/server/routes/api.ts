@@ -734,7 +734,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
           defaultTargetLang: data.target_lang,
         });
         if (!parsed.ok) {
-          return { type: "error", message: parsed.error };
+          return { type: "error", message: parsed.error, code: "unexpected_format" };
         }
         return {
           type: "done",
@@ -782,7 +782,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
       }): ConsolidatePreferencesStreamEvent => {
         const parsed = parseConsolidatedRuleGroups(content, data.rules);
         if (!parsed.ok) {
-          return { type: "error", message: parsed.error };
+          return { type: "error", message: parsed.error, code: "unexpected_format" };
         }
         return {
           type: "done",
