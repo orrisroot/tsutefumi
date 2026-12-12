@@ -1,11 +1,24 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Keep the CI action commit SHAs and the Dockerfile base image digest pinned and up to date.",
-  "extends": [
-    "config:recommended",
-    "docker:pinDigests",
-    "helpers:pinGitHubActionDigests",
-    "schedule:weekly"
-  ],
-  "enabledManagers": ["github-actions", "dockerfile"]
+  "description": "Keep the Dockerfile base image and the CI action commit SHAs pinned by digest and up to date. The npm dependencies and the published app image in compose.yml are intentionally out of scope.",
+  "extends": ["config:recommended", "docker:pinDigests", "helpers:pinGitHubActionDigests"],
+  "enabledManagers": ["github-actions", "dockerfile"],
+  "dependencyDashboard": true,
+  "labels": ["dependencies"],
+  "packageRules": [
+    {
+      "description": "Label Docker updates, including the base image shared by both Dockerfile stages.",
+      "matchManagers": ["dockerfile"],
+      "matchDatasources": ["docker"],
+      "labels": ["dependencies", "docker"]
+    },
+    {
+      "description": "Automerge same-tag base image digest updates (e.g. a new node:26-slim patch) once the container-release checks pass. Tag changes and the initial syntax pin stay manual.",
+      "matchManagers": ["dockerfile"],
+      "matchDatasources": ["docker"],
+      "matchUpdateTypes": ["digest"],
+      "automerge": true,
+      "automergeStrategy": "squash"
+    }
+  ]
 }
