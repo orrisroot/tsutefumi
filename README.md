@@ -76,7 +76,7 @@ _Main workspace (shown in Japanese UI) featuring two-pane contextual translation
 
 ## Backend Provider Configuration
 
-Copy `providers.example.json` to `providers.json` (`providers.json` is git-ignored) and configure your LLM providers. The example enables the local LM Studio and Ollama entries; to use the private server entry, replace its `base_url`, `api_key`, and `models`, then set `enabled` to `true`.
+Copy `providers.example.json` to `providers.json` (`providers.json` is git-ignored) and configure your LLM providers. The example enables the local LM Studio and Ollama entries; to use the private server entry, replace its `base_url` and `api_key` (and `models` if your server differs), then set `enabled` to `true`.
 
 ```bash
 cp providers.example.json providers.json
@@ -158,23 +158,7 @@ Configuration notes:
 
 - Leave `models` empty with `"discover_models": true` to discover models from the provider's `/v1/models` endpoint, or combine explicit entries in `models` with `"discover_models": true` to pin defaults and custom labels ahead of discovered models.
 - Specify an explicit `models` list with `"discover_models": false` to expose only approved models.
-- `models` entries accept a model ID string or an object with `id`, optional display `name`, `is_default: true`, per-model request settings (`reasoning_effort`, `extra_body`), and nested `variants`:
-
-  ```json
-  "models": [
-    "qwen3-32b",
-    {
-      "id": "gemma-3-27b-it",
-      "name": "Standard",
-      "reasoning_effort": "low",
-      "is_default": true
-    },
-    {
-      "id": "qwen3-8b",
-      "extra_body": { "enable_thinking": true }
-    }
-  ]
-  ```
+- `models` entries accept a model ID string or an object with `id`, optional display `name`, `is_default: true`, per-model request settings (`reasoning_effort`, `extra_body`), and nested `variants`. The private entry above uses the object form throughout: `Small (Fast)` combines `reasoning_effort: "off"` with `extra_body: { "enable_thinking": false }`, while a bare string such as `"deepseek-v4.1-flash-1017"` is accepted too and displays using its opaque ID.
 - Use nested `variants` inside a model object to define multiple `reasoning_effort` or `extra_body` presets for one upstream model:
 
   ```json
@@ -182,10 +166,15 @@ Configuration notes:
   "models": [
     {
       "id": "qwen4-35b-a3b",
-      "name": "Standard",
+      "name": "Small",
       "variants": [
-        { "name": "Fast", "reasoning_effort": "low", "is_default": true },
-        { "name": "Deep", "reasoning_effort": "high" }
+        {
+          "name": "Fast",
+          "reasoning_effort": "off",
+          "extra_body": { "enable_thinking": false },
+          "is_default": true
+        },
+        { "name": "Deep", "reasoning_effort": "xhigh" }
       ]
     }
   ]
