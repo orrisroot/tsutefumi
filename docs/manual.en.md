@@ -1,3 +1,11 @@
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.svg" />
+    <img alt="TsuteFumi — Translation with Context &amp; Nuance" src="assets/logo-light.svg" width="420" />
+  </picture>
+</div>
+
 # TsuteFumi User Manual
 
 TsuteFumi is a translation workspace that emphasizes context and nuance. This manual explains the screen layout and basic operations — from text translation to document translation, history management, personalization, and glossaries.
@@ -34,20 +42,20 @@ On startup, the screen is laid out as follows.
 
 _Figure 1: The initial screen. The source text is on the left and the translation on the right. On screens 1024px wide or wider, the history sidebar is open on the first visit; on narrower screens it starts closed._
 
-| Area                                 | Description                                                                                                                                                                                       |
-| :----------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Clock icon at the left of the header | Opens and closes the translation history sidebar ([8. Translation History](#8-translation-history)).                                                                                              |
-| Model button in the header           | Opens the menu for choosing the model (and the provider, when there are several) ([1.1 Choosing a Provider and Model](#11-choosing-a-provider-and-model)).                                        |
-| Sliders icon                         | Opens the personalization and glossary settings. A badge shows the number of enabled rules and terms when there are any ([9. Personalization and Glossaries](#9-personalization-and-glossaries)). |
-| Eye-off icon                         | Toggles Private Mode. When enabled, a "Private" badge is shown ([11. Private Mode](#11-private-mode)).                                                                                            |
-| Globe icon ("English")               | Switches the display language (English / 日本語). On first load it is auto-detected from your browser language ([10. Display Settings](#10-display-settings)).                                    |
-| Moon / sun icon                      | Switches between dark mode and light mode ([10. Display Settings](#10-display-settings)).                                                                                                         |
-| Mode switcher (Text / Document)      | Switches between typing text directly and loading a file ([7. Translating Documents](#7-translating-documents)).                                                                                  |
-| Source pane (left)                   | Enter or paste the text to translate (up to 20,000 characters).                                                                                                                                   |
-| Translation pane (right)             | The translation streams in here. Once complete, actions such as Copy, Save, and Back-translate become available.                                                                                  |
-| Tone bar                             | Sets the tone (politeness, interpersonal distance, etc.) and optional additional instructions ([3. Tone and Additional Instructions](#3-tone-and-additional-instructions)).                       |
-| Follow-up Q&A panel                  | Ask questions about the current source text and translation ([5. Follow-up Q&A](#5-follow-up-qa)).                                                                                                |
-| "Disclaimer" in the footer           | Shows the disclaimer and usage notices ([13. Notices and Disclaimer](#13-notices-and-disclaimer)).                                                                                                |
+| Area                                 | Description                                                                                                                                                                                                                 |
+| :----------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Clock icon at the left of the header | Opens and closes the translation history sidebar ([8. Translation History](#8-translation-history)).                                                                                                                        |
+| Model button in the header           | Opens the menu for choosing the model (and the provider, when there are several) ([1.1 Choosing a Provider and Model](#11-choosing-a-provider-and-model)). A "Vision" badge appears when the selected model accepts images. |
+| Sliders icon                         | Opens the personalization and glossary settings. A badge shows the number of enabled rules and terms when there are any ([9. Personalization and Glossaries](#9-personalization-and-glossaries)).                           |
+| Eye-off icon                         | Toggles Private Mode. When enabled, a "Private" badge is shown ([11. Private Mode](#11-private-mode)).                                                                                                                      |
+| Globe icon ("English")               | Switches the display language (English / 日本語). On first load it is auto-detected from your browser language ([10. Display Settings](#10-display-settings)).                                                              |
+| Moon / sun icon                      | Switches between dark mode and light mode ([10. Display Settings](#10-display-settings)).                                                                                                                                   |
+| Mode switcher (Text / Document)      | Switches between typing text directly and loading a file ([7. Translating Documents](#7-translating-documents)).                                                                                                            |
+| Source pane (left)                   | Enter or paste the text to translate (up to 20,000 characters), or transcribe an image ([2.3 Transcribing Text from an Image](#23-transcribing-text-from-an-image)).                                                        |
+| Translation pane (right)             | The translation streams in here. Once complete, actions such as Copy, Save, and Back-translate become available.                                                                                                            |
+| Tone bar                             | Sets the tone (politeness, interpersonal distance, etc.) and optional additional instructions ([3. Tone and Additional Instructions](#3-tone-and-additional-instructions)).                                                 |
+| Follow-up Q&A panel                  | Ask questions about the current source text and translation ([5. Follow-up Q&A](#5-follow-up-qa)).                                                                                                                          |
+| "Disclaimer" in the footer           | Shows the disclaimer and usage notices ([13. Notices and Disclaimer](#13-notices-and-disclaimer)).                                                                                                                          |
 
 Settings such as languages, tone, display language, theme, mode, auto-translate, and whether the history sidebar is open are stored in your browser and carried over to your next visit.
 
@@ -78,7 +86,7 @@ _Figure 2: A business email translated from Japanese to English, with the Busine
    - The ⇄ button in the center swaps the languages. If a translation exists, it moves into the source pane; the translation and Q&A are cleared and the link to the saved history is reset (the history record itself remains in the sidebar).
 2. **Enter the source text**
    - Type or paste into the left pane. When the source is empty, the "Paste" button inserts the contents of your clipboard (your browser permission is required).
-   - To transcribe an image (such as a screenshot), paste it into the source pane or click "Image" and choose a file. This requires a vision-capable model: the "Image" button is enabled when the selected model lists `image` in its `input` modalities in `providers.json` or its discovery metadata includes image input (vision-capable models are badged "Vision" in the model picker). The image is downscaled in the browser, transcribed into the source pane, and can then be edited and translated like any other text.
+   - To transcribe text from an image (such as a screenshot), see [2.3 Transcribing Text from an Image](#23-transcribing-text-from-an-image).
    - The × button at the top right clears the source text. It also resets the tone and additional instruction to their defaults ("Standard", no instruction).
    - The character count is shown at the bottom left as "n / 20,000 chars".
 3. **Set the tone and additional instructions** (optional; see [3. Tone and Additional Instructions](#3-tone-and-additional-instructions)).
@@ -102,6 +110,17 @@ Once translation completes, the source and translation are automatically saved t
 | Listen         | Reads the source text, translation, or back-translation aloud using your browser's text-to-speech. Click again to stop. Only on-device voices are used so the text never leaves your device; if none is installed for the language, the button shows "No voice" instead. |
 
 The small label at the bottom of the pane shows the provider and model that generated the translation.
+
+### 2.3 Transcribing Text from an Image
+
+![Image transcription in the source pane](assets/manual-en/21-image-transcription.png)
+
+_Figure 3: A screenshot transcribed into the source pane. Review and edit the text before translating it._
+
+- Paste a screenshot or image into the source pane, or click "Image" and choose a file.
+- This requires a vision-capable model. The "Image" button is enabled when the selected model lists `image` in its `input` modalities in `providers.json` or its discovery metadata includes image input, and such models show a "Vision" badge in the model picker. With any other model, the button is disabled, and pasting an image shows a message explaining the requirement.
+- Supported images are JPEG, PNG, WebP, and GIF, up to 10 MB. The browser downscales the image (longest edge 1,568 px) and converts it to JPEG before sending it to the configured provider.
+- The extracted text streams into the source pane. Edit it as needed, then translate it with any text-capable model.
 
 ---
 
@@ -133,7 +152,7 @@ Selecting a tone shows its description below the bar.
 
 ![Back-translation panel open](assets/manual-en/04-back-translation.png)
 
-_Figure 3: The English output back-translated into Japanese ("EN → Japanese"). Compare it with the original to spot meaning drift._
+_Figure 4: The English output back-translated into Japanese ("EN → Japanese"). Compare it with the original to spot meaning drift._
 
 - Clicking "Back-translate" in the translation pane opens a back-translation panel below the panes, which re-translates the output into the source language.
 - With Auto Detect enabled, the back-translation target is inferred from the source language, but you can change it with the language drop-down in the panel.
@@ -143,7 +162,7 @@ _Figure 3: The English output back-translated into Japanese ("EN → Japanese").
 
 ![Translation text selected](assets/manual-en/03-selection-toolbar.png)
 
-_Figure 4: Drag-select part of the translation to reveal a floating toolbar above the selection._
+_Figure 5: Drag-select part of the translation to reveal a floating toolbar above the selection._
 
 Highlighting part of the translation shows a floating toolbar with four actions:
 
@@ -160,7 +179,7 @@ Press `Esc` to dismiss the toolbar and clear the selection.
 
 ![Reasoning process shown](assets/manual-en/15-thinking.png)
 
-_Figure 5: With a reasoning-capable model, its thinking is shown separately from the translation body in a collapsible "Reasoning process" panel._
+_Figure 6: With a reasoning-capable model, its thinking is shown separately from the translation body in a collapsible "Reasoning process" panel._
 
 With a model that returns reasoning output, that reasoning is displayed separately from the translation itself. Click the "Reasoning process (n chars)" heading to show or hide it. Reasoning text never mixes into the translation body. Models that return no reasoning (such as Fast variants) do not show this panel.
 
@@ -170,7 +189,7 @@ With a model that returns reasoning output, that reasoning is displayed separate
 
 ![Q&A panel with an answer](assets/manual-en/05-qa.png)
 
-_Figure 6: Asking for alternative phrasings. Answers are rendered as Markdown._
+_Figure 7: Asking for alternative phrasings. Answers are rendered as Markdown._
 
 Once a translation is complete, the Follow-up Q&A panel below lets you ask about the current source text and translation. Answers take the source, translation, tone, and additional instructions into account, so you can directly ask things like "When is this expression used?", "Is there a more polite way to say this?", or "Give me three alternatives".
 
@@ -193,7 +212,7 @@ The "Save" button in the translation pane opens the save dialog, which offers tw
 
 ![Save / Format as Markdown dialog](assets/manual-en/06-save-modal.png)
 
-_Figure 7: The "AI Format MD" tab with the Document template applied. Check the preview before saving._
+_Figure 8: The "AI Format MD" tab with the Document template applied. Check the preview before saving._
 
 ### 6.1 AI Format MD
 
@@ -230,7 +249,7 @@ For long passages and whole files, use Document mode. Choose "Document" in the m
 
 ![Document mode, initial state](assets/manual-en/10-document-empty.png)
 
-_Figure 8: The Document mode drop zone, showing supported formats and the maximum file size._
+_Figure 9: The Document mode drop zone, showing supported formats and the maximum file size._
 
 ### 7.1 Choosing a File
 
@@ -241,7 +260,7 @@ _Figure 8: The Document mode drop zone, showing supported formats and the maximu
 
 ![Document loaded](assets/manual-en/11-document-loaded.png)
 
-_Figure 9: A sample Markdown file loaded. Review the source preview and statistics before translating._
+_Figure 10: A sample Markdown file loaded. Review the source preview and statistics before translating._
 
 - "Change file" swaps in a different file; the × button clears the current one.
 - Languages and tone are shared with Text mode (set languages in the top bar, and tone and additional instructions in the tone bar below it).
@@ -253,7 +272,7 @@ _Figure 9: A sample Markdown file loaded. Review the source preview and statisti
 
 ![Document translation complete](assets/manual-en/12-document-done.png)
 
-_Figure 10: A Markdown document translated with its heading structure preserved._
+_Figure 11: A Markdown document translated with its heading structure preserved._
 
 | Input format        | Download format   | Notes                                                                                                                                             |
 | :------------------ | :---------------- | :------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -284,7 +303,7 @@ Click the clock icon at the left of the header to open the history sidebar.
 
 <img src="assets/manual-en/09-history-sidebar.png" alt="Translation history sidebar" width="300">
 
-_Figure 11: The history sidebar, with search, a favorites filter, and export._
+_Figure 12: The history sidebar, with search, a favorites filter, and export._
 
 - When a translation completes, its source, translation, tone, model, and Q&A history are automatically saved **in your browser**. The count is shown as "Saved in browser (n)". History is never stored on the server.
 - Each entry shows the language direction, tone, Q&A exchange count, model name, and relative time. Clicking an entry restores that translation, including its Q&A.
@@ -306,7 +325,7 @@ Personalization stores your preferred phrasing and politeness (rules), your glos
 
 ![Personalization & Glossaries dialog](assets/manual-en/07-personalization.png)
 
-_Figure 12: The "Style & Rules" tab, listing the rules of the active profiles (here, "Default" and "Client email")._
+_Figure 13: The "Style & Rules" tab, listing the rules of the active profiles (here, "Default" and "Client email")._
 
 The controls at the top of the dialog are:
 
@@ -336,7 +355,7 @@ Each rule can be edited, deleted, or toggled on/off. The trash icon shows a conf
 
 ![AI Rule Consolidation panel](assets/manual-en/19-rule-merge.png)
 
-_Figure 13: A proposed merge, showing the rules to merge and the merged rule._
+_Figure 14: A proposed merge, showing the rules to merge and the merged rule._
 
 When rules start to overlap, "Deduplicate with AI" asks the AI to propose merges.
 
@@ -350,7 +369,7 @@ Rules with different language or tone scopes are never merged. A proposal is ski
 
 ![Glossary tab](assets/manual-en/16-glossary.png)
 
-_Figure 14: The Glossary tab, listing source and target terms, do-not-translate terms, notes, and language pairs._
+_Figure 15: The Glossary tab, listing source and target terms, do-not-translate terms, notes, and language pairs._
 
 Use the glossary for words that must always be translated the same way, and for words that must stay as written (such as product names). Click "+ Add term" and fill in:
 
@@ -371,7 +390,7 @@ Terms can also be added with "Remember" on a selected phrase (see [4.2](#42-ask-
 
 ![Profiles tab](assets/manual-en/17-profiles.png)
 
-_Figure 15: The Profiles tab, with "Default" and "Client email" active._
+_Figure 16: The Profiles tab, with "Default" and "Client email" active._
 
 A profile groups rules and glossary terms by purpose or project. Several profiles can be active at once, and their rules and terms are applied together.
 
@@ -391,7 +410,7 @@ A profile groups rules and glossary terms by purpose or project. Several profile
 
 ![Extracted preference and glossary candidates](assets/manual-en/18-extract-candidates.png)
 
-_Figure 16: Candidates extracted from a Q&A thread: preference rules and a glossary term._
+_Figure 17: Candidates extracted from a Q&A thread: preference rules and a glossary term._
 
 The "Extract preferences" button in the Q&A panel asks the AI to find lasting, reusable preferences and terms in the Q&A thread about the current translation.
 
@@ -403,7 +422,7 @@ The "Extract preferences" button in the Q&A panel asks the AI to find lasting, r
 
 ![Auto-suggest banner](assets/manual-en/20-auto-suggest.png)
 
-_Figure 17: The auto-suggest banner. "Extract candidates" starts the same extraction as in 9.6._
+_Figure 18: The auto-suggest banner. "Extract candidates" starts the same extraction as in 9.6._
 
 With "Suggest extracting preferences from Q&A (opt-in)" turned on, a banner appears at the bottom of the Q&A panel when a question contains wording that expresses a lasting wish, such as "from now on", "always use", or "don't translate".
 
@@ -429,13 +448,13 @@ Click the moon icon in the header to switch to dark mode (the sun icon returns t
 
 ![Dark mode](assets/manual-en/13-dark-mode.png)
 
-_Figure 18: Dark mode._
+_Figure 19: Dark mode._
 
 ### 10.3 Mobile View
 
 <img src="assets/manual-en/14-mobile.png" alt="Mobile view" width="340">
 
-_Figure 19: A phone-width screen. The model and display-language buttons in the header show only icons, and the source and translation panes stack vertically._
+_Figure 20: A phone-width screen. The model and display-language buttons in the header show only icons, and the source and translation panes stack vertically._
 
 ---
 
@@ -469,6 +488,8 @@ Use Private Mode on shared devices or whenever you do not want a local history. 
 | Glossary terms or rules are not reflected in the translation          | Check that "Apply personalization & glossaries" is on, that the profile holding the term or rule is active, and that its source language, target language, and tone scope match the translation settings. A term is used only when it appears in the source text (with matching case when "Case sensitive" is on). |
 | A document fails to load                                              | Check the supported formats (`.md` / `.markdown` / `.txt` / `.docx` / `.pdf` / `.srt` / `.vtt` / `.pptx` / `.xlsx` / `.html` / `.htm` / `.po` / `.xliff` / `.xlf`) and the maximum size (10 MB).                                                                                                                   |
 | The model name under the result did not change after switching models | The label shows the model that generated the displayed result; a change made mid-generation does not apply. Translate again to use the new model.                                                                                                                                                                  |
+| The "Image" button is disabled, or pasting an image does nothing      | Select a vision-capable model (one with a "Vision" badge). The selected model must list `image` in its `input` modalities or report image support in discovery metadata.                                                                                                                                           |
+| An image cannot be transcribed                                        | Use a JPEG, PNG, WebP, or GIF image up to 10 MB. An image without readable text produces no transcription; try a clearer image or enter the text manually.                                                                                                                                                         |
 
 ---
 
@@ -478,7 +499,7 @@ The full text is available from "Disclaimer" in the footer. The key points are:
 
 ![Disclaimer dialog](assets/manual-en/08-disclaimer.png)
 
-_Figure 20: Disclaimer and Usage Notice._
+_Figure 21: Disclaimer and Usage Notice._
 
 - Translations, Q&A responses, document outputs, formatted Markdown, and all other results are generated by AI and come with no warranty of accuracy, completeness, or fitness for any purpose. Mistranslations and factually incorrect statements (hallucinations) may be included. For legal, contractual, medical, financial, safety-critical, or other consequential decisions, review and verify the content yourself.
 - Text, files, and questions you submit are sent to the LLM provider configured on the server for processing. Before submitting personal, confidential, proprietary, or otherwise restricted information, check your organization's policies and the configured provider's data-handling practices, and exercise your own judgment.
