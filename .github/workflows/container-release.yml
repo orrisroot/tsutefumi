@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "v*.*.*"
+    # Base-image digest updates landing on main republish the floating
+    # tags only (see the base-update and publish-floating jobs below).
+    branches:
+      - main
+    paths:
+      - "Dockerfile"
   pull_request:
     paths:
       - "Dockerfile"
@@ -175,7 +181,7 @@ jobs:
           echo "Container smoke test passed (uid=${uid})."
 
       - name: Verify multi-architecture build (dry run)
-        if: github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.push)
+        if: (github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.push)) || (github.event_name == 'push' && github.ref_type == 'branch')
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -184,6 +190,63 @@ jobs:
           provenance: false
           sbom: false
           cache-from: type=gha
+
+  base-update:
+    name: Detect base-image-only update
+    if: github.event_name == 'push' && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    outputs:
+      digest_only: ${{ steps.diff.outputs.digest_only }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check that only base-image digests changed
+        id: diff
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          # Print the image:tag refs (digest stripped) of FROM lines on stdin.
+          extract_refs() {
+            awk '{ for (i = 1; i <= NF; i++) if ($i ~ /@sha256:/) { sub(/@sha256:.*/, "", $i); print $i } }' | sort
+          }
+
+          if ! git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+            echo "Before SHA $BEFORE_SHA is unavailable; not a digest-only update."
+            echo "digest_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          diff_text="$(git diff --unified=0 "$BEFORE_SHA" "$AFTER_SHA" -- Dockerfile)"
+          mapfile -t removed_refs < <(printf '%s\n' "$diff_text" | grep -E '^-FROM ' | extract_refs || true)
+          mapfile -t added_refs < <(printf '%s\n' "$diff_text" | grep -E '^\+FROM ' | extract_refs || true)
+          removed_lines="$(printf '%s\n' "$diff_text" | grep -cE '^-FROM ' || true)"
+          added_lines="$(printf '%s\n' "$diff_text" | grep -cE '^\+FROM ' || true)"
+
+          echo "Removed FROM refs: ${removed_refs[*]:-(none)}"
+          echo "Added FROM refs: ${added_refs[*]:-(none)}"
+
+          # Digest-only means: FROM lines changed, every changed line carries
+          # a digest, and the image:tag refs are identical before and after.
+          if [ "$removed_lines" -gt 0 ] \
+            && [ "$removed_lines" = "$added_lines" ] \
+            && [ "${#removed_refs[@]}" -eq "$removed_lines" ] \
+            && [ "${#added_refs[@]}" -eq "$added_lines" ] \
+            && [ "${removed_refs[*]}" = "${added_refs[*]}" ]; then
+            echo "digest_only=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "digest_only=false" >> "$GITHUB_OUTPUT"
+          fi
 
   publish:
     name: Publish multi-arch image to GHCR
@@ -275,6 +338,115 @@ jobs:
             echo "- **Image**: \`${IMAGE_NAME}\`"
             echo "- **Digest**: \`${IMAGE_DIGEST}\`"
             echo "- **Platforms**: \`linux/amd64\`, \`linux/arm64\`"
+            echo ""
+            echo "#### Tags"
+            while IFS= read -r tag; do
+              [ -n "${tag}" ] && echo "- \`${tag}\`"
+            done <<< "${IMAGE_TAGS}"
+            if [ "${IS_PRIVATE}" = "false" ]; then
+              echo ""
+              echo "#### Verify Provenance"
+              echo '```bash'
+              echo "gh attestation verify oci://${IMAGE_NAME}@${IMAGE_DIGEST} -R ${REPOSITORY}"
+              echo '```'
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+  publish-floating:
+    name: Republish floating tags (base-image update)
+    needs: [base-update, verify-container]
+    if: github.event_name == 'push' && github.ref_type == 'branch' && needs.base-update.outputs.digest_only == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve floating tags
+        id: floating
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          repo_lc="$(printf '%s' "${REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          image="${REGISTRY}/${repo_lc}"
+          version="$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).version")"
+          stable_version="${version%%-*}"
+          minor="${stable_version%.*}"
+          created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          {
+            echo "image=${image}"
+            echo "version=${version}"
+            echo "created=${created}"
+            echo "tags<<FLOATING_TAGS"
+            echo "${image}:latest"
+            echo "${image}:${minor}"
+            echo "FLOATING_TAGS"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push floating tags
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: ${{ env.PLATFORMS }}
+          push: true
+          tags: ${{ steps.floating.outputs.tags }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.floating.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.created=${{ steps.floating.outputs.created }}
+            org.opencontainers.image.documentation=https://github.com/${{ github.repository }}/blob/${{ github.sha }}/docs/deployment.md
+          provenance: false
+          sbom: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Generate build provenance attestation
+        if: github.event.repository.private == false
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.floating.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Verify published multi-architecture manifest
+        env:
+          IMAGE_NAME: ${{ steps.floating.outputs.image }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE_TAGS: ${{ steps.floating.outputs.tags }}
+          REPOSITORY: ${{ github.repository }}
+          IS_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          manifest="$(docker buildx imagetools inspect "${IMAGE_NAME}@${IMAGE_DIGEST}")"
+          echo "${manifest}"
+          grep -q 'linux/amd64' <<< "${manifest}"
+          grep -q 'linux/arm64' <<< "${manifest}"
+
+          {
+            echo "### Republished Floating Tags (Base-Image Update)"
+            echo ""
+            echo "- **Image**: \`${IMAGE_NAME}\`"
+            echo "- **Digest**: \`${IMAGE_DIGEST}\`"
+            echo "- **Platforms**: \`linux/amd64\`,\`linux/arm64\`"
+            echo "- The exact release tag is untouched; only the floating tags below moved."
             echo ""
             echo "#### Tags"
             while IFS= read -r tag; do
