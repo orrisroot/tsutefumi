@@ -1,10 +1,16 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Keep the Dockerfile base image and the CI action commit SHAs pinned by digest and up to date. The npm dependencies and the published app image in compose.yml are intentionally out of scope.",
+  "description": "Keep the Dockerfile base image, the CI action commit SHAs, and the npm dependencies pinned and up to date. The published app image in compose.yml is intentionally out of scope.",
   "extends": ["config:recommended", "docker:pinDigests", "helpers:pinGitHubActionDigests"],
-  "enabledManagers": ["github-actions", "dockerfile"],
-  "dependencyDashboard": true,
+  "enabledManagers": ["github-actions", "dockerfile", "npm"],
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "labels": ["dependencies"],
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "labels": ["security"]
+  },
   "packageRules": [
     {
       "description": "Label Docker updates, including the base image shared by both Dockerfile stages.",
@@ -13,12 +19,48 @@
       "labels": ["dependencies", "docker"]
     },
     {
-      "description": "Automerge same-tag base image digest updates (e.g. a new node:26-slim patch) once the container-release checks pass. Tag changes and the initial syntax pin stay manual.",
+      "description": "Automerge same-tag base image digest updates (e.g. a new node:26-slim patch) once the required checks pass. Tag changes and the initial syntax pin stay manual.",
       "matchManagers": ["dockerfile"],
       "matchDatasources": ["docker"],
       "matchUpdateTypes": ["digest"],
       "automerge": true,
       "automergeStrategy": "squash"
+    },
+    {
+      "description": "Label npm updates.",
+      "matchManagers": ["npm"],
+      "matchDatasources": ["npm"],
+      "labels": ["dependencies", "npm"]
+    },
+    {
+      "description": "Automerge npm patch and lockfile-only updates once the required checks pass. Minor and major updates stay manual.",
+      "matchManagers": ["npm"],
+      "matchDatasources": ["npm"],
+      "matchUpdateTypes": ["patch", "lockfileUpdate"],
+      "automerge": true,
+      "automergeStrategy": "squash"
+    },
+    {
+      "description": "Wait at least three days before proposing an npm release, so freshly published or soon-to-be-yanked versions are skipped.",
+      "matchDatasources": ["npm"],
+      "minimumReleaseAge": "3 days",
+      "internalChecksFilter": "strict"
+    },
+    {
+      "description": "Release-age checks cannot apply to package-manager-controlled update types; confirm the updated versions manually in those PRs.",
+      "matchDatasources": ["npm"],
+      "matchUpdateTypes": [
+        "lockFileMaintenance",
+        "lockfileUpdate",
+        "rollback",
+        "bump",
+        "pin",
+        "replacement"
+      ],
+      "minimumReleaseAge": null,
+      "prBodyNotes": [
+        "⚠️ Renovate does not enforce Minimum Release Age for lock file maintenance, lockfile, rollback, bump, pin, or replacement updates. Confirm whether the updated versions look trustworthy."
+      ]
     }
   ]
 }

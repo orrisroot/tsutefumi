@@ -4,12 +4,15 @@ on:
   push:
     tags:
       - "v*.*.*"
-    # Base-image digest updates landing on main republish the floating
-    # tags only (see the base-update and publish-floating jobs below).
+    # Security-only updates landing on main (base-image digest or npm
+    # patch/lockfile changes) republish the floating tags only (see the
+    # security-update and publish-floating jobs below).
     branches:
       - main
     paths:
       - "Dockerfile"
+      - "package.json"
+      - "package-lock.json"
   pull_request:
     paths:
       - "Dockerfile"
@@ -191,15 +194,17 @@ jobs:
           sbom: false
           cache-from: type=gha
 
-  base-update:
-    name: Detect base-image-only update
+  security-update:
+    name: Detect security-only update
     if: github.event_name == 'push' && github.ref_type == 'branch'
     runs-on: ubuntu-latest
     permissions:
       contents: read
 
     outputs:
+      should_republish: ${{ steps.diff.outputs.should_republish }}
       digest_only: ${{ steps.diff.outputs.digest_only }}
+      lockfile_only: ${{ steps.diff.outputs.lockfile_only }}
 
     steps:
       - name: Checkout repository
@@ -208,7 +213,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Check that only base-image digests changed
+      - name: Check for a security-only update
         id: diff
         env:
           BEFORE_SHA: ${{ github.event.before }}
@@ -222,11 +227,16 @@ jobs:
           }
 
           if ! git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
-            echo "Before SHA $BEFORE_SHA is unavailable; not a digest-only update."
+            echo "Before SHA $BEFORE_SHA is unavailable; not a security-only update."
+            echo "should_republish=false" >> "$GITHUB_OUTPUT"
             echo "digest_only=false" >> "$GITHUB_OUTPUT"
+            echo "lockfile_only=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
+          # Lane 1: Dockerfile base-image digests only. FROM lines changed,
+          # every changed line carries a digest, and the image:tag refs are
+          # identical before and after.
           diff_text="$(git diff --unified=0 "$BEFORE_SHA" "$AFTER_SHA" -- Dockerfile)"
           mapfile -t removed_refs < <(printf '%s\n' "$diff_text" | grep -E '^-FROM ' | extract_refs || true)
           mapfile -t added_refs < <(printf '%s\n' "$diff_text" | grep -E '^\+FROM ' | extract_refs || true)
@@ -236,17 +246,60 @@ jobs:
           echo "Removed FROM refs: ${removed_refs[*]:-(none)}"
           echo "Added FROM refs: ${added_refs[*]:-(none)}"
 
-          # Digest-only means: FROM lines changed, every changed line carries
-          # a digest, and the image:tag refs are identical before and after.
+          digest_only=false
           if [ "$removed_lines" -gt 0 ] \
             && [ "$removed_lines" = "$added_lines" ] \
             && [ "${#removed_refs[@]}" -eq "$removed_lines" ] \
             && [ "${#added_refs[@]}" -eq "$added_lines" ] \
             && [ "${removed_refs[*]}" = "${added_refs[*]}" ]; then
-            echo "digest_only=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "digest_only=false" >> "$GITHUB_OUTPUT"
+            digest_only=true
           fi
+
+          # Lane 2: npm dependency changes only. Every changed file is
+          # package.json or package-lock.json, the lockfile changed, and
+          # every direct dependency range change stays within the same
+          # major.minor (patch-level). Lockfile-only changes always pass.
+          changed_files="$(git diff --name-only "$BEFORE_SHA" "$AFTER_SHA")"
+          echo "Changed files:"
+          printf '%s\n' "$changed_files"
+
+          lockfile_only=false
+          if [ -n "$changed_files" ] \
+            && printf '%s\n' "$changed_files" | grep -qx 'package-lock.json' \
+            && ! printf '%s\n' "$changed_files" | grep -qvE '^(package\.json|package-lock\.json)$'; then
+            export BEFORE_PKG="$(git show "$BEFORE_SHA:package.json")"
+            export AFTER_PKG="$(cat package.json)"
+            if node -e '
+              const before = JSON.parse(process.env.BEFORE_PKG);
+              const after = JSON.parse(process.env.AFTER_PKG);
+              const grab = (p) => ({ ...(p.dependencies || {}), ...(p.devDependencies || {}) });
+              const b = grab(before);
+              const a = grab(after);
+              const ver = (v) => {
+                const m = String(v).replace(/^[\^~>=<\s]+/, "").match(/^(\d+)\.(\d+)\.(\d+)/);
+                return m ? m.slice(1).map(Number) : null;
+              };
+              for (const name of new Set([...Object.keys(b), ...Object.keys(a)])) {
+                if (b[name] === a[name]) continue;
+                const bv = ver(b[name]);
+                const av = ver(a[name]);
+                if (!bv || !av || bv[0] !== av[0] || bv[1] !== av[1]) {
+                  console.log(`non-patch change: ${name} ${b[name]} -> ${a[name]}`);
+                  process.exit(1);
+                }
+              }
+            '; then
+              lockfile_only=true
+            fi
+          fi
+
+          should_republish=false
+          if [ "$digest_only" = "true" ] || [ "$lockfile_only" = "true" ]; then
+            should_republish=true
+          fi
+          echo "digest_only=${digest_only}" >> "$GITHUB_OUTPUT"
+          echo "lockfile_only=${lockfile_only}" >> "$GITHUB_OUTPUT"
+          echo "should_republish=${should_republish}" >> "$GITHUB_OUTPUT"
 
   publish:
     name: Publish multi-arch image to GHCR
@@ -354,8 +407,8 @@ jobs:
 
   publish-floating:
     name: Republish floating tags (base-image update)
-    needs: [base-update, verify-container]
-    if: github.event_name == 'push' && github.ref_type == 'branch' && needs.base-update.outputs.digest_only == 'true'
+    needs: [security-update, verify-container]
+    if: github.event_name == 'push' && github.ref_type == 'branch' && needs.security-update.outputs.should_republish == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -441,7 +494,7 @@ jobs:
           grep -q 'linux/arm64' <<< "${manifest}"
 
           {
-            echo "### Republished Floating Tags (Base-Image Update)"
+            echo "### Republished Floating Tags (Security Update)"
             echo ""
             echo "- **Image**: \`${IMAGE_NAME}\`"
             echo "- **Digest**: \`${IMAGE_DIGEST}\`"
