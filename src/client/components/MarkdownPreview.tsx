@@ -43,8 +43,8 @@ const MARKDOWN_COMPONENTS: Components = {
     if (!href) {
       return <span>{children}</span>;
     }
-    // Model output can word a link any way it likes: show where it really goes unless the
-    // link text already says so, and the full URL on hover.
+    // Show the link destination unless the link text already names it; the full URL
+    // appears on hover.
     const destination = describeLinkDestination(href);
     const showDestination =
       destination !== "" && !hastText(node).toLowerCase().includes(destination.toLowerCase());

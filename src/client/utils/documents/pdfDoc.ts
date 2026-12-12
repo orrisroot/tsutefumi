@@ -222,7 +222,7 @@ export async function parsePdfDocument(
     const markdown = pdfPagesToMarkdown(pages);
     if (!markdown.trim()) {
       throw new Error(
-        "No selectable text was found in this PDF. Scanned image-only PDFs are not supported yet.",
+        "No selectable text was found in this PDF. Scanned image-only PDFs are not supported.",
       );
     }
 

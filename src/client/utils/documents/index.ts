@@ -356,7 +356,7 @@ export async function translateParsedDocument({
         ? decodeSegmentBatch(rawBatchOutput, chunk.segments.length, batchNonce)
         : null;
       if (!decoded) {
-        // Safe per-segment fallback when the model did not preserve batch delimiters or batch was oversized
+        // Per-segment fallback when batch delimiters are missing or the batch was oversized
         decoded = [];
         for (const seg of chunk.segments) {
           throwIfAborted(signal);

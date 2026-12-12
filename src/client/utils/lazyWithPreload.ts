@@ -5,8 +5,8 @@ export interface PreloadableComponent<P extends object> {
   /** Fetch the component's chunk ahead of the first render; never rejects. */
   preload: () => Promise<void>;
   /**
-   * Call from the error boundary that caught a failed load (componentDidCatch), so the
-   * next mount fetches again instead of rethrowing the cached error.
+   * Call from the error boundary that caught a failed load (componentDidCatch) so the
+   * next mount fetches the chunk again.
    */
   resetAfterError: () => void;
 }

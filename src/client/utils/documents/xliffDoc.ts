@@ -107,8 +107,8 @@ function tokenizeSourceInner(inner: string): { text: string; placeholders: strin
 /**
  * Rebuild `<source>` inner XML from a translated tokenized string: text parts
  * are XML-escaped and `[[PHn]]` tokens are replaced with the original markup.
- * Returns null when any token is missing or duplicated, so the caller can
- * keep the original source markup instead of emitting broken XML.
+ * Returns null when any token is missing or duplicated; the caller then keeps
+ * the original source markup.
  */
 export function restoreXliffPlaceholders(
   translated: string,

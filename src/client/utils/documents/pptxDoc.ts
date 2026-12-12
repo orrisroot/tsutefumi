@@ -36,7 +36,7 @@ function startsElement(xml: string, at: number, name: string): boolean {
 
 /**
  * The `<a:p …>`, `</a:p>` and `<a:t …>…</a:t>` tokens of `xml`, in order, scanned in
- * a single linear pass (mirrors the DOCX paragraph scanner).
+ * a single linear pass.
  */
 function* scanPptxTokens(xml: string): Generator<{ token: string; start: number }> {
   let pos = 0;
@@ -74,7 +74,7 @@ function* scanPptxTokens(xml: string): Generator<{ token: string; start: number 
 /**
  * Extract translatable `<a:p>` paragraph units from a slide or notes-slide XML
  * part. Each `<a:t>` run is assigned to its innermost enclosing `<a:p>`; a
- * paragraph's text is the concatenation of its runs (mirrors DOCX handling).
+ * paragraph's text is the concatenation of its runs.
  */
 export function extractPptxParagraphs(xml: string, xmlPartName: string): PptxParagraphUnit[] {
   interface OpenParagraph {

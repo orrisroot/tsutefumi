@@ -47,8 +47,8 @@ interface Edit {
  * app. Viewers such as GitHub or an editor preview fetch an image as soon as the file is opened,
  * so an image URL a model was steered into writing (one that carries the text in its query, for
  * instance) would send the document to that server. An image counts as the user's when its URL
- * appears in `userText` (the text they wrote or pasted). Raw HTML that points at a remote URL of
- * someone else's is shown as text instead of being rendered. Code is left as it is.
+ * appears in `userText` (the text they wrote or pasted). Raw HTML that points at another
+ * party's remote URL is shown as text. Code is left as it is.
  */
 export function neutralizeRemoteImages(markdown: string, userText: string): string {
   if (!markdown.includes("//")) return markdown;

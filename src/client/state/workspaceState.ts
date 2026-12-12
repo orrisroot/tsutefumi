@@ -65,7 +65,7 @@ export type WorkspaceAction =
   | { type: "qaCleared"; historyId: string }
   | { type: "historyOpened"; record: TranslationHistoryRecord; personalizationSignature?: string }
   | { type: "favoriteChanged"; id: string; isFavorite: boolean }
-  /** A document's translation becomes the text workspace's, not yet in any record. */
+  /** A document's translation becomes the text workspace's, outside any record. */
   | {
       type: "documentSentToText";
       sourceText: string;
@@ -211,7 +211,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       };
     case "languagesSwapped": {
       const languages = swappedLanguages(state);
-      // A translation becomes the text to translate back, which no record holds yet
+      // A translation becomes the text to translate back, outside any record
       return state.translatedText.trim()
         ? {
             ...state,

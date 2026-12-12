@@ -205,7 +205,7 @@ export function useWorkspaceActions({
     resetBackTranslation();
     markAutoTranslated();
     dispatch({ type: "languagesSwapped" });
-    // The translation becomes the text to translate, so its Q&A no longer applies
+    // The translation becomes the source text; its Q&A is cleared
     if (translatedText.trim()) {
       resetQaState();
     }

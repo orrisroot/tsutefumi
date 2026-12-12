@@ -12,7 +12,7 @@ import type { TranslationScope } from "./usePromptPersonalization";
 export interface ShownResult {
   /** Something is shown: a translation or a translated document. */
   shown: boolean;
-  /** It is still being made, so nothing about it can be stale yet. */
+  /** Whether the result is still being produced. */
   busy: boolean;
   applied: TranslationSettingsSnapshot | null;
 }
