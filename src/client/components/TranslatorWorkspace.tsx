@@ -4,6 +4,7 @@ import {
   ClipboardPaste,
   Copy,
   Download,
+  ImagePlus,
   Info,
   Loader2,
   MessageSquareText,
@@ -23,6 +24,7 @@ import type {
   DocumentTranslationProgress,
   ParsedDocument,
 } from "../utils/documents";
+import { isSupportedImageFile, resolveImagePasteAction } from "../utils/image";
 import { formatStaleSettingItems, type StaleSettingKey } from "../utils/translationSettings";
 import { BackTranslationPanel } from "./BackTranslationPanel";
 import { DocumentWorkspace } from "./DocumentWorkspace";
@@ -60,6 +62,11 @@ export interface WorkspaceTranslationProps {
   activeModelLabel: string;
   staleSettings: StaleSettingKey[];
   error: string | null;
+  supportsVision: boolean;
+  isTranscribingImage: boolean;
+  imagePreviewUrl: string | null;
+  onTranscribeImage: (file: File) => void;
+  onImageUnsupported: () => void;
   onSourceTextChange: (text: string) => void;
   onClearSource: () => void;
   onTranslate: () => void;
@@ -143,6 +150,7 @@ export function TranslatorWorkspace({
 }: TranslatorWorkspaceProps) {
   const [copied, setCopied] = useState(false);
   const translatedAreaRef = useRef<HTMLDivElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const translatedTextRef = useRef<HTMLDivElement | null>(null);
   const { locale, messages, formatNumber, localizeLanguageShort } = useI18n();
   const {
@@ -211,7 +219,34 @@ export function TranslatorWorkspace({
     }
   };
 
-  const busy = translation.isStreaming || doc.isTranslating;
+  const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) {
+      translation.onTranscribeImage(file);
+    }
+  };
+
+  const handleSourcePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const file = Array.from(e.clipboardData.files).find(isSupportedImageFile);
+    if (!file) return;
+    const action = resolveImagePasteAction({
+      supportsVision: translation.supportsVision,
+      isTranscribingImage: translation.isTranscribingImage,
+      isStreaming: translation.isStreaming,
+    });
+    // Only consume the paste when the image is handled or explained; otherwise the
+    // browser keeps its normal behavior.
+    if (action === "ignore") return;
+    e.preventDefault();
+    if (action === "transcribe") {
+      translation.onTranscribeImage(file);
+    } else {
+      translation.onImageUnsupported();
+    }
+  };
+
+  const busy = translation.isStreaming || translation.isTranscribingImage || doc.isTranslating;
   const hasStaleTextSettings =
     Boolean(translation.translatedText) &&
     !translation.isStreaming &&
@@ -269,9 +304,34 @@ export function TranslatorWorkspace({
           <div className="grid grid-cols-1 divide-y divide-slate-200/80 md:grid-cols-2 md:divide-x md:divide-y-0 dark:divide-slate-800">
             {/* Left: Source Pane */}
             <div className="@container flex min-h-[220px] flex-col p-3.5 md:min-h-[clamp(240px,46dvh,340px)]">
+              {translation.imagePreviewUrl && (
+                <div className="mb-2 flex items-center gap-2">
+                  <img
+                    src={translation.imagePreviewUrl}
+                    alt=""
+                    aria-hidden="true"
+                    className="h-12 w-auto max-w-[160px] rounded-md border border-slate-200 object-contain dark:border-slate-700"
+                  />
+                  {translation.isTranscribingImage && (
+                    <span className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      {w.imageTranscribing}
+                    </span>
+                  )}
+                </div>
+              )}
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                onChange={handleImageFileChange}
+                className="hidden"
+              />
               <div className="relative flex-1">
                 <textarea
                   value={translation.sourceText}
+                  onPaste={handleSourcePaste}
+                  readOnly={translation.isTranscribingImage}
                   onChange={(e) =>
                     translation.onSourceTextChange(e.target.value.slice(0, MAX_SOURCE_CHARS))
                   }
@@ -309,6 +369,29 @@ export function TranslatorWorkspace({
                       max: formatNumber(MAX_SOURCE_CHARS),
                     })}
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => imageInputRef.current?.click()}
+                    disabled={
+                      !translation.supportsVision ||
+                      translation.isTranscribingImage ||
+                      translation.isStreaming
+                    }
+                    title={
+                      translation.supportsVision
+                        ? w.imageButtonTitle
+                        : w.imageButtonUnsupportedTitle
+                    }
+                    aria-busy={translation.isTranscribingImage}
+                    className={buttonClass("secondary", "xs")}
+                  >
+                    {translation.isTranscribingImage ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>{w.imageButton}</span>
+                  </button>
                   {!translation.sourceText ? (
                     <button
                       type="button"

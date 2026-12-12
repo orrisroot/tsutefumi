@@ -78,6 +78,7 @@ _Figure 2: A business email translated from Japanese to English, with the Busine
    - The ⇄ button in the center swaps the languages. If a translation exists, it moves into the source pane; the translation and Q&A are cleared and the link to the saved history is reset (the history record itself remains in the sidebar).
 2. **Enter the source text**
    - Type or paste into the left pane. When the source is empty, the "Paste" button inserts the contents of your clipboard (your browser permission is required).
+   - To transcribe an image (such as a screenshot), paste it into the source pane or click "Image" and choose a file. This requires a vision-capable model: the "Image" button is enabled when the selected model lists `image` in its `input` modalities in `providers.json` or its discovery metadata includes image input (vision-capable models are badged "Vision" in the model picker). The image is downscaled in the browser, transcribed into the source pane, and can then be edited and translated like any other text.
    - The × button at the top right clears the source text. It also resets the tone and additional instruction to their defaults ("Standard", no instruction).
    - The character count is shown at the bottom left as "n / 20,000 chars".
 3. **Set the tone and additional instructions** (optional; see [3. Tone and Additional Instructions](#3-tone-and-additional-instructions)).
@@ -498,6 +499,7 @@ _Figure 20: Disclaimer and Usage Notice._
 | Q&A questions                   | Up to 1,000 characters; recent conversation context is referenced                                                                                 |
 | Markdown formatting instruction | Up to 1,000 characters                                                                                                                            |
 | Documents                       | `.md` / `.markdown` / `.txt` / `.docx` / `.pdf` / `.srt` / `.vtt` / `.pptx` / `.xlsx` / `.html` / `.htm` / `.po` / `.xliff` / `.xlf`, up to 10 MB |
+| Image input (transcription)     | JPEG / PNG / WebP / GIF, up to 10 MB; downscaled to a 1568px longest edge before sending; requires a vision-capable model                         |
 | Personalization rules           | Rule text up to 200 characters; up to 200 rules stored; up to 20 used per translation or answer                                                   |
 | Glossary                        | Source and target terms up to 120 characters each, notes up to 200 characters; up to 2,000 terms stored; up to 50 used per translation or answer  |
 | Profiles                        | Up to 50; names up to 80 characters                                                                                                               |

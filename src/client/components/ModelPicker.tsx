@@ -1,6 +1,7 @@
 import { Check, ChevronDown, Cpu, RefreshCw } from "lucide-react";
 import { useId } from "react";
 import { createPortal } from "react-dom";
+import { supportsImageInput } from "../../shared/modalities.ts";
 import { useI18n } from "../i18n";
 import type { LLMProvider, ModelInfo } from "../types";
 import { buttonClass, iconButtonClass } from "./ui/styles";
@@ -66,8 +67,9 @@ export function ModelPicker({
     : "";
   const triggerText =
     selectedModelLabel || (loadingModels ? h.loadingModels : h.selectModelPlaceholder);
+  const selectedSupportsVision = selectedModelInfo ? supportsImageInput(selectedModelInfo) : false;
   const summary = selectedModelLabel
-    ? `${activeProvider.name} / ${selectedModelLabel}`
+    ? `${activeProvider.name} / ${selectedModelLabel}${selectedSupportsVision ? ` (${h.visionBadge})` : ""}`
     : activeProvider.name;
 
   const menu =
@@ -156,6 +158,11 @@ export function ModelPicker({
                       className={menuItemClass(selected)}
                     >
                       <span className="min-w-0 flex-1 truncate">{label}</span>
+                      {supportsImageInput(model) && (
+                        <span className="shrink-0 rounded-full bg-emerald-100/80 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                          {h.visionBadge}
+                        </span>
+                      )}
                       <Check
                         className={`h-3.5 w-3.5 shrink-0 ${selected ? "opacity-100" : "opacity-0"}`}
                         aria-hidden="true"
@@ -194,6 +201,11 @@ export function ModelPicker({
         <span className="min-w-0 truncate max-sm:hidden sm:max-w-24 md:max-w-36 lg:max-w-52">
           {triggerText}
         </span>
+        {selectedSupportsVision && (
+          <span className="shrink-0 rounded-full bg-emerald-100/80 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 max-sm:hidden dark:bg-emerald-950/60 dark:text-emerald-300">
+            {h.visionBadge}
+          </span>
+        )}
         <ChevronDown
           className={`h-3.5 w-3.5 shrink-0 opacity-60 transition-transform max-sm:hidden ${open ? "rotate-180" : ""}`}
           aria-hidden="true"

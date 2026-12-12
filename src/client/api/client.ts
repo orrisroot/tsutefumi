@@ -7,6 +7,8 @@ import type {
   ExtractPreferencesStreamRequest,
   FormatStreamEvent,
   FormatStreamRequest,
+  ImageTranscribeStreamEvent,
+  ImageTranscribeStreamRequest,
   LLMProvider,
   ModelListResponse,
   QAStreamEvent,
@@ -52,7 +54,7 @@ export class ApiError extends Error {
   /** HTTP status; absent for a stream error event that carried none. */
   readonly status: number | undefined;
   readonly retryAfterSeconds: number | undefined;
-  /** An {@link ErrorCode}, kept as a plain string so codes from a newer server pass through. */
+  /** An {@link ErrorCode}; stored as a plain string so unknown codes pass through. */
   readonly code: string | undefined;
   constructor(message: string, { status, retryAfterSeconds, code }: ApiErrorInit = {}) {
     super(message);
@@ -310,6 +312,21 @@ export const api = {
   ): Promise<void> {
     return streamPost<TranslateStreamEvent>(
       "/translate/stream",
+      payload,
+      onEvent,
+      signal,
+      idleTimeoutMs,
+    );
+  },
+
+  streamImageTranscribe(
+    payload: ImageTranscribeStreamRequest,
+    onEvent: (event: ImageTranscribeStreamEvent) => void,
+    signal?: AbortSignal,
+    idleTimeoutMs?: number,
+  ): Promise<void> {
+    return streamPost<ImageTranscribeStreamEvent>(
+      "/translate/image/stream",
       payload,
       onEvent,
       signal,

@@ -1,10 +1,16 @@
 /**
  * Provider definitions from `providers.json` (or LLM_PROVIDERS_FILE / LLM_PROVIDERS_JSON):
  * their shape, and parsing and validating raw entries into it. Invalid entries and fields are
- * dropped with a configuration warning instead of failing the whole file.
+ * dropped with a configuration warning.
  */
 
-import { MAX_MODEL_NAME_CHARS } from "../../shared/constants.ts";
+import {
+  DEFAULT_INPUT_MODALITIES,
+  DEFAULT_OUTPUT_MODALITIES,
+  MAX_MODEL_NAME_CHARS,
+} from "../../shared/constants.ts";
+import { normalizeModalities } from "../../shared/modalities.ts";
+import type { ModelModality } from "../../shared/types.ts";
 import type { StructuredLogger } from "./logger.ts";
 import { generateOpaqueModelId, resolveModelIdSecret } from "./opaqueModelIds.ts";
 import { DEFAULT_MAX_COOLDOWN_SECONDS } from "./providerRateLimitGuard.ts";
@@ -24,6 +30,10 @@ export interface ProviderModelVariant {
   readonly displayName: string;
   readonly modelDisplayName: string;
   readonly settings: ModelRequestSettings;
+  /** Input capabilities from the model entry; variants inherit them. Defaults to text. */
+  readonly inputModalities: readonly ModelModality[];
+  /** Output capabilities from the model entry. Defaults to text. */
+  readonly outputModalities: readonly ModelModality[];
 }
 
 export interface ProviderConfig {
@@ -217,6 +227,47 @@ function parseModelSettings(record: Record<string, unknown>): ModelRequestSettin
   return settings;
 }
 
+/**
+ * Read a model's `input`/`output` modalities. Both default to `["text"]`;
+ * variants share the model's modalities because they describe the same
+ * upstream model. Unknown entries are ignored, and an array without any known
+ * modality falls back to the default with a warning.
+ */
+function parseModelModalities(
+  record: Record<string, unknown>,
+  label: string,
+  logger?: StructuredLogger,
+): { inputModalities: ModelModality[]; outputModalities: ModelModality[] } {
+  const read = (
+    key: "input" | "output",
+    fallback: readonly ModelModality[],
+    defaultLabel: string,
+  ): ModelModality[] => {
+    const raw = record[key];
+    if (raw === undefined) return [...fallback];
+    if (!Array.isArray(raw)) {
+      emitConfigWarn(
+        logger,
+        `${label}: "${key}" must be an array of modalities (${defaultLabel}); using the default.`,
+      );
+      return [...fallback];
+    }
+    if (raw.length > 0 && normalizeModalities(raw, []).length === 0) {
+      emitConfigWarn(
+        logger,
+        `${label}: "${key}" must contain known modalities (text, image, audio); using the default.`,
+      );
+      return [...fallback];
+    }
+    return normalizeModalities(raw, fallback);
+  };
+
+  return {
+    inputModalities: read("input", DEFAULT_INPUT_MODALITIES, "text"),
+    outputModalities: read("output", DEFAULT_OUTPUT_MODALITIES, "text"),
+  };
+}
+
 function mergeModelSettings(
   base: ModelRequestSettings,
   variantRecord: Record<string, unknown>,
@@ -313,6 +364,8 @@ function parseConfiguredModels(
         displayName: publicModelId,
         modelDisplayName: publicModelId,
         settings: {},
+        inputModalities: [...DEFAULT_INPUT_MODALITIES],
+        outputModalities: [...DEFAULT_OUTPUT_MODALITIES],
       });
       continue;
     }
@@ -348,6 +401,11 @@ function parseConfiguredModels(
       record,
       "is_default",
       false,
+      `Provider ${JSON.stringify(providerId)}: model ${JSON.stringify(realModelId)}`,
+      logger,
+    );
+    const { inputModalities, outputModalities } = parseModelModalities(
+      record,
       `Provider ${JSON.stringify(providerId)}: model ${JSON.stringify(realModelId)}`,
       logger,
     );
@@ -402,6 +460,7 @@ function parseConfiguredModels(
         variantKeyCounts.set(variantIdentity, dupCount + 1);
         const suffixBase = `\0v\0${variantIdentity}${dupCount > 0 ? `\0${dupCount}` : ""}`;
         const publicModelId = allocatePublicId(realModelId, suffixBase);
+        const variantLabelForLog = `Provider ${JSON.stringify(providerId)}: variant ${JSON.stringify(displayName)}`;
 
         modelVariants.push({
           realModelId,
@@ -409,12 +468,14 @@ function parseConfiguredModels(
           displayName,
           modelDisplayName: baseDisplayName,
           settings: variantSettings,
+          // Modalities describe the upstream model, so every variant inherits them.
+          inputModalities,
+          outputModalities,
         });
 
         if (!firstVariantPublicId) {
           firstVariantPublicId = publicModelId;
         }
-        const variantLabelForLog = `Provider ${JSON.stringify(providerId)}: variant ${JSON.stringify(displayName)}`;
         if (
           parseBooleanFlag(variantRecord, "is_default", false, variantLabelForLog, logger) &&
           !childDefaultPublicId
@@ -449,6 +510,8 @@ function parseConfiguredModels(
       displayName,
       modelDisplayName: displayName,
       settings: modelSettings,
+      inputModalities,
+      outputModalities,
     });
 
     if (modelIsDefault && !explicitDefaultPublicId) {

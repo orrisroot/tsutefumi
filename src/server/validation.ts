@@ -11,6 +11,7 @@ import {
   MAX_GLOSSARY_TERM_CHARS,
   MAX_GLOSSARY_TERMS_PER_REQUEST,
   MAX_GLOSSARY_TOTAL_CHARS,
+  MAX_IMAGE_BYTES,
   MAX_MODEL_NAME_CHARS,
   MAX_PROVIDER_ID_CHARS,
   MAX_QA_CONTEXT_MESSAGES,
@@ -41,6 +42,7 @@ import type {
   ConsolidateRuleInput,
   ExtractPreferencesStreamRequest,
   FormatStreamRequest,
+  ImageTranscribeStreamRequest,
   MarkdownFormatTemplate,
   PreferenceRuleCategory,
   PromptGlossaryEntry,
@@ -62,6 +64,7 @@ export type ValidatedQaRequest = Validated<QAStreamRequest>;
 export type ValidatedFormatRequest = Validated<FormatStreamRequest>;
 export type ValidatedExtractPreferencesRequest = Validated<ExtractPreferencesStreamRequest>;
 export type ValidatedConsolidatePreferencesRequest = Validated<ConsolidatePreferencesStreamRequest>;
+export type ValidatedImageTranscribeRequest = Validated<ImageTranscribeStreamRequest>;
 
 export type ValidationResult<T> =
   | { ok: true; data: T }
@@ -544,6 +547,58 @@ export function validateTranslateRequest(
       previous_translation,
       user_preferences,
       glossary_terms,
+    },
+  };
+}
+
+const IMAGE_DATA_URL_RE = /^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/]+={0,2})$/;
+
+export function validateImageTranscribeRequest(
+  raw: unknown,
+): ValidationResult<ValidatedImageTranscribeRequest> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, errors: { detail: ["Request body must be a JSON object."] } };
+  }
+  const record = raw as Record<string, unknown>;
+  const errors: Record<string, string[]> = {};
+
+  const { provider_id, model } = parseCommonLlmFields(record, errors);
+
+  const imageDataUrl = asRequiredNonBlankString(
+    record,
+    "image_data_url",
+    MAX_IMAGE_BYTES * 2,
+    "An image is required.",
+    errors,
+  );
+  if (imageDataUrl && !errors.image_data_url) {
+    const match = IMAGE_DATA_URL_RE.exec(imageDataUrl);
+    if (!match) {
+      addError(
+        errors,
+        "image_data_url",
+        "Image must be a base64 data URL (image/jpeg, image/png, image/webp, or image/gif).",
+      );
+    } else {
+      const base64 = match[2] ?? "";
+      const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+      const decodedBytes = Math.floor((base64.length * 3) / 4) - padding;
+      if (decodedBytes <= 0 || decodedBytes > MAX_IMAGE_BYTES) {
+        addError(errors, "image_data_url", `Image must be at most ${MAX_IMAGE_BYTES} bytes.`);
+      }
+    }
+  }
+
+  if (Object.keys(errors).length > 0) {
+    return { ok: false, errors };
+  }
+
+  return {
+    ok: true,
+    data: {
+      provider_id,
+      model,
+      image_data_url: imageDataUrl,
     },
   };
 }

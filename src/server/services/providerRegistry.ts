@@ -8,7 +8,8 @@
  */
 
 import { readFile, stat } from "node:fs/promises";
-import type { ApiErrorCode, LLMProvider } from "../../shared/types.ts";
+import { DEFAULT_INPUT_MODALITIES, DEFAULT_OUTPUT_MODALITIES } from "../../shared/constants.ts";
+import type { ApiErrorCode, LLMProvider, ModelModality } from "../../shared/types.ts";
 import type { StructuredLogger } from "./logger.ts";
 import { generateOpaqueModelId, isOpaqueModelId, resolveModelIdSecret } from "./opaqueModelIds.ts";
 import {
@@ -37,6 +38,9 @@ export interface ResolvedProviderModel {
   publicModel: string;
   displayName: string;
   settings: ModelRequestSettings;
+  /** Configured modalities, or the discovery-inferred hint for discovered models. */
+  inputModalities: readonly ModelModality[];
+  outputModalities: readonly ModelModality[];
 }
 
 export class ProviderResolutionError extends Error {
@@ -116,6 +120,8 @@ export function toPublicProvider(provider: ProviderConfig): LLMProvider {
       id: variant.publicModelId,
       name: variant.displayName,
       owned_by: "",
+      input: [...variant.inputModalities],
+      output: [...variant.outputModalities],
     })),
     discover_models: provider.discoverModels,
     is_default: provider.isDefault,
@@ -300,6 +306,7 @@ export function resolveModelForProvider(
   provider: ProviderConfig,
   requestedModel = "",
   discoveredModels?: ReadonlyMap<string, string> | null,
+  discoveredInputModalities?: ReadonlyMap<string, readonly ModelModality[]> | null,
 ): ResolvedProviderModel {
   const requested = (requestedModel || "").trim();
   const publicToVariant = new Map<string, ProviderModelVariant>();
@@ -320,6 +327,10 @@ export function resolveModelForProvider(
           displayName: requested,
           modelDisplayName: requested,
           settings: {},
+          inputModalities: discoveredInputModalities?.get(requested) ?? [
+            ...DEFAULT_INPUT_MODALITIES,
+          ],
+          outputModalities: [...DEFAULT_OUTPUT_MODALITIES],
         };
       }
     }
@@ -349,6 +360,8 @@ export function resolveModelForProvider(
     publicModel: variant.publicModelId,
     displayName: variant.displayName,
     settings: variant.settings,
+    inputModalities: variant.inputModalities,
+    outputModalities: variant.outputModalities,
   };
 }
 
@@ -357,7 +370,13 @@ export async function resolveProviderAndModelAsync(
   providerId?: string | null,
   requestedModel = "",
   discoveredModels?: ReadonlyMap<string, string> | null,
+  discoveredInputModalities?: ReadonlyMap<string, readonly ModelModality[]> | null,
 ): Promise<ResolvedProviderModel> {
   const provider = await requireProviderAsync(options, providerId);
-  return resolveModelForProvider(provider, requestedModel, discoveredModels);
+  return resolveModelForProvider(
+    provider,
+    requestedModel,
+    discoveredModels,
+    discoveredInputModalities,
+  );
 }

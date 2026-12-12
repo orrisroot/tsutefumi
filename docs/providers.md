@@ -111,6 +111,8 @@ ID) or an object:
 | `extra_body`       | object           | Provider-specific request body fields. See [extra_body](#extra_body).                         |
 | `variants`         | array            | Alternative presets for the same upstream model. See [Variants](#variants).                   |
 | `is_default`       | boolean          | Marks this model (or its first variant) as the provider default.                              |
+| `input`            | string[]         | Input modalities: `text`, `image`, `audio`. Defaults to `["text"]`.                           |
+| `output`           | string[]         | Output modalities: `text`, `image`, `audio`. Defaults to `["text"]`.                          |
 
 Notes:
 
@@ -121,6 +123,17 @@ Notes:
 - When `discover_models` is `true`, entries listed in `models` appear first in
   the selector with their configured names and settings, followed by remaining
   discovered models.
+- Modalities describe capabilities of the upstream model; every variant
+  inherits them.
+- For discovered models, `input` is inferred from upstream metadata (for
+  example a `capabilities` list, architecture modality/input modalities, Ollama
+  family names, or well-known model IDs). Models without usable metadata default
+  to text. Configure `input` to override the inference.
+- Text routes (translation, Q&A, Markdown formatting, preference extraction,
+  consolidation) require `text` in both `input` and `output`; audio- or
+  image-only models are rejected with `model_not_text_capable`.
+- Image transcription requires `image` in a model's `input`; requests to other
+  models are rejected.
 
 ### extra_body
 
@@ -142,7 +155,8 @@ variant accepts:
 | `extra_body`       | object           | Merged over the parent model `extra_body`.                        |
 | `is_default`       | boolean          | Marks this variant as the provider default.                       |
 
-- Variants inherit the parent model's `reasoning_effort` and `extra_body`.
+- Variants inherit the parent model's `reasoning_effort`, `extra_body`, `input`,
+  and `output`.
 - When `name` is omitted, the label defaults to `reasoning_effort` or `#<index>`.
 - When multiple models or variants set `is_default: true`, the first match in
   configuration order wins (see

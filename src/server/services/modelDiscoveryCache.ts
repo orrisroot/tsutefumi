@@ -3,7 +3,8 @@
  * paired with client-facing model ID redaction helpers.
  */
 
-import type { ModelInfo } from "../../shared/types.ts";
+import { modelInputModalities } from "../../shared/modalities.ts";
+import type { ModelInfo, ModelModality } from "../../shared/types.ts";
 import type { CooldownBlock, CooldownStore } from "../stores/interfaces.ts";
 import type { FetchModelsParams } from "./llmClient.ts";
 import { LLMClientError } from "./llmErrors.ts";
@@ -22,6 +23,8 @@ export interface DiscoveredCacheEntry {
   models: ModelInfo[];
   ids: Set<string>;
   publicToReal: Map<string, string>;
+  /** Discovery-inferred input modalities by public model ID (discovered models only). */
+  inputModalitiesByPublicId: Map<string, ModelModality[]>;
   expiresAt: number;
 }
 
@@ -112,6 +115,7 @@ export class ModelDiscoveryCache {
     );
     const ids = new Set<string>();
     const publicToReal = new Map<string, string>();
+    const inputModalitiesByPublicId = new Map<string, ModelModality[]>();
     for (const item of models) {
       const realId = item.id.trim();
       if (!realId) continue;
@@ -120,6 +124,7 @@ export class ModelDiscoveryCache {
       const publicId = toPublicModelId(provider, realId);
       if (publicId && !publicToReal.has(publicId)) {
         publicToReal.set(publicId, realId);
+        inputModalitiesByPublicId.set(publicId, modelInputModalities(item));
       }
     }
 
@@ -127,6 +132,7 @@ export class ModelDiscoveryCache {
       models: models.map((item) => ({ ...item })),
       ids,
       publicToReal,
+      inputModalitiesByPublicId,
       expiresAt: Date.now() + this.ttlMs,
     };
     this.cache.set(key, entry);

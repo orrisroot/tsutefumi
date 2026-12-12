@@ -4,6 +4,7 @@ import type { TokenUsage } from "./llmClient.ts";
 
 export type TelemetryRouteKind =
   | "translate"
+  | "transcribe"
   | "qa"
   | "format"
   | "extract"
@@ -252,6 +253,7 @@ export class TelemetryCollector {
   private totalRequests = 0;
   private readonly routeCounts: Record<TelemetryRouteKind, number> = {
     translate: 0,
+    transcribe: 0,
     qa: 0,
     format: 0,
     extract: 0,

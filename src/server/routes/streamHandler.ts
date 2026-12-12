@@ -9,6 +9,8 @@ import type {
   ConsolidatePreferencesStreamEvent,
   ExtractPreferencesStreamEvent,
   FormatStreamEvent,
+  ImageTranscribeStreamEvent,
+  ModelModality,
   QAStreamEvent,
   TranslateStreamEvent,
 } from "../../shared/types.ts";
@@ -47,22 +49,33 @@ export type ApiBindings = {
 
 export type ApiContext = Context<ApiBindings>;
 
-export type StreamKind = "translate" | "qa" | "format" | "extract" | "consolidate";
-export type EmptyResponseKind = "translation" | "qa" | "format" | "extract" | "consolidate";
+export type StreamKind = "translate" | "qa" | "format" | "extract" | "consolidate" | "transcribe";
+export type EmptyResponseKind =
+  | "translation"
+  | "qa"
+  | "format"
+  | "extract"
+  | "consolidate"
+  | "transcription";
 export type AnyStreamEvent =
   | TranslateStreamEvent
   | QAStreamEvent
   | FormatStreamEvent
   | ExtractPreferencesStreamEvent
-  | ConsolidatePreferencesStreamEvent;
+  | ConsolidatePreferencesStreamEvent
+  | ImageTranscribeStreamEvent;
 
 export interface StreamEndpointSpec<TData, TEvent extends AnyStreamEvent> {
   kind: StreamKind;
   emptyKind: EmptyResponseKind;
   unexpectedErrorMessage: string;
-  /** Set false for structured endpoints that parse final output on the server instead of streaming raw content tokens. */
+  /** Set false for structured endpoints that parse the final output on the server. */
   emitContentDeltas?: boolean;
   validate: (raw: unknown) => ValidationResult<TData>;
+  /** Optional capability gate checked after model resolution (e.g. vision support). */
+  validateTarget?: (
+    target: ResolvedProviderModel,
+  ) => { code: ApiErrorCode; message: string } | null;
   getProviderSelection: (data: TData) => { providerId: string; model: string };
   buildMessages: (data: TData) => ChatMessage[];
   getTemperature: (provider: ProviderConfig) => number;
@@ -151,6 +164,15 @@ const EMPTY_RESPONSE_MESSAGES: Record<
       "The model only returned reasoning output without consolidated rules. Please retry or try another model.",
     empty: "The model returned an empty response while consolidating rules.",
   },
+  transcription: {
+    lengthWithReasoning:
+      "The model reached the token limit while reasoning before transcribing the image. Increase or clear max_tokens in providers.json, or try another model.",
+    lengthWithoutReasoning:
+      "The model reached the token limit before transcribing the image. Increase or clear max_tokens in providers.json, or try another model.",
+    reasoningOnly:
+      "The model only returned reasoning output without a transcription. Please retry or try another model.",
+    empty: "The model returned no text for this image. The image may not contain readable text.",
+  },
 };
 
 function buildEmptyResponseError(
@@ -180,7 +202,14 @@ function buildEmptyResponseError(
 function estimatePromptTokens(messages: readonly ChatMessage[]): number {
   let total = 0;
   for (const msg of messages) {
-    total += estimateTokenCount(msg.content) + 4;
+    if (typeof msg.content === "string") {
+      total += estimateTokenCount(msg.content) + 4;
+    } else {
+      // Text parts by length; each image part is a rough fixed allowance.
+      for (const part of msg.content) {
+        total += part.type === "text" ? estimateTokenCount(part.text) + 4 : 1000;
+      }
+    }
   }
   return total;
 }
@@ -229,6 +258,7 @@ async function resolveStreamTarget(
   const candidate = await requireProviderAsync(deps.registryOpts, providerId);
 
   let discoveredMap: ReadonlyMap<string, string> | null = null;
+  let discoveredInputModalities: ReadonlyMap<string, readonly ModelModality[]> | null = null;
   if (candidate.discoverModels) {
     let cached = deps.discoveryCache.getCached(candidate);
     const trimmedModel = requestedModel.trim();
@@ -263,9 +293,15 @@ async function resolveStreamTarget(
       }
     }
     discoveredMap = cached?.publicToReal ?? null;
+    discoveredInputModalities = cached?.inputModalitiesByPublicId ?? null;
   }
 
-  return resolveModelForProvider(candidate, requestedModel, discoveredMap);
+  return resolveModelForProvider(
+    candidate,
+    requestedModel,
+    discoveredMap,
+    discoveredInputModalities,
+  );
 }
 
 /** A stream request that passed every check before streaming. */
@@ -321,6 +357,10 @@ async function admitStreamRequest<TData, TEvent extends AnyStreamEvent>(
   }
 
   const { provider, model } = target;
+  const targetError = spec.validateTarget?.(target);
+  if (targetError) {
+    return c.json(apiError(targetError.code, targetError.message), 400);
+  }
   const blocked = await deps.rateLimitGuard.check(provider, model);
   if (blocked) {
     deps.logger.warn("llm.provider.rate_limited", {

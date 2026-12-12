@@ -13,8 +13,6 @@ This document outlines candidate enhancements and future capabilities for **Tsut
 
 ## 2. Input & Output Formats
 
-- **Image & Screenshot Translation**
-  Paste or upload images to extract and translate text using vision-capable local models via multimodal chat completion requests.
 - **Backend Local TTS Endpoints**
   Extend browser-based text-to-speech with optional backend-configured local speech synthesis endpoints for higher-fidelity voice playback.
 - **Speech-to-Text (Microphone Input & Transcription)**

@@ -1,4 +1,5 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { supportsImageInput } from "../shared/modalities.ts";
 import { BackendNotices } from "./components/BackendNotices";
 import { DisclaimerModal } from "./components/DisclaimerModal";
 import { ModalErrorBoundary } from "./components/ErrorBoundary";
@@ -74,6 +75,15 @@ export function App() {
       availableModels.find((m) => m.id === activeId) ??
       activeProvider?.models.find((m) => m.id === activeId);
     return matched?.name || matched?.id || activeId;
+  }, [availableModels, activeProvider, selectedModel]);
+
+  const selectedModelSupportsVision = useMemo(() => {
+    const activeId = selectedModel || activeProvider?.default_model || "";
+    if (!activeId) return false;
+    const matched =
+      availableModels.find((m) => m.id === activeId) ??
+      activeProvider?.models.find((m) => m.id === activeId);
+    return matched ? supportsImageInput(matched) : false;
   }, [availableModels, activeProvider, selectedModel]);
 
   // Sidebar histories (lightweight summaries persisted in browser IndexedDB)
@@ -298,6 +308,10 @@ export function App() {
     isTranslating,
     translateError,
     setTranslateError,
+    isTranscribingImage,
+    imagePreviewUrl,
+    transcribeImage,
+    notifyImageUnsupported,
     autoTranslate,
     isAutoTranslatePending,
     setIsSourceComposing,
@@ -592,6 +606,11 @@ export function App() {
                   activeModelLabel,
                   staleSettings: textStaleSettings,
                   error: translateError,
+                  supportsVision: selectedModelSupportsVision,
+                  isTranscribingImage,
+                  imagePreviewUrl,
+                  onTranscribeImage: (file) => void transcribeImage(file),
+                  onImageUnsupported: notifyImageUnsupported,
                   onSourceTextChange: edits.setSourceText,
                   onClearSource: handleNewTranslation,
                   onTranslate: () => void executeTranslation({ usePreviousTranslation: false }),

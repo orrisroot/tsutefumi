@@ -464,8 +464,8 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     expect(otherId).toMatch(/^m_[0-9a-f]{16}$/);
     expect(providers[0]?.default_model).toBe(standardId);
     expect(providers[0]?.models).toEqual([
-      { id: standardId, name: "Standard", owned_by: "" },
-      { id: otherId, name: otherId, owned_by: "" },
+      { id: standardId, name: "Standard", owned_by: "", input: ["text"], output: ["text"] },
+      { id: otherId, name: otherId, owned_by: "", input: ["text"], output: ["text"] },
     ]);
 
     const modelsRes = await app.request("/api/providers/hidden/models");
@@ -474,8 +474,8 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     expect(modelsRaw).not.toContain("real-other");
     const models = JSON.parse(modelsRaw) as { models: Array<{ id: string; name: string }> };
     expect(models.models).toEqual([
-      { id: standardId, name: "Standard", owned_by: "" },
-      { id: otherId, name: otherId, owned_by: "" },
+      { id: standardId, name: "Standard", owned_by: "", input: ["text"], output: ["text"] },
+      { id: otherId, name: otherId, owned_by: "", input: ["text"], output: ["text"] },
     ]);
 
     const payload = (model: string) =>
@@ -2423,5 +2423,286 @@ describe("Personalization & preference extraction API", () => {
       | undefined;
     expect(consDone?.result.groups).toHaveLength(1);
     expect(consDone?.result.groups[0]?.source_rule_ids).toEqual(["r1", "r2"]);
+  });
+});
+
+describe("Image transcription endpoint", () => {
+  const IMAGE_PROVIDERS = [
+    {
+      id: "vision-local",
+      name: "Vision Local",
+      base_url: "http://127.0.0.1:1234/v1",
+      discover_models: false,
+      is_default: true,
+      models: [{ id: "vision-model", input: ["text", "image"] }, "text-model"],
+    },
+  ];
+  const imageProvider = parseProviderEntries(IMAGE_PROVIDERS)[0];
+  if (!imageProvider) throw new Error("image fixture provider is missing");
+  const visionPublicId = toPublicModelId(imageProvider, "vision-model");
+  const textPublicId = toPublicModelId(imageProvider, "text-model");
+  const PNG_DATA_URL = "data:image/png;base64,aGVsbG8=";
+
+  const postImage = (app: ReturnType<typeof createApp>, body: Record<string, unknown>) =>
+    app.request("/api/translate/image/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      body: JSON.stringify(body),
+    });
+
+  it("exposes input/output modalities for every model", async () => {
+    const app = createApp({ registry: { providers: IMAGE_PROVIDERS } });
+    const res = await app.request("/api/providers/vision-local/models");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      models: Array<{ id: string; input?: string[]; output?: string[] }>;
+    };
+    expect(body.models.find((m) => m.id === visionPublicId)?.input).toEqual(["text", "image"]);
+    expect(body.models.find((m) => m.id === textPublicId)?.input).toEqual(["text"]);
+    expect(body.models.every((m) => m.output?.join(",") === "text")).toBe(true);
+  });
+
+  it("streams a transcription with a multimodal message to a vision model", async () => {
+    const mockStream = vi.fn(async function* (
+      _params: StreamChatCompletionParams,
+    ): AsyncGenerator<StreamEvent> {
+      yield { kind: "content", text: "こんにちは" };
+      yield { kind: "content", text: "世界" };
+      yield { kind: "finish", finishReason: "stop" };
+    });
+    const app = createApp({
+      registry: { providers: IMAGE_PROVIDERS },
+      streamChatCompletion: mockStream,
+    });
+
+    const res = await postImage(app, {
+      provider_id: "vision-local",
+      model: visionPublicId,
+      image_data_url: PNG_DATA_URL,
+    });
+    expect(res.status).toBe(200);
+
+    const events = await parseSseResponse(res);
+    expect(events.map((e) => e.type)).toEqual(["start", "content", "content", "done"]);
+    const result = events.at(-1)?.result as Record<string, string>;
+    expect(result.transcribed_text).toBe("こんにちは世界");
+
+    const params = mockStream.mock.calls[0]?.[0] as StreamChatCompletionParams;
+    expect(params.model).toBe("vision-model");
+    expect(params.messages[1]?.content).toEqual([
+      { type: "text", text: "Transcribe all text visible in this image:" },
+      { type: "image_url", image_url: { url: PNG_DATA_URL } },
+    ]);
+  });
+
+  it("rejects models that are not vision-capable before calling upstream", async () => {
+    const mockStream = vi.fn(async function* (): AsyncGenerator<StreamEvent> {
+      yield { kind: "content", text: "should not happen" };
+    });
+    const app = createApp({
+      registry: { providers: IMAGE_PROVIDERS },
+      streamChatCompletion: mockStream,
+    });
+
+    const res = await postImage(app, {
+      provider_id: "vision-local",
+      model: textPublicId,
+      image_data_url: PNG_DATA_URL,
+    });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { code?: string };
+    expect(body.code).toBe("model_not_vision_capable");
+    expect(mockStream).not.toHaveBeenCalled();
+  });
+
+  it("rejects text routes for audio-only models", async () => {
+    const audioOnly = [
+      {
+        id: "audio-local",
+        name: "Audio Local",
+        base_url: "http://127.0.0.1:1234/v1",
+        discover_models: false,
+        is_default: true,
+        models: [{ id: "asr-model", input: ["audio"], output: ["text"] }],
+      },
+    ];
+    const audioProvider = parseProviderEntries(audioOnly)[0];
+    if (!audioProvider) throw new Error("audio fixture provider is missing");
+    const asrPublicId = toPublicModelId(audioProvider, "asr-model");
+    const mockStream = vi.fn(async function* (): AsyncGenerator<StreamEvent> {
+      yield { kind: "content", text: "should not happen" };
+    });
+    const app = createApp({ registry: { providers: audioOnly }, streamChatCompletion: mockStream });
+
+    for (const endpoint of ["translate", "qa", "format"]) {
+      const res =
+        endpoint === "translate"
+          ? await app.request(`/api/${endpoint}/stream`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                provider_id: "audio-local",
+                model: asrPublicId,
+                source_text: "Hello",
+                source_lang: "en",
+                target_lang: "ja",
+                tone: "standard",
+              }),
+            })
+          : await app.request(`/api/${endpoint}/stream`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(
+                endpoint === "qa"
+                  ? {
+                      provider_id: "audio-local",
+                      model: asrPublicId,
+                      source_text: "Hello",
+                      translated_text: "こんにちは",
+                      source_lang: "en",
+                      target_lang: "ja",
+                      tone: "standard",
+                      question: "Why?",
+                    }
+                  : {
+                      provider_id: "audio-local",
+                      model: asrPublicId,
+                      translated_text: "こんにちは",
+                      source_lang: "en",
+                      target_lang: "ja",
+                      template: "document",
+                    },
+              ),
+            });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { code?: string })?.code).toBe("model_not_text_capable");
+    }
+
+    const extractRes = await app.request("/api/preferences/extract/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "audio-local",
+        model: asrPublicId,
+        source_text: "Hello",
+        translated_text: "こんにちは",
+        source_lang: "en",
+        target_lang: "ja",
+        tone: "standard",
+        qa_messages: [
+          { role: "user", content: "Question" },
+          { role: "assistant", content: "Answer" },
+        ],
+      }),
+    });
+    expect(extractRes.status).toBe(400);
+    expect(((await extractRes.json()) as { code?: string }).code).toBe("model_not_text_capable");
+
+    const rule = {
+      category: "style",
+      rule: "Prefer natural Japanese",
+      applies_to: ["translate"],
+      scope: { source_lang: "en", target_lang: "ja", tones: [] },
+    };
+    const consolidateRes = await app.request("/api/preferences/consolidate/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider_id: "audio-local",
+        model: asrPublicId,
+        rules: [
+          { id: "r1", ...rule },
+          { id: "r2", ...rule },
+        ],
+      }),
+    });
+    expect(consolidateRes.status).toBe(400);
+    expect(((await consolidateRes.json()) as { code?: string }).code).toBe(
+      "model_not_text_capable",
+    );
+    expect(mockStream).not.toHaveBeenCalled();
+  });
+
+  it("treats models without image input or discovery evidence as not vision-capable", async () => {
+    const mockFetchModels = vi.fn(async (_params: FetchModelsParams) => [
+      { id: "qwen3-translate", owned_by: "local" },
+    ]);
+    const mockStream = vi.fn(async function* (): AsyncGenerator<StreamEvent> {
+      yield { kind: "content", text: "should not happen" };
+    });
+    const app = createApp({
+      registry: { providers: TEST_PROVIDERS },
+      fetchModels: mockFetchModels,
+      streamChatCompletion: mockStream,
+    });
+    const models = (await (await app.request("/api/providers/local-lm/models")).json()) as {
+      models: Array<{ id: string; input?: string[] }>;
+    };
+    const unconfiguredId = models.models.find((m) => m.input?.join(",") === "text")?.id;
+    expect(unconfiguredId).toBeTruthy();
+
+    const res = await postImage(app, {
+      provider_id: "local-lm",
+      model: unconfiguredId,
+      image_data_url: PNG_DATA_URL,
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { code?: string }).code).toBe("model_not_vision_capable");
+    expect(mockStream).not.toHaveBeenCalled();
+  });
+
+  it("rejects image transcription when the model cannot produce text output", async () => {
+    const audioOutputProviders = [
+      {
+        id: "image-to-audio",
+        name: "Image to Audio",
+        base_url: "http://127.0.0.1:1234/v1",
+        discover_models: false,
+        is_default: true,
+        models: [{ id: "image-to-audio-model", input: ["text", "image"], output: ["audio"] }],
+      },
+    ];
+    const provider = parseProviderEntries(audioOutputProviders)[0];
+    if (!provider) throw new Error("fixture provider is missing");
+    const publicId = toPublicModelId(provider, "image-to-audio-model");
+    const mockStream = vi.fn(async function* (): AsyncGenerator<StreamEvent> {
+      yield { kind: "content", text: "should not happen" };
+    });
+    const app = createApp({
+      registry: { providers: audioOutputProviders },
+      streamChatCompletion: mockStream,
+    });
+
+    const res = await postImage(app, {
+      provider_id: "image-to-audio",
+      model: publicId,
+      image_data_url: PNG_DATA_URL,
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { code?: string }).code).toBe("model_not_text_capable");
+    expect(mockStream).not.toHaveBeenCalled();
+  });
+
+  it("rejects unsupported image data URLs and non-POST methods", async () => {
+    const mockStream = vi.fn(async function* (): AsyncGenerator<StreamEvent> {
+      yield { kind: "content", text: "should not happen" };
+    });
+    const app = createApp({
+      registry: { providers: IMAGE_PROVIDERS },
+      streamChatCompletion: mockStream,
+    });
+
+    const bad = await postImage(app, {
+      provider_id: "vision-local",
+      model: visionPublicId,
+      image_data_url: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+    });
+    expect(bad.status).toBe(400);
+    const badBody = (await bad.json()) as Record<string, string[]>;
+    expect(badBody.image_data_url?.join(" ")).toContain("base64 data URL");
+    expect(mockStream).not.toHaveBeenCalled();
+
+    const getRes = await app.request("/api/translate/image/stream");
+    expect(getRes.status).toBe(405);
   });
 });

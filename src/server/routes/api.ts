@@ -4,15 +4,19 @@ import { bodyLimit } from "hono/body-limit";
 import {
   DEFAULT_APP_META,
   MAX_API_BODY_BYTES,
+  MAX_IMAGE_BODY_BYTES,
   MAX_QA_CONTEXT_MESSAGES,
   MAX_STREAM_OUTPUT_CHARS,
 } from "../../shared/constants.ts";
 import type {
+  ApiErrorCode,
   ConsolidatePreferencesStreamEvent,
   ExtractPreferencesStreamEvent,
   FormatStreamEvent,
+  ImageTranscribeStreamEvent,
   ModelInfo,
   ModelListResponse,
+  ModelModality,
   QAStreamEvent,
   TranslateStreamEvent,
 } from "../../shared/types.ts";
@@ -46,6 +50,7 @@ import {
   parseExtractedRuleCandidates,
 } from "../services/preferenceExtractor.ts";
 import {
+  buildImageTranscriptionMessages,
   buildMarkdownFormatMessages,
   buildPreferenceConsolidationMessages,
   buildPreferenceExtractionMessages,
@@ -73,6 +78,7 @@ import {
   validateConsolidatePreferencesRequest,
   validateExtractPreferencesRequest,
   validateFormatRequest,
+  validateImageTranscribeRequest,
   validateQaRequest,
   validateTranslateRequest,
 } from "../validation.ts";
@@ -136,6 +142,7 @@ function classifyApiRoute(pathname: string): TelemetryRouteKind {
   const apiIdx = pathname.indexOf("/api");
   const rel = apiIdx >= 0 ? pathname.slice(apiIdx + 4) : pathname;
   if (rel === "/translate/stream") return "translate";
+  if (rel === "/translate/image/stream") return "transcribe";
   if (rel === "/qa/stream") return "qa";
   if (rel === "/format/stream") return "format";
   if (rel === "/preferences/extract/stream") return "extract";
@@ -289,6 +296,12 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
 
   const enforceBodyLimit = bodyLimit({
     maxSize: maxBodyBytes,
+    onError: (c) => c.json(apiError("request_too_large", "Request body is too large."), 413),
+  });
+
+  // Image transcription carries a base64 image in the JSON body, far larger than text requests.
+  const enforceImageBodyLimit = bodyLimit({
+    maxSize: MAX_IMAGE_BODY_BYTES,
     onError: (c) => c.json(apiError("request_too_large", "Request body is too large."), 413),
   });
 
@@ -466,6 +479,8 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
       id: variant.publicModelId,
       name: variant.displayName,
       owned_by: "",
+      input: [...variant.inputModalities],
+      output: [...variant.outputModalities],
     }));
     if (!provider.discoverModels) {
       return c.json<ModelListResponse>({ models: staticModels });
@@ -534,6 +549,8 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
           name: publicId,
           // Keep upstream vendor/organization names backend-only alongside real model IDs.
           owned_by: "",
+          ...(item.input !== undefined ? { input: item.input } : {}),
+          ...(item.output !== undefined ? { output: item.output } : {}),
         };
       });
 
@@ -550,6 +567,24 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
   });
   api.all("/providers/:providerId/models", (c) => methodNotAllowed(c, "GET, HEAD"));
 
+  /**
+   * Text routes need both text input (the prompt) and text output (the answer),
+   * so audio- or image-only models are rejected before any upstream request.
+   */
+  const requireTextTarget = (target: {
+    inputModalities: readonly ModelModality[];
+    outputModalities: readonly ModelModality[];
+  }): { code: ApiErrorCode; message: string } | null => {
+    if (target.inputModalities.includes("text") && target.outputModalities.includes("text")) {
+      return null;
+    }
+    return {
+      code: "model_not_text_capable",
+      message:
+        'The selected model does not accept text input and output. Select a text-capable model, or add "text" to its input and output in providers.json.',
+    };
+  };
+
   api.post(
     "/translate/stream",
     enforcePostGuards,
@@ -560,6 +595,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
       emptyKind: "translation",
       unexpectedErrorMessage: "An unexpected error occurred while generating the translation.",
       validate: validateTranslateRequest,
+      validateTarget: requireTextTarget,
       getProviderSelection: (data) => ({ providerId: data.provider_id, model: data.model }),
       buildMessages: (data) =>
         buildTranslationMessages({
@@ -597,6 +633,54 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
   api.all("/translate/stream", (c) => methodNotAllowed(c, "POST"));
 
   api.post(
+    "/translate/image/stream",
+    enforcePostGuards,
+    admitStreamRequest,
+    enforceImageBodyLimit,
+    createLlmStreamHandler(streamDeps, {
+      kind: "transcribe",
+      emptyKind: "transcription",
+      unexpectedErrorMessage: "An unexpected error occurred while transcribing the image.",
+      validate: validateImageTranscribeRequest,
+      validateTarget: (target) => {
+        if (!target.inputModalities.includes("image")) {
+          return {
+            code: "model_not_vision_capable",
+            message:
+              'The selected model does not accept image input. Select a vision-capable model, or add "image" to its input in providers.json.',
+          };
+        }
+        return target.outputModalities.includes("text")
+          ? null
+          : {
+              code: "model_not_text_capable",
+              message: "The selected model does not produce text output.",
+            };
+      },
+      getProviderSelection: (data) => ({ providerId: data.provider_id, model: data.model }),
+      buildMessages: (data) =>
+        buildImageTranscriptionMessages({ imageDataUrl: data.image_data_url }),
+      getTemperature: (provider) => Math.min(provider.temperature, 0.3),
+      getMaxTokens: (provider) => provider.maxTokens,
+      getCompletedLogFields: (data) => ({
+        image_media_type: /^data:([^;]+);/.exec(data.image_data_url)?.[1] ?? "unknown",
+        image_data_url_chars: data.image_data_url.length,
+      }),
+      buildDoneEvent: ({ provider, model, content, reasoning }): ImageTranscribeStreamEvent => ({
+        type: "done",
+        result: {
+          provider_id: provider.id,
+          provider_name: provider.name,
+          model_name: model,
+          transcribed_text: content,
+          reasoning_text: reasoning,
+        },
+      }),
+    }),
+  );
+  api.all("/translate/image/stream", (c) => methodNotAllowed(c, "POST"));
+
+  api.post(
     "/qa/stream",
     enforcePostGuards,
     admitStreamRequest,
@@ -606,6 +690,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
       emptyKind: "qa",
       unexpectedErrorMessage: "An unexpected error occurred while generating the Q&A response.",
       validate: validateQaRequest,
+      validateTarget: requireTextTarget,
       getProviderSelection: (data) => ({ providerId: data.provider_id, model: data.model }),
       buildMessages: (data) =>
         buildQaMessages({
@@ -653,6 +738,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
       emptyKind: "format",
       unexpectedErrorMessage: "An unexpected error occurred while formatting Markdown.",
       validate: validateFormatRequest,
+      validateTarget: requireTextTarget,
       getProviderSelection: (data) => ({ providerId: data.provider_id, model: data.model }),
       buildMessages: (data) =>
         buildMarkdownFormatMessages({
@@ -697,6 +783,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
       unexpectedErrorMessage:
         "An unexpected error occurred while extracting preferences from the Q&A conversation.",
       validate: validateExtractPreferencesRequest,
+      validateTarget: requireTextTarget,
       getProviderSelection: (data) => ({ providerId: data.provider_id, model: data.model }),
       buildMessages: (data) =>
         buildPreferenceExtractionMessages({
@@ -762,6 +849,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
       emitContentDeltas: false,
       unexpectedErrorMessage: "An unexpected error occurred while consolidating preference rules.",
       validate: validateConsolidatePreferencesRequest,
+      validateTarget: requireTextTarget,
       getProviderSelection: (data) => ({ providerId: data.provider_id, model: data.model }),
       buildMessages: (data) =>
         buildPreferenceConsolidationMessages({

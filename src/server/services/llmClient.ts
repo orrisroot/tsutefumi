@@ -1,7 +1,7 @@
 /** OpenAI-compatible LLM client with SSE streaming and thinking-model tag separation. */
 
 import { MAX_DISCOVERED_MODELS, MAX_STREAM_TOTAL_SECONDS } from "../../shared/constants.ts";
-import type { ModelInfo } from "../../shared/types.ts";
+import type { ModelInfo, ModelModality } from "../../shared/types.ts";
 import {
   type ErrorRedactionContext,
   isConnectError,
@@ -212,6 +212,127 @@ export interface FetchModelsParams {
   signal?: AbortSignal;
 }
 
+const VISION_FAMILY_HINTS = [
+  "llava",
+  "bakllava",
+  "moondream",
+  "minicpm-v",
+  "internvl",
+  "pixtral",
+  "qwen2-vl",
+  "qwen2.5-vl",
+  "qwen3-vl",
+];
+
+function stringArrayLower(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+const AUDIO_HINTS = ["audio", "speech", "whisper", "transcribe"];
+const TEXT_CAPABILITY_HINTS = ["text", "chat", "completion", "instruct", "generate"];
+/** Transcription-only families: they do not accept text prompts, so text routes must reject them. */
+const ASR_ONLY_HINTS = ["whisper", "wav2vec", "paraformer", "sensevoice"];
+
+function modalitiesFromNames(names: readonly string[]): ModelModality[] {
+  const modalities = new Set<ModelModality>();
+  if (names.some((name) => TEXT_CAPABILITY_HINTS.some((hint) => name.includes(hint)))) {
+    modalities.add("text");
+  }
+  for (const name of names) {
+    if (name.includes("image") || name.includes("vision")) {
+      modalities.add("image");
+    }
+    if (AUDIO_HINTS.some((hint) => name.includes(hint))) {
+      modalities.add("audio");
+    }
+  }
+  return [...modalities];
+}
+
+/**
+ * Best-effort input-modality inference from one upstream `/models` entry.
+ * Explicit fields win (`supports_vision`/`vision` booleans, `capabilities`,
+ * architecture modality/input_modalities); otherwise well-known vision model
+ * families and ID patterns are used. The result always includes `text` unless
+ * the upstream describes an audio/image-only model. Returns undefined when the
+ * upstream provides no usable evidence, so configured models stay authoritative.
+ */
+export function detectInputModalities(
+  record: Record<string, unknown>,
+  modelId: string,
+): ModelModality[] | undefined {
+  for (const key of ["supports_vision", "vision"] as const) {
+    if (typeof record[key] === "boolean") {
+      return record[key] ? ["text", "image"] : ["text"];
+    }
+  }
+
+  const capabilities = stringArrayLower(record.capabilities);
+  if (capabilities.length > 0) {
+    const modalities = modalitiesFromNames(capabilities);
+    return modalities.length > 0 ? modalities : undefined;
+  }
+
+  const architecture =
+    record.architecture &&
+    typeof record.architecture === "object" &&
+    !Array.isArray(record.architecture)
+      ? (record.architecture as Record<string, unknown>)
+      : null;
+  if (architecture) {
+    const modality =
+      typeof architecture.modality === "string" ? architecture.modality.toLowerCase() : "";
+    if (modality) {
+      const modalities = modalitiesFromNames(modality.split(/[+/,]/));
+      return modalities.length > 0 ? modalities : undefined;
+    }
+    const inputModalities = stringArrayLower(architecture.input_modalities);
+    if (inputModalities.length > 0) {
+      const modalities = modalitiesFromNames(inputModalities);
+      return modalities.length > 0 ? modalities : undefined;
+    }
+  }
+
+  const details =
+    record.details && typeof record.details === "object" && !Array.isArray(record.details)
+      ? (record.details as Record<string, unknown>)
+      : null;
+  const familyNames = details
+    ? [
+        ...stringArrayLower(details.families),
+        ...(typeof details.family === "string" ? [details.family.trim().toLowerCase()] : []),
+      ]
+    : [];
+  if (
+    familyNames.some((family) =>
+      VISION_FAMILY_HINTS.some((hint) => family === hint || family.includes(hint)),
+    )
+  ) {
+    return ["text", "image"];
+  }
+
+  const idLower = modelId.trim().toLowerCase();
+  if (ASR_ONLY_HINTS.some((hint) => idLower.includes(hint))) {
+    return ["audio"];
+  }
+  if (
+    VISION_FAMILY_HINTS.some((hint) => idLower.includes(hint)) ||
+    /(?:^|[-_])vl(?:[-_]|$)/.test(idLower) ||
+    idLower.includes("vision")
+  ) {
+    return ["text", "image"];
+  }
+  if (AUDIO_HINTS.some((hint) => idLower.includes(hint))) {
+    return ["text", "audio"];
+  }
+
+  return undefined;
+}
+
 export async function fetchModels(
   {
     baseUrl,
@@ -312,18 +433,25 @@ export async function fetchModels(
     }
     let modelId = "";
     let ownedBy = "";
+    let inputModalities: ModelModality[] | undefined;
     if (typeof item === "string") {
       modelId = item.trim();
+      inputModalities = detectInputModalities({}, modelId);
     } else if (item && typeof item === "object") {
       const record = item as Record<string, unknown>;
       modelId = String(record.id ?? record.name ?? record.model ?? "").trim();
       ownedBy = String(record.owned_by ?? "");
+      inputModalities = detectInputModalities(record, modelId);
     } else {
       continue;
     }
     if (modelId && !seen.has(modelId)) {
       seen.add(modelId);
-      models.push({ id: modelId, owned_by: ownedBy });
+      models.push({
+        id: modelId,
+        owned_by: ownedBy,
+        ...(inputModalities !== undefined ? { input: inputModalities } : {}),
+      });
     }
   }
 

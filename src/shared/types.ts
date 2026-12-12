@@ -17,10 +17,17 @@ export interface AppMeta {
   quick_qa_suggestions: string[];
 }
 
+/** A modality a model can consume or produce. `text` is the default for both directions. */
+export type ModelModality = "text" | "image" | "audio";
+
 export interface ModelInfo {
   id: string;
   name?: string;
   owned_by: string;
+  /** Input capabilities (configured, or inferred from discovery metadata). Defaults to text. */
+  input?: ModelModality[];
+  /** Output capabilities. Defaults to text. */
+  output?: ModelModality[];
 }
 
 /** A provider's models. With a warning, discovery failed and only configured models are listed. */
@@ -188,6 +195,8 @@ export type ApiErrorCode =
   | "no_providers"
   | "model_not_selected"
   | "model_not_allowed"
+  | "model_not_vision_capable"
+  | "model_not_text_capable"
   | "upstream_timeout"
   | "upstream_unreachable"
   | "upstream_http"
@@ -292,6 +301,30 @@ export type FormatStreamEvent =
   | { type: "promote_to_reasoning"; delta: string }
   | { type: "content"; delta: string }
   | { type: "done"; result: FormatStreamResult }
+  | StreamErrorEvent;
+
+/** Transcribe the text in an image with a vision-capable model (the result lands in the source pane). */
+export interface ImageTranscribeStreamRequest {
+  /** `data:image/<type>;base64,...` URL produced by the client-side image resize. */
+  image_data_url: string;
+  provider_id?: string | null;
+  model?: string;
+}
+
+export interface ImageTranscribeStreamResult {
+  provider_id: string;
+  provider_name: string;
+  model_name: string;
+  transcribed_text: string;
+  reasoning_text: string;
+}
+
+export type ImageTranscribeStreamEvent =
+  | { type: "start"; provider_id: string; provider_name: string; model: string }
+  | { type: "reasoning"; delta: string }
+  | { type: "promote_to_reasoning"; delta: string }
+  | { type: "content"; delta: string }
+  | { type: "done"; result: ImageTranscribeStreamResult }
   | StreamErrorEvent;
 
 export interface ExtractedPreferenceCandidate {

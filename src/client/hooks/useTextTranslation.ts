@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { MAX_SOURCE_TEXT_CHARS } from "../../shared/constants.ts";
 import { api } from "../api/client";
 import { releaseAbortController, replaceAbortController, runLlmStream } from "../api/llmStream";
 import { useI18n } from "../i18n";
 import type { WorkspaceAction, WorkspaceState } from "../state/workspaceState";
 import { historyWriterFor } from "../storage/historyWriter";
 import type {
+  ImageTranscribeStreamResult,
   LLMProvider,
   PromptGlossaryEntry,
   PromptPreferenceRule,
@@ -17,6 +19,7 @@ import {
   saveAutoTranslatePreference,
   shouldScheduleAutoTranslate,
 } from "../utils/autoTranslate";
+import { ImageProcessingError, resizeImageToDataUrl } from "../utils/image";
 import { buildPersonalizationSignature } from "../utils/personalizationPrompt";
 import { normalizeTonePreset } from "../utils/translationSettings";
 import { usePrivateModeTracker } from "./usePrivateModeTracker";
@@ -82,8 +85,12 @@ export function useTextTranslation({
   const [autoTranslate, setAutoTranslate] = useState<boolean>(() => loadAutoTranslatePreference());
   const [isSourceComposing, setIsSourceComposing] = useState(false);
   const [isAutoTranslatePending, setIsAutoTranslatePending] = useState(false);
+  const [isTranscribingImage, setIsTranscribingImage] = useState(false);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
 
   const translateAbortRef = useRef<AbortController | null>(null);
+  const imageAbortRef = useRef<AbortController | null>(null);
+  const imagePreviewUrlRef = useRef<string | null>(null);
   const lastAutoTranslatedSigRef = useRef("");
   const { startPrivateWork } = usePrivateModeTracker(privateMode);
   // The translation and history change on every streamed frame. Reading them through refs keeps
@@ -97,7 +104,21 @@ export function useTextTranslation({
     return () => {
       translateAbortRef.current?.abort();
       translateAbortRef.current = null;
+      imageAbortRef.current?.abort();
+      imageAbortRef.current = null;
+      if (imagePreviewUrlRef.current) {
+        URL.revokeObjectURL(imagePreviewUrlRef.current);
+        imagePreviewUrlRef.current = null;
+      }
     };
+  }, []);
+
+  const clearImagePreview = useCallback(() => {
+    if (imagePreviewUrlRef.current) {
+      URL.revokeObjectURL(imagePreviewUrlRef.current);
+      imagePreviewUrlRef.current = null;
+    }
+    setImagePreviewUrl(null);
   }, []);
 
   const abortTranslation = useCallback(() => {
@@ -105,6 +126,103 @@ export function useTextTranslation({
     translateAbortRef.current = null;
     setIsTranslating(false);
     setIsAutoTranslatePending(false);
+  }, []);
+
+  /**
+   * Transcribe an image (paste/drop/file) with the selected vision-capable model and stream the
+   * result into the source pane, reusing the normal text workflow for translation afterwards.
+   * The previous source text is restored when transcription fails.
+   */
+  const transcribeImage = useCallback(
+    async (file: File) => {
+      if (isTranslating || isTranscribingImage) return;
+      if (!activeProvider) {
+        setTranslateError(messagesRef.current.app.noProvidersTranslateError);
+        return;
+      }
+
+      const previousSourceText = sourceText;
+      let resized: Awaited<ReturnType<typeof resizeImageToDataUrl>>;
+      try {
+        resized = await resizeImageToDataUrl(file);
+      } catch (err) {
+        const workspaceMessages = messagesRef.current.workspace;
+        const message =
+          err instanceof ImageProcessingError
+            ? err.code === "unsupported_type"
+              ? workspaceMessages.imageErrorUnsupportedType
+              : err.code === "too_large"
+                ? workspaceMessages.imageErrorTooLarge
+                : workspaceMessages.imageErrorDecodeFailed
+            : workspaceMessages.imageTranscribeErrorFallback;
+        setTranslateError(message);
+        return;
+      }
+
+      clearImagePreview();
+      imagePreviewUrlRef.current = resized.previewUrl;
+      setImagePreviewUrl(resized.previewUrl);
+
+      const controller = replaceAbortController(imageAbortRef);
+      setIsTranscribingImage(true);
+      setTranslateError(null);
+
+      const outcome = await runLlmStream<ImageTranscribeStreamResult>({
+        request: (onEvent, signal) =>
+          api.streamImageTranscribe(
+            {
+              provider_id: activeProvider.id,
+              model: selectedModel || activeProvider.default_model,
+              image_data_url: resized.dataUrl,
+            },
+            onEvent,
+            signal,
+          ),
+        signal: controller.signal,
+        onProgress: ({ content }) => {
+          dispatch({
+            type: "sourceTextChanged",
+            text: content.slice(0, MAX_SOURCE_TEXT_CHARS),
+          });
+        },
+        fallbackMessage: messagesRef.current.workspace.imageTranscribeErrorFallback,
+        errorMessages: messagesRef.current.apiErrors,
+      });
+
+      try {
+        if (outcome.status === "done") {
+          dispatch({
+            type: "sourceTextChanged",
+            text: outcome.result.transcribed_text.slice(0, MAX_SOURCE_TEXT_CHARS),
+          });
+        } else if (outcome.status === "aborted") {
+          // The user moved on; restore the prior text without an error banner.
+          dispatch({ type: "sourceTextChanged", text: previousSourceText });
+        } else {
+          dispatch({ type: "sourceTextChanged", text: previousSourceText });
+          setTranslateError(outcome.error.message);
+        }
+      } finally {
+        clearImagePreview();
+        if (releaseAbortController(imageAbortRef, controller)) {
+          setIsTranscribingImage(false);
+        }
+      }
+    },
+    [
+      activeProvider,
+      clearImagePreview,
+      dispatch,
+      isTranscribingImage,
+      isTranslating,
+      selectedModel,
+      sourceText,
+    ],
+  );
+
+  /** Explain why an image paste did nothing (the selected model cannot read images). */
+  const notifyImageUnsupported = useCallback(() => {
+    setTranslateError(messagesRef.current.workspace.imageUnsupportedModel);
   }, []);
 
   const markAutoTranslated = useCallback(
@@ -314,7 +432,7 @@ export function useTextTranslation({
   useEffect(() => {
     if (
       !shouldScheduleAutoTranslate({
-        enabled: autoTranslate && workspaceMode === "text",
+        enabled: autoTranslate && !isTranscribingImage && workspaceMode === "text",
         isComposing: isSourceComposing,
         hasProvider: Boolean(activeProvider),
         sourceLang,
@@ -338,6 +456,7 @@ export function useTextTranslation({
     };
   }, [
     autoTranslate,
+    isTranscribingImage,
     workspaceMode,
     isSourceComposing,
     activeProvider,
@@ -350,6 +469,10 @@ export function useTextTranslation({
     isTranslating,
     translateError,
     setTranslateError,
+    isTranscribingImage,
+    imagePreviewUrl,
+    transcribeImage,
+    notifyImageUnsupported,
     autoTranslate,
     isAutoTranslatePending,
     setIsSourceComposing,

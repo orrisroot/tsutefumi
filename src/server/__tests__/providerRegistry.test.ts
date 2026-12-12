@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ModelModality } from "../../shared/types.ts";
 import { createLogger } from "../services/logger.ts";
 import { parseProviderEntries } from "../services/providerConfig.ts";
 import {
@@ -167,9 +168,9 @@ describe("providerRegistry", () => {
     const publicProvider = toPublicProvider(provider);
     expect(publicProvider.default_model).toBe(defaultId);
     expect(publicProvider.models).toEqual([
-      { id: defaultId, name: "Standard", owned_by: "" },
-      { id: otherId, name: otherId, owned_by: "" },
-      { id: sameNameId, name: sameNameId, owned_by: "" },
+      { id: defaultId, name: "Standard", owned_by: "", input: ["text"], output: ["text"] },
+      { id: otherId, name: otherId, owned_by: "", input: ["text"], output: ["text"] },
+      { id: sameNameId, name: sameNameId, owned_by: "", input: ["text"], output: ["text"] },
     ]);
     expect(JSON.stringify(publicProvider)).not.toContain("real-default");
     expect(JSON.stringify(publicProvider)).not.toContain("real-other");
@@ -626,5 +627,90 @@ describe("providerRegistry", () => {
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("parses input/output modalities at model level with variant inheritance", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const providers = parseProviderEntries([
+        {
+          id: "modalities",
+          name: "Modalities",
+          base_url: "http://127.0.0.1:1234/v1",
+          models: [
+            "plain-model",
+            { id: "vision-model", input: ["text", "image"] },
+            {
+              id: "audio-model",
+              input: ["text", "audio", "image", "image"],
+              output: ["text"],
+              variants: [{ name: "Fast" }, { name: "Deep" }],
+            },
+            { id: "bad-input-model", input: "image" },
+            { id: "bad-value-model", input: ["nope"] },
+          ],
+        },
+      ]);
+
+      const variants = providers[0]?.modelVariants ?? [];
+      expect(variants.map((v) => [v.realModelId, v.inputModalities, v.outputModalities])).toEqual([
+        ["plain-model", ["text"], ["text"]],
+        ["vision-model", ["text", "image"], ["text"]],
+        ["audio-model", ["text", "audio", "image"], ["text"]],
+        ["audio-model", ["text", "audio", "image"], ["text"]],
+        ["bad-input-model", ["text"], ["text"]],
+        ["bad-value-model", ["text"], ["text"]],
+      ]);
+
+      // The public provider view always exposes effective modalities.
+      const firstProvider = providers[0];
+      if (!firstProvider) throw new Error("fixture provider is missing");
+      const publicModels = toPublicProvider(firstProvider).models;
+      expect(publicModels.map((m) => m.input)).toEqual([
+        ["text"],
+        ["text", "image"],
+        ["text", "audio", "image"],
+        ["text", "audio", "image"],
+        ["text"],
+        ["text"],
+      ]);
+      expect(publicModels.every((m) => m.output?.join(",") === "text")).toBe(true);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("resolves configured and discovery-inferred input modalities", async () => {
+    const raw = [
+      {
+        id: "resolver",
+        name: "Resolver",
+        base_url: "http://127.0.0.1:1234/v1",
+        models: [{ id: "vision-model", input: ["text", "image"] }],
+      },
+    ];
+    const provider = parseProviderEntries(raw)[0];
+    if (!provider) throw new Error("fixture provider is missing");
+    const configured = await resolveProviderAndModelAsync(
+      { providers: raw },
+      "resolver",
+      provider.defaultPublicModelId,
+    );
+    expect(configured.inputModalities).toEqual(["text", "image"]);
+
+    const discoveredMap = new Map([["m_discovered", "llava-1.6"]]);
+    const discoveredModalities = new Map<string, readonly ModelModality[]>([
+      ["m_discovered", ["text", "image"]],
+    ]);
+    const discovered = await resolveProviderAndModelAsync(
+      { providers: raw },
+      "resolver",
+      "m_discovered",
+      discoveredMap,
+      discoveredModalities,
+    );
+    expect(discovered.inputModalities).toEqual(["text", "image"]);
+    expect(discovered.outputModalities).toEqual(["text"]);
+    expect(discovered.model).toBe("llava-1.6");
   });
 });

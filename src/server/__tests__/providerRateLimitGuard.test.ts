@@ -20,6 +20,8 @@ function provider(overrides: Partial<ProviderConfig> = {}): ProviderConfig {
         displayName: "Test Model",
         modelDisplayName: "Test Model",
         settings: {},
+        inputModalities: ["text"],
+        outputModalities: ["text"],
       },
     ],
     discoverModels: false,

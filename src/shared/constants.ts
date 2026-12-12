@@ -154,6 +154,13 @@ export const MAX_QA_PAST_MESSAGES_INPUT = 50;
 export const MAX_PROVIDER_ID_CHARS = 128;
 export const MAX_MODEL_NAME_CHARS = 256;
 export const MAX_API_BODY_BYTES = 512 * 1024;
+/** Decoded size cap for an image submitted for transcription (the JSON body carries it base64-encoded). */
+export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+export const MAX_IMAGE_BODY_BYTES = 12 * 1024 * 1024;
+/** Modalities accepted in provider configuration (`input` / `output`). */
+export const MODEL_MODALITIES = ["text", "image", "audio"] as const;
+export const DEFAULT_INPUT_MODALITIES = ["text"] as const;
+export const DEFAULT_OUTPUT_MODALITIES = ["text"] as const;
 export const MAX_STREAM_OUTPUT_CHARS = 120000;
 export const MAX_STREAM_TOTAL_SECONDS = 600;
 export const MAX_DISCOVERED_MODELS = 2000;
