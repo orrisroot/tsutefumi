@@ -19,8 +19,6 @@ This document outlines candidate enhancements and future capabilities for **Tsut
   Extend browser-based text-to-speech with optional backend-configured local speech synthesis endpoints for higher-fidelity voice playback.
 - **Speech-to-Text (Microphone Input & Transcription)**
   Capture microphone audio in the browser and transcribe speech into the source input via backend-configured transcription endpoints or optional browser speech recognition.
-- **More Document Formats**
-  Translate `.pptx` and `.xlsx` files, `.vtt` subtitles, `.html` pages, and localization files (`.po`, `.xliff`) while preserving their structure.
 
 ## 3. Multi-User & Operational Controls
 

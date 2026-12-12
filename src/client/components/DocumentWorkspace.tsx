@@ -20,6 +20,7 @@ import { MAX_SOURCE_TEXT_CHARS, MAX_TRANSLATED_TEXT_CHARS } from "../../shared/c
 import { interpolate, useI18n } from "../i18n";
 import {
   DOCUMENT_ACCEPT_ATTRIBUTE,
+  type DocumentFormat,
   type DocumentTranslationOutput,
   type DocumentTranslationProgress,
   formatFileSize,
@@ -54,7 +55,19 @@ export interface DocumentWorkspaceProps {
   onSendToTextWorkspace: () => void;
 }
 
-const FORMAT_BADGES = [".md", ".txt", ".docx", ".pdf", ".srt"] as const;
+const FORMAT_BADGES = [
+  ".md",
+  ".txt",
+  ".docx",
+  ".pdf",
+  ".srt",
+  ".vtt",
+  ".pptx",
+  ".xlsx",
+  ".html",
+  ".po",
+  ".xliff",
+] as const;
 
 export const DocumentWorkspace = memo(function DocumentWorkspace({
   doc,
@@ -95,6 +108,16 @@ export const DocumentWorkspace = memo(function DocumentWorkspace({
         w.staleSettingsSeparator,
       )
     : "";
+  const outputNoteByFormat: Partial<Record<DocumentFormat, string>> = {
+    pdf: d.pdfOutputNote,
+    docx: d.docxOutputNote,
+    pptx: d.pptxOutputNote,
+    xlsx: d.xlsxOutputNote,
+    html: d.htmlOutputNote,
+    po: d.localizationOutputNote,
+    xliff: d.localizationOutputNote,
+  };
+  const outputNote = doc ? outputNoteByFormat[doc.format] : undefined;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -286,9 +309,9 @@ export const DocumentWorkspace = memo(function DocumentWorkspace({
                     </>
                   ) : null}
                 </div>
-                {(doc.format === "pdf" || doc.format === "docx") && (
+                {outputNote && (
                   <p className="mt-1 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                    {doc.format === "pdf" ? d.pdfOutputNote : d.docxOutputNote}
+                    {outputNote}
                   </p>
                 )}
               </div>

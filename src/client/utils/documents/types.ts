@@ -1,4 +1,15 @@
-export type DocumentFormat = "md" | "txt" | "docx" | "pdf" | "srt";
+export type DocumentFormat =
+  | "md"
+  | "txt"
+  | "docx"
+  | "pdf"
+  | "srt"
+  | "vtt"
+  | "pptx"
+  | "xlsx"
+  | "html"
+  | "po"
+  | "xliff";
 
 export const SUPPORTED_DOCUMENT_EXTENSIONS = [
   ".md",
@@ -7,6 +18,14 @@ export const SUPPORTED_DOCUMENT_EXTENSIONS = [
   ".docx",
   ".pdf",
   ".srt",
+  ".vtt",
+  ".pptx",
+  ".xlsx",
+  ".html",
+  ".htm",
+  ".po",
+  ".xliff",
+  ".xlf",
 ] as const;
 
 export const DOCUMENT_ACCEPT_ATTRIBUTE = SUPPORTED_DOCUMENT_EXTENSIONS.join(",");
@@ -72,6 +91,12 @@ export function detectDocumentFormat(filename: string): DocumentFormat | null {
   if (lower.endsWith(".docx")) return "docx";
   if (lower.endsWith(".pdf")) return "pdf";
   if (lower.endsWith(".srt")) return "srt";
+  if (lower.endsWith(".vtt")) return "vtt";
+  if (lower.endsWith(".pptx")) return "pptx";
+  if (lower.endsWith(".xlsx")) return "xlsx";
+  if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
+  if (lower.endsWith(".po")) return "po";
+  if (lower.endsWith(".xliff") || lower.endsWith(".xlf")) return "xliff";
   return null;
 }
 

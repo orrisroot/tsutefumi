@@ -233,7 +233,8 @@ _Figure 8: The Document mode drop zone, showing supported formats and the maximu
 
 ### 7.1 Choosing a File
 
-- Supported formats are `.md` / `.markdown`, `.txt`, `.docx`, `.pdf`, and `.srt` (up to 10 MB).
+- Supported formats are `.md` / `.markdown`, `.txt`, `.docx`, `.pdf`, `.srt`, `.vtt`, `.pptx`, `.xlsx`, `.html` / `.htm`, `.po`, and `.xliff` / `.xlf` (up to 10 MB).
+- Text-based files (`.md`, `.txt`, `.srt`, `.vtt`, `.html`, `.po`, `.xliff`) are read as UTF-8. Files saved in other encodings (such as Shift_JIS) may be garbled.
 - Drag and drop a file onto the central area, or click "Choose file".
 - The file is parsed in your browser; file statistics (characters, chunks, pages, preserved blocks) and a source preview are shown. Markdown YAML front matter and code blocks, subtitle indices and timecodes in `.srt`, and similar markup are preserved as-is rather than translated.
 
@@ -253,13 +254,19 @@ _Figure 9: A sample Markdown file loaded. Review the source preview and statisti
 
 _Figure 10: A Markdown document translated with its heading structure preserved._
 
-| Input format        | Download format | Notes                                                                   |
-| :------------------ | :-------------- | :---------------------------------------------------------------------- |
-| `.md` / `.markdown` | `.md`           | Preserves headings, code blocks, front matter, and other structure.     |
-| `.txt`              | `.txt`          | Output as plain text.                                                   |
-| `.docx`             | `.docx`         | Word file preserving styles, headings, tables, and embedded media.      |
-| `.pdf`              | `.md`           | Headings and paragraphs are inferred and output as structured Markdown. |
-| `.srt`              | `.srt`          | Subtitle indices and timecodes are preserved.                           |
+| Input format        | Download format   | Notes                                                                                                                                             |
+| :------------------ | :---------------- | :------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `.md` / `.markdown` | `.md`             | Preserves headings, code blocks, front matter, and other structure.                                                                               |
+| `.txt`              | `.txt`            | Output as plain text.                                                                                                                             |
+| `.docx`             | `.docx`           | Word file preserving styles, headings, tables, and embedded media.                                                                                |
+| `.pdf`              | `.md`             | Headings and paragraphs are inferred and output as structured Markdown.                                                                           |
+| `.srt`              | `.srt`            | Subtitle indices and timecodes are preserved.                                                                                                     |
+| `.vtt`              | `.vtt`            | The `WEBVTT` header, cue identifiers, timestamps and cue settings, and `NOTE`/`STYLE`/`REGION` blocks are preserved.                              |
+| `.pptx`             | `.pptx`           | Slide text and speaker notes are translated; layouts, shapes, and formatting are preserved.                                                       |
+| `.xlsx`             | `.xlsx`           | Shared and inline text cells are translated; formulas, numbers, and cell formatting are preserved.                                                |
+| `.html` / `.htm`    | `.html`           | Markup, scripts, styles, and code are preserved; only visible text and `alt`/`title`/`placeholder`/`aria-label` attributes are translated.        |
+| `.po`               | `.po`             | Translations are written to `msgstr` (plural slots are filled from `msgid` and `msgid_plural`); comments, contexts, and the header are preserved. |
+| `.xliff` / `.xlf`   | `.xliff` / `.xlf` | Translations are written to `target` with inline placeholders preserved; `<seg-source>` and `<alt-trans>` copies are left untouched.              |
 
 - **Retranslate**: Regenerate the same file, for example after changing settings.
 - **Resume**: If a long translation stops midway and unfinished progress has been saved, a banner ("Interrupted translation found …") offers "Resume" to continue from the remaining chunks. "Discard" asks for confirmation first; click "Discard progress" to delete the saved progress. Saved progress is not kept in history, so it cannot be restored once discarded. Checkpoints are not saved in Private Mode.
@@ -459,7 +466,7 @@ Use Private Mode on shared devices or whenever you do not want a local history. 
 | History is not being saved                                            | Check that Private Mode is off (look for the "Private" badge). Also note that where the browser cannot store history, closing the tab discards it.                                                                                                                                                                 |
 | "Listen" or "Paste" does not work                                     | Your browser must support the Web Speech API / Clipboard API and grant the required permissions. Try a supported browser. If "Listen" shows "No voice", install an on-device voice for the language in your OS (online voices such as "Google US English" are never used).                                         |
 | Glossary terms or rules are not reflected in the translation          | Check that "Apply personalization & glossaries" is on, that the profile holding the term or rule is active, and that its source language, target language, and tone scope match the translation settings. A term is used only when it appears in the source text (with matching case when "Case sensitive" is on). |
-| A document fails to load                                              | Check the supported formats (`.md` / `.markdown` / `.txt` / `.docx` / `.pdf` / `.srt`) and the maximum size (10 MB).                                                                                                                                                                                               |
+| A document fails to load                                              | Check the supported formats (`.md` / `.markdown` / `.txt` / `.docx` / `.pdf` / `.srt` / `.vtt` / `.pptx` / `.xlsx` / `.html` / `.htm` / `.po` / `.xliff` / `.xlf`) and the maximum size (10 MB).                                                                                                                   |
 | The model name under the result did not change after switching models | The label shows the model that generated the displayed result; a change made mid-generation does not apply. Translate again to use the new model.                                                                                                                                                                  |
 
 ---
@@ -481,20 +488,20 @@ _Figure 20: Disclaimer and Usage Notice._
 
 ## Appendix: Limits and Supported Formats
 
-| Item                            | Limit / specification                                                                                                                            |
-| :------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Text translation source         | Up to 20,000 characters per request                                                                                                              |
-| Source languages                | Auto Detect, Japanese, English, Chinese (Simplified / Traditional), Korean, French, German, Spanish                                              |
-| Target languages                | The above languages except Auto Detect                                                                                                           |
-| Tones                           | Standard, Casual, Polite, Business, Concise, Native, plus a free-form additional instruction (up to 1,000 characters)                            |
-| Auto-translate                  | Runs about 0.7 seconds after typing pauses (not while an IME composition is in progress)                                                         |
-| Q&A questions                   | Up to 1,000 characters; recent conversation context is referenced                                                                                |
-| Markdown formatting instruction | Up to 1,000 characters                                                                                                                           |
-| Documents                       | `.md` / `.markdown` / `.txt` / `.docx` / `.pdf` / `.srt`, up to 10 MB                                                                            |
-| Personalization rules           | Rule text up to 200 characters; up to 200 rules stored; up to 20 used per translation or answer                                                  |
-| Glossary                        | Source and target terms up to 120 characters each, notes up to 200 characters; up to 2,000 terms stored; up to 50 used per translation or answer |
-| Profiles                        | Up to 50; names up to 80 characters                                                                                                              |
-| Settings JSON import            | Up to 2 MB                                                                                                                                       |
-| Storage                         | History, settings, rules, glossary terms, and profiles are stored in your browser; nothing is saved in Private Mode                              |
+| Item                            | Limit / specification                                                                                                                             |
+| :------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Text translation source         | Up to 20,000 characters per request                                                                                                               |
+| Source languages                | Auto Detect, Japanese, English, Chinese (Simplified / Traditional), Korean, French, German, Spanish                                               |
+| Target languages                | The above languages except Auto Detect                                                                                                            |
+| Tones                           | Standard, Casual, Polite, Business, Concise, Native, plus a free-form additional instruction (up to 1,000 characters)                             |
+| Auto-translate                  | Runs about 0.7 seconds after typing pauses (not while an IME composition is in progress)                                                          |
+| Q&A questions                   | Up to 1,000 characters; recent conversation context is referenced                                                                                 |
+| Markdown formatting instruction | Up to 1,000 characters                                                                                                                            |
+| Documents                       | `.md` / `.markdown` / `.txt` / `.docx` / `.pdf` / `.srt` / `.vtt` / `.pptx` / `.xlsx` / `.html` / `.htm` / `.po` / `.xliff` / `.xlf`, up to 10 MB |
+| Personalization rules           | Rule text up to 200 characters; up to 200 rules stored; up to 20 used per translation or answer                                                   |
+| Glossary                        | Source and target terms up to 120 characters each, notes up to 200 characters; up to 2,000 terms stored; up to 50 used per translation or answer  |
+| Profiles                        | Up to 50; names up to 80 characters                                                                                                               |
+| Settings JSON import            | Up to 2 MB                                                                                                                                        |
+| Storage                         | History, settings, rules, glossary terms, and profiles are stored in your browser; nothing is saved in Private Mode                               |
 
 That concludes the basic operations. For server deployment and detailed provider configuration, see the [deployment guide](deployment.md) and the [provider configuration reference](providers.md).

@@ -9,9 +9,12 @@ import {
   splitTextIntoChunks,
 } from "./chunking";
 import { parseDocxDocument } from "./docxDoc";
+import { parseHtmlDocument } from "./htmlDoc";
 import { parseMarkdownDocument } from "./markdownDoc";
 import { parsePdfDocument } from "./pdfDoc";
 import { parsePlainTextDocument } from "./plainTextDoc";
+import { parsePoDocument } from "./poDoc";
+import { parsePptxDocument } from "./pptxDoc";
 import { parseSrtDocument } from "./srtDoc";
 import {
   type DocumentTranslationOutput,
@@ -20,7 +23,11 @@ import {
   formatFileSize,
   MAX_DOCUMENT_FILE_BYTES,
   type ParsedDocument,
+  SUPPORTED_DOCUMENT_EXTENSIONS,
 } from "./types";
+import { parseVttDocument } from "./vttDoc";
+import { parseXliffDocument } from "./xliffDoc";
+import { parseXlsxDocument } from "./xlsxDoc";
 
 export {
   buildTranslatedFilename,
@@ -45,7 +52,9 @@ export async function parseDocumentFile(file: File): Promise<ParsedDocument> {
 
   const format = detectDocumentFormat(file.name);
   if (!format) {
-    throw new Error("Unsupported file format. Supported formats: .md, .txt, .docx, .pdf, .srt.");
+    throw new Error(
+      `Unsupported file format. Supported formats: ${SUPPORTED_DOCUMENT_EXTENSIONS.join(", ")}.`,
+    );
   }
 
   switch (format) {
@@ -69,9 +78,33 @@ export async function parseDocumentFile(file: File): Promise<ParsedDocument> {
       const text = await file.text();
       return parseSrtDocument(text, file.name, file.size);
     }
+    case "vtt": {
+      const text = await file.text();
+      return parseVttDocument(text, file.name, file.size);
+    }
+    case "html": {
+      const text = await file.text();
+      return parseHtmlDocument(text, file.name, file.size);
+    }
+    case "po": {
+      const text = await file.text();
+      return parsePoDocument(text, file.name, file.size);
+    }
+    case "xliff": {
+      const text = await file.text();
+      return parseXliffDocument(text, file.name, file.size);
+    }
     case "docx": {
       const bytes = new Uint8Array(await file.arrayBuffer());
       return parseDocxDocument(bytes, file.name);
+    }
+    case "pptx": {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      return parsePptxDocument(bytes, file.name);
+    }
+    case "xlsx": {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      return parseXlsxDocument(bytes, file.name);
     }
     case "pdf": {
       const bytes = new Uint8Array(await file.arrayBuffer());
