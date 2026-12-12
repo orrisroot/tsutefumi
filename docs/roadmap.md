@@ -31,3 +31,8 @@ This document outlines candidate enhancements and future capabilities for **Tsut
 
 - **Anthropic Messages API**
   Add a provider type that speaks the Anthropic Messages API, alongside the chat completions protocol the current providers use.
+
+## 5. API Compatibility & Integrations
+
+- **LibreTranslate-Compatible API (Subset)**
+  Serve a subset of the LibreTranslate API from the TsuteFumi backend so existing LibreTranslate-compatible clients can point at a self-hosted TsuteFumi instance and translate through its configured LLM providers, starting with `GET /languages` and `POST /translate` (string or array `q`, `source`, `target`, and `glossary`, returning non-streaming `{ translatedText }` JSON through the server-default provider/model). Keep it opt-in and fail-closed without an API token, with its own cross-origin authentication, CORS, and rate/concurrency limits separate from the same-origin `/api` guards, Libre-shaped `{ error }` responses, and language-code normalization (for example `zh-CN` to `zh-Hans`); leave `detectedLanguage` for `auto` sources, `format: "html"`, `alternatives`, `/detect`, `/translate_file`, `/suggest`, and `/frontend/settings` out of the initial subset.
