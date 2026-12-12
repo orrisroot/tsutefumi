@@ -1,0 +1,174 @@
+name: Container Cleanup
+
+on:
+  schedule:
+    # Monthly on the 5th at 03:17 UTC.
+    - cron: "17 3 5 * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "List deletion candidates without deleting anything"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  OWNER: orrisroot
+  PACKAGE: tsutefumi
+  RETENTION_DAYS: "30"
+
+concurrency:
+  group: container-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Delete retired package versions
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Delete retired package versions
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+
+          API="https://api.github.com"
+          AUTH=(-H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json")
+          now_s="$(date -u +%s)"
+
+          # List every package version (paginated).
+          versions_json="[]"
+          page=1
+          while :; do
+            resp="$(curl -fsS "${AUTH[@]}" "${API}/users/${OWNER}/packages/container/${PACKAGE}/versions?per_page=100&page=${page}")"
+            count="$(printf '%s' "${resp}" | jq 'length')"
+            [ "${count}" -eq 0 ] && break
+            versions_json="$(printf '%s' "${versions_json}" | jq --argjson chunk "${resp}" '. + $chunk')"
+            page=$((page + 1))
+          done
+          total="$(printf '%s' "${versions_json}" | jq 'length')"
+          echo "Package versions found: ${total}"
+
+          # Digests that must survive: every version carrying a non-attestation
+          # tag, plus every child manifest those tagged indexes reference.
+          # (Deleting untagged child manifests would break tagged multi-arch
+          # images, so reachability from a kept tag is always checked first.)
+          declare -A keep_digests=()
+          while IFS= read -r row; do
+            digest="$(printf '%s' "${row}" | jq -r '.name')"
+            while IFS= read -r tag; do
+              case "${tag}" in
+                sha256-*) continue ;;
+              esac
+              keep_digests["${digest}"]=1
+              raw="$(docker buildx imagetools inspect --raw "ghcr.io/${OWNER}/${PACKAGE}:${tag}")"
+              while IFS= read -r child; do
+                [ -n "${child}" ] && keep_digests["${child}"]=1
+              done < <(printf '%s' "${raw}" | jq -r '.manifests[]?.digest // empty')
+            done < <(printf '%s' "${row}" | jq -r '.metadata.container.tags[]? // empty')
+          done < <(printf '%s' "${versions_json}" | jq -c '.[]')
+          echo "Kept digests (tagged versions and their children): ${#keep_digests[@]}"
+
+          # Select deletion candidates. A version is retired only when it is
+          # older than the retention window and either untagged and
+          # unreferenced, or an attestation whose subject digest (encoded in
+          # its sha256-<digest> tag) is no longer kept.
+          candidates=()
+          reasons=()
+          while IFS= read -r row; do
+            id="$(printf '%s' "${row}" | jq -r '.id')"
+            digest="$(printf '%s' "${row}" | jq -r '.name')"
+            created="$(printf '%s' "${row}" | jq -r '.created_at')"
+            created_s="$(date -u -d "${created}" +%s)"
+            age_days=$(( (now_s - created_s) / 86400 ))
+
+            tags="$(printf '%s' "${row}" | jq -r '.metadata.container.tags[]? // empty')"
+            has_image_tag=false
+            attestation_subject=""
+            while IFS= read -r tag; do
+              [ -z "${tag}" ] && continue
+              case "${tag}" in
+                sha256-*) attestation_subject="sha256:${tag#sha256-}" ;;
+                *) has_image_tag=true ;;
+              esac
+            done <<< "${tags}"
+
+            if [ "${has_image_tag}" = "true" ]; then
+              continue
+            fi
+            if [ "${age_days}" -le "${RETENTION_DAYS}" ]; then
+              continue
+            fi
+
+            if [ -z "${tags}" ]; then
+              if [ -z "${keep_digests[${digest}]:-}" ]; then
+                candidates+=("${id}")
+                reasons+=("${digest} (untagged, unreferenced, ${age_days}d old)")
+              fi
+            elif [ -n "${attestation_subject}" ] && [ -z "${keep_digests[${attestation_subject}]:-}" ]; then
+              candidates+=("${id}")
+              reasons+=("${digest} (attestation for retired ${attestation_subject}, ${age_days}d old)")
+            fi
+          done < <(printf '%s' "${versions_json}" | jq -c '.[]')
+
+          {
+            echo "### Container Cleanup"
+            echo ""
+            echo "- **Package**: \`ghcr.io/${OWNER}/${PACKAGE}\`"
+            echo "- **Versions**: ${total} total, ${#keep_digests[@]} kept digests, retention ${RETENTION_DAYS} days"
+            echo "- **Candidates**: ${#candidates[@]}"
+            if [ "${DRY_RUN}" = "true" ]; then
+              echo "- **Mode**: dry run (nothing deleted)"
+            fi
+            if [ "${#candidates[@]}" -gt 0 ]; then
+              echo ""
+              echo "#### Candidates"
+              for reason in "${reasons[@]}"; do
+                echo "- \`${reason}\`"
+              done
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+          if [ "${#candidates[@]}" -eq 0 ]; then
+            echo "Nothing to delete."
+            exit 0
+          fi
+
+          # Safety net: refuse to delete an implausibly large share at once.
+          if [ "${#candidates[@]}" -gt $((total / 2)) ]; then
+            echo "::error::Refusing to delete ${#candidates[@]} of ${total} versions in one run."
+            exit 1
+          fi
+
+          if [ "${DRY_RUN}" = "true" ]; then
+            echo "Dry run: skipping deletion."
+            exit 0
+          fi
+
+          failures=0
+          for id in "${candidates[@]}"; do
+            if curl -fsS -X DELETE "${AUTH[@]}" "${API}/users/${OWNER}/packages/container/${PACKAGE}/versions/${id}" >/dev/null; then
+              echo "Deleted version ${id}"
+            else
+              echo "::error::Failed to delete version ${id}"
+              failures=$((failures + 1))
+            fi
+          done
+          echo "Deleted ${#candidates[@]} version(s), ${failures} failure(s)."
+          [ "${failures}" -eq 0 ]
