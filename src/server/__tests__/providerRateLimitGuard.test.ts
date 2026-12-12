@@ -25,6 +25,8 @@ function provider(overrides: Partial<ProviderConfig> = {}): ProviderConfig {
       },
     ],
     discoverModels: false,
+    promptCacheKey: true,
+    includeUsage: true,
     temperature: 0.3,
     maxTokens: null,
     qaMaxTokens: null,

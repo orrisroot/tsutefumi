@@ -415,6 +415,114 @@ describe("Translate and Q&A SSE streaming endpoints", () => {
     expect(captured[1]?.extraBody).toBeUndefined();
   });
 
+  it("derives a stable per-history prompt_cache_key by default and respects opt-out", async () => {
+    const captured: StreamChatCompletionParams[] = [];
+    const mockStream = vi.fn(async function* (
+      params: StreamChatCompletionParams,
+    ): AsyncGenerator<StreamEvent> {
+      captured.push(params);
+      yield { kind: "content", text: "ok" };
+    });
+
+    const app = createApp({
+      registry: {
+        providers: [
+          {
+            id: "cache-opt-in",
+            name: "Cache Opt In",
+            base_url: "http://127.0.0.1:9999/v1",
+            models: [{ id: "cached-model" }, "plain-model"],
+            discover_models: false,
+            is_default: true,
+          },
+          {
+            id: "cache-opt-out",
+            name: "Cache Opt Out",
+            base_url: "http://127.0.0.1:9999/v1",
+            models: ["opted-out-model"],
+            prompt_cache_key: false,
+            discover_models: false,
+          },
+        ],
+      },
+      streamChatCompletion: mockStream,
+    });
+
+    const providers = (await (await app.request("/api/providers")).json()) as Array<{
+      models: Array<{ id: string }>;
+    }>;
+    const [cachedModelId, plainModelId] = providers[0]?.models.map((m) => m.id) ?? [];
+    const optedOutModelId = providers[1]?.models[0]?.id ?? "";
+
+    const postQa = async (
+      providerId: string,
+      model: string,
+      sourceText: string,
+      question: string,
+      past: unknown[] = [],
+      uiLang?: string,
+    ) => {
+      const res = await app.request("/api/qa/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider_id: providerId,
+          model,
+          source_text: sourceText,
+          translated_text: "translated text",
+          source_lang: "en",
+          target_lang: "ja",
+          tone: "standard",
+          question,
+          past_messages: past,
+          ...(uiLang ? { ui_lang: uiLang } : {}),
+        }),
+      });
+      expect(res.status).toBe(200);
+      await res.text();
+    };
+
+    // Two turns of one history share a cache key; another history gets its own.
+    await postQa("cache-opt-in", cachedModelId ?? "", "source text one", "first question?");
+    await postQa("cache-opt-in", cachedModelId ?? "", "source text one", "second question?", [
+      { role: "user", content: "first question?" },
+      { role: "assistant", content: "ok" },
+    ]);
+    await postQa("cache-opt-in", cachedModelId ?? "", "source text two", "first question?");
+    // ui_lang shapes the system prompt, so the same history under another UI
+    // language is a different prefix and must not share the bucket.
+    await postQa(
+      "cache-opt-in",
+      cachedModelId ?? "",
+      "source text one",
+      "first question?",
+      [],
+      "ja",
+    );
+    // An unconfigured provider gets the default key; prompt_cache_key: false
+    // on the provider opts its models out.
+    await postQa("cache-opt-in", plainModelId ?? "", "source text one", "first question?");
+    await postQa("cache-opt-out", optedOutModelId, "source text one", "first question?");
+
+    expect(captured).toHaveLength(6);
+    const [turn1, turn2, otherHistory, otherUiLang, plain, optedOut] = captured;
+    expect(turn1?.promptCacheKey).toMatch(/^tsutefumi-[0-9a-f]{32}$/);
+    expect(turn2?.promptCacheKey).toBe(turn1?.promptCacheKey);
+    expect(otherHistory?.promptCacheKey).toMatch(/^tsutefumi-[0-9a-f]{32}$/);
+    expect(otherHistory?.promptCacheKey).not.toBe(turn1?.promptCacheKey);
+    expect(otherUiLang?.promptCacheKey).toMatch(/^tsutefumi-[0-9a-f]{32}$/);
+    expect(otherUiLang?.promptCacheKey).not.toBe(turn1?.promptCacheKey);
+    expect(plain?.promptCacheKey).toMatch(/^tsutefumi-[0-9a-f]{32}$/);
+    expect(optedOut?.promptCacheKey).toBeNull();
+    // include_usage follows the same default-on/opt-out pattern, independently
+    // of prompt_cache_key: every provider here gets it unless explicitly disabled.
+    expect(turn1?.includeUsage).toBe(true);
+    expect(plain?.includeUsage).toBe(true);
+    expect(optedOut?.includeUsage).toBe(true);
+    // The raw history material never becomes the key itself.
+    expect(turn1?.promptCacheKey).not.toContain("source text one");
+  });
+
   it("hides real model IDs behind opaque IDs and exposes display names to clients", async () => {
     const captured: StreamChatCompletionParams[] = [];
     let shouldFail = false;

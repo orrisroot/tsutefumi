@@ -23,7 +23,8 @@ import {
   redactProviderModelIds,
   redactRealModelId,
 } from "../services/modelDiscoveryCache.ts";
-import { isOpaqueModelId } from "../services/opaqueModelIds.ts";
+import { isOpaqueModelId, resolveModelIdSecret } from "../services/opaqueModelIds.ts";
+import { derivePromptCacheKey } from "../services/promptCache.ts";
 import type { ChatMessage } from "../services/prompts.ts";
 import type { ProviderConfig } from "../services/providerConfig.ts";
 import {
@@ -78,6 +79,14 @@ export interface StreamEndpointSpec<TData, TEvent extends AnyStreamEvent> {
   ) => { code: ApiErrorCode; message: string } | null;
   getProviderSelection: (data: TData) => { providerId: string; model: string };
   buildMessages: (data: TData) => ChatMessage[];
+  /**
+   * Stable key material for the upstream prompt cache key: identical for every
+   * request that shares the reusable prompt prefix (one history's turns), and
+   * different across histories. The handler HMACs it with the server secret
+   * (plus the client identity) before sending, unless the provider opted out
+   * with `prompt_cache_key: false`.
+   */
+  getPromptCacheKeyMaterial?: (data: TData) => string | null | undefined;
   getTemperature: (provider: ProviderConfig) => number;
   getMaxTokens: (provider: ProviderConfig) => number | null;
   getEmptyLogFields?: (data: TData) => LogFields;
@@ -537,6 +546,11 @@ interface StreamRun<TData, TEvent extends AnyStreamEvent> {
   readonly data: TData;
   readonly target: ResolvedProviderModel;
   readonly messages: ChatMessage[];
+  /**
+   * HMAC-derived `prompt_cache_key` for this history, or null when the provider
+   * opted out or the endpoint has no cache-key material.
+   */
+  readonly promptCacheKey: string | null;
   readonly temperature: number;
   readonly maxTokens: number | null;
   readonly logFields: StreamLogFields;
@@ -624,6 +638,9 @@ async function relayUpstream<TData, TEvent extends AnyStreamEvent>(
     temperature: run.temperature,
     maxTokens: run.maxTokens,
     reasoningEffort: settings?.reasoningEffort,
+    promptCacheKey: run.promptCacheKey,
+    // Usage is requested by default; a provider opts out with include_usage: false.
+    includeUsage: provider.includeUsage,
     extraBody: settings?.extraBody,
     timeoutSeconds: provider.timeoutSeconds,
     extraHeaders: provider.extraHeaders,
@@ -719,6 +736,7 @@ async function finishStream<TData, TEvent extends AnyStreamEvent>(
     promptTokens: promptEst,
     completionTokens: completionEst,
     totalTokens: promptEst + completionEst,
+    cachedPromptTokens: null,
   };
 
   if (!outputText) {
@@ -777,6 +795,9 @@ async function finishStream<TData, TEvent extends AnyStreamEvent>(
     prompt_tokens: activeTokens.promptTokens,
     completion_tokens: activeTokens.completionTokens,
     total_tokens: activeTokens.totalTokens,
+    ...(activeTokens.cachedPromptTokens !== null
+      ? { cached_prompt_tokens: activeTokens.cachedPromptTokens }
+      : {}),
     token_source: run.reportedUsage ? "upstream" : "estimated",
   });
 
@@ -887,6 +908,20 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
     const messages = spec.buildMessages(data);
     const temperature = spec.getTemperature(provider);
     const maxTokens = spec.getMaxTokens(provider);
+    // The prompt cache key is sent by default; a provider opts out with
+    // `prompt_cache_key: false` in providers.json (no automatic retry without
+    // it — strict providers need the explicit opt-out). The client identity
+    // is mixed in (inside the HMAC) so one client's histories do not share a
+    // routing/accounting bucket with another's.
+    const cacheKeyMaterial = provider.promptCacheKey
+      ? spec.getPromptCacheKeyMaterial?.(data)
+      : undefined;
+    const promptCacheKey = cacheKeyMaterial
+      ? derivePromptCacheKey(
+          resolveModelIdSecret(provider.modelIdSecret),
+          `${deps.getClientKey(c)}\0${cacheKeyMaterial}`,
+        ) || null
+      : null;
 
     c.header("X-Accel-Buffering", "no");
     c.header("Cache-Control", "no-cache");
@@ -900,6 +935,7 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
           data,
           target,
           messages,
+          promptCacheKey,
           temperature,
           maxTokens,
           logFields: {

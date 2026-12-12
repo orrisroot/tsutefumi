@@ -18,6 +18,8 @@ export interface TokenUsage {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  /** Prompt tokens served from the upstream prompt cache, when the provider reports them. */
+  cachedPromptTokens: number | null;
 }
 
 export type StreamEvent =
@@ -30,6 +32,27 @@ function parseNonNegativeTokenCount(value: unknown): number | null {
     return null;
   }
   return Math.floor(value);
+}
+
+export function extractCachedPromptTokens(record: Record<string, unknown>): number | null {
+  // OpenAI / OpenAI-compatible nested detail objects.
+  for (const detailsKey of ["prompt_tokens_details", "input_tokens_details"] as const) {
+    const details = record[detailsKey];
+    if (details && typeof details === "object" && !Array.isArray(details)) {
+      const cached = parseNonNegativeTokenCount((details as Record<string, unknown>).cached_tokens);
+      if (cached !== null) return cached;
+    }
+  }
+  // Top-level spellings used by other OpenAI-compatible providers.
+  for (const key of [
+    "cached_tokens",
+    "prompt_cache_hit_tokens",
+    "cache_read_input_tokens",
+  ] as const) {
+    const cached = parseNonNegativeTokenCount(record[key]);
+    if (cached !== null) return cached;
+  }
+  return null;
 }
 
 export function extractTokenUsage(raw: unknown): TokenUsage | null {
@@ -50,7 +73,16 @@ export function extractTokenUsage(raw: unknown): TokenUsage | null {
   const promptTokens = prompt ?? 0;
   const completionTokens = completion ?? 0;
   const totalTokens = total ?? promptTokens + completionTokens;
-  return { promptTokens, completionTokens, totalTokens };
+  const cached = extractCachedPromptTokens(record);
+  return {
+    promptTokens,
+    completionTokens,
+    totalTokens,
+    // Clamp only against a reported prompt count: when the provider omits it,
+    // promptTokens is a derived 0 and clamping would erase real cache hits.
+    cachedPromptTokens:
+      cached === null ? null : prompt !== null ? Math.min(cached, promptTokens) : cached,
+  };
 }
 
 function extractText(raw: unknown): string {
@@ -468,6 +500,20 @@ export interface StreamChatCompletionParams {
   maxTokens?: number | null;
   /** Top-level `reasoning_effort` request field for the selected model. */
   reasoningEffort?: string | number | null;
+  /**
+   * Top-level `prompt_cache_key` request field: a stable affinity key for requests
+   * sharing a prompt prefix (see services/promptCache.ts). The handler sets it
+   * unless the provider opted out (`prompt_cache_key: false`); providers that
+   * reject unknown fields need that opt-out.
+   */
+  promptCacheKey?: string | null;
+  /**
+   * When true, send `stream_options.include_usage` so the streaming response
+   * carries a usage object (including cached-token counts where reported).
+   * The server passes this by default (providers opt out with
+   * `include_usage: false`); there is no automatic retry without it.
+   */
+  includeUsage?: boolean;
   /** Provider-specific request body fields merged into the chat request. */
   extraBody?: Readonly<Record<string, unknown>>;
   timeoutSeconds?: number;
@@ -486,6 +532,8 @@ export async function* streamChatCompletion(
     temperature = 0.3,
     maxTokens = null,
     reasoningEffort,
+    promptCacheKey,
+    includeUsage,
     extraBody,
     timeoutSeconds = 120,
     maxTotalDurationSeconds,
@@ -509,6 +557,34 @@ export async function* streamChatCompletion(
   };
   if (reasoningEffort !== undefined && reasoningEffort !== null) {
     body.reasoning_effort = reasoningEffort;
+  }
+  if (promptCacheKey?.trim()) {
+    // OpenAI caps prompt_cache_key at 64 characters; derived keys are well under that.
+    body.prompt_cache_key = promptCacheKey.trim().slice(0, 64);
+  }
+  if (includeUsage) {
+    const existingStreamOptions =
+      body.stream_options &&
+      typeof body.stream_options === "object" &&
+      !Array.isArray(body.stream_options)
+        ? (body.stream_options as Record<string, unknown>)
+        : {};
+    body.stream_options = { ...existingStreamOptions, include_usage: true };
+  } else if (
+    body.stream_options &&
+    typeof body.stream_options === "object" &&
+    !Array.isArray(body.stream_options) &&
+    "include_usage" in body.stream_options
+  ) {
+    // Opted out: strip any include_usage smuggled in via extraBody, keeping
+    // other stream_options keys the caller may have set.
+    const strippedStreamOptions = { ...(body.stream_options as Record<string, unknown>) };
+    delete strippedStreamOptions.include_usage;
+    if (Object.keys(strippedStreamOptions).length > 0) {
+      body.stream_options = strippedStreamOptions;
+    } else {
+      delete body.stream_options;
+    }
   }
   if (maxTokens !== null && maxTokens > 0) {
     body.max_tokens = maxTokens;

@@ -36,23 +36,25 @@ only provider metadata, display names, and opaque model IDs.
 
 ## Provider fields
 
-| Field                         | Type              | Default               | Description                                                                                                                    |
-| ----------------------------- | ----------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `id`                          | string            | _(required)_          | Unique backend identifier used by the client (`provider_id`) and in API routes (max 128 chars). Duplicates are skipped.        |
-| `name`                        | string            | _(required)_          | Display name shown in the provider selector.                                                                                   |
-| `description`                 | string            | `""`                  | Optional tooltip text shown next to the provider selector.                                                                     |
-| `base_url`                    | string            | _(required)_          | Base URL of the provider's API. See [base_url rules](#base_url-rules).                                                         |
-| `api_key`                     | string            | `""`                  | Sent as `Authorization: Bearer <api_key>` when non-empty; omitted when empty.                                                  |
-| `models`                      | array             | `[]`                  | Curated model list. See [Model entries](#model-entries).                                                                       |
-| `discover_models`             | boolean           | `models.length === 0` | Fetch the upstream `/models` list in addition to configured models.                                                            |
-| `temperature`                 | number            | `0.3`                 | Clamped to `0.0`–`2.0`. Applies to every request kind (see [request settings](#request-settings-and-precedence)).              |
-| `max_tokens`                  | integer \| `null` | `null`                | Completion cap for translation and Markdown formatting. Leave `null` or omit to use the upstream default.                      |
-| `qa_max_tokens`               | integer \| `null` | `null`                | Q&A completion cap. Uses `max_tokens` when unset.                                                                              |
-| `timeout_seconds`             | integer           | `120`                 | Upstream idle timeout, clamped to `5`–`600`. See [Timeouts](#timeouts).                                                        |
-| `rate_limit_cooldown_seconds` | integer           | `60`                  | Cooldown after an upstream `429`, clamped to `0`–`300`. Set `0` to disable cooldown blocking. See [Rate limits](#rate-limits). |
-| `extra_headers`               | object            | `{}`                  | Extra request headers (string values only). See [extra_headers](#extra_headers).                                               |
-| `is_default`                  | boolean           | `false`               | Marks the default provider. Exactly one enabled provider is selected as default.                                               |
-| `enabled`                     | boolean           | `true`                | Set to `false` to exclude the entry.                                                                                           |
+| Field                         | Type              | Default               | Description                                                                                                                              |
+| ----------------------------- | ----------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                          | string            | _(required)_          | Unique backend identifier used by the client (`provider_id`) and in API routes (max 128 chars). Duplicates are skipped.                  |
+| `name`                        | string            | _(required)_          | Display name shown in the provider selector.                                                                                             |
+| `description`                 | string            | `""`                  | Optional tooltip text shown next to the provider selector.                                                                               |
+| `base_url`                    | string            | _(required)_          | Base URL of the provider's API. See [base_url rules](#base_url-rules).                                                                   |
+| `api_key`                     | string            | `""`                  | Sent as `Authorization: Bearer <api_key>` when non-empty; omitted when empty.                                                            |
+| `models`                      | array             | `[]`                  | Curated model list. See [Model entries](#model-entries).                                                                                 |
+| `discover_models`             | boolean           | `models.length === 0` | Fetch the upstream `/models` list in addition to configured models.                                                                      |
+| `prompt_cache_key`            | boolean           | `true`                | Send a per-history top-level `prompt_cache_key`. Set `false` to opt out. See [Prompt caching](#prompt-caching).                          |
+| `include_usage`               | boolean           | `true`                | Send `stream_options.include_usage` so streaming responses carry `usage`. Set `false` to opt out. See [Prompt caching](#prompt-caching). |
+| `temperature`                 | number            | `0.3`                 | Clamped to `0.0`–`2.0`. Applies to every request kind (see [request settings](#request-settings-and-precedence)).                        |
+| `max_tokens`                  | integer \| `null` | `null`                | Completion cap for translation and Markdown formatting. Leave `null` or omit to use the upstream default.                                |
+| `qa_max_tokens`               | integer \| `null` | `null`                | Q&A completion cap. Uses `max_tokens` when unset.                                                                                        |
+| `timeout_seconds`             | integer           | `120`                 | Upstream idle timeout, clamped to `5`–`600`. See [Timeouts](#timeouts).                                                                  |
+| `rate_limit_cooldown_seconds` | integer           | `60`                  | Cooldown after an upstream `429`, clamped to `0`–`300`. Set `0` to disable cooldown blocking. See [Rate limits](#rate-limits).           |
+| `extra_headers`               | object            | `{}`                  | Extra request headers (string values only). See [extra_headers](#extra_headers).                                                         |
+| `is_default`                  | boolean           | `false`               | Marks the default provider. Exactly one enabled provider is selected as default.                                                         |
+| `enabled`                     | boolean           | `true`                | Set to `false` to exclude the entry.                                                                                                     |
 
 ### base_url rules
 
@@ -143,6 +145,59 @@ request fields (`model`, `messages`, `temperature`, `stream`, `max_tokens`,
 `reasoning_effort`) and prototype keys (`__proto__`, `constructor`, `prototype`)
 are reserved and ignored inside `extra_body`.
 
+### Prompt caching
+
+Prompts are built cache-friendly by default: the system prompt is byte-identical
+for the same languages/tone/template across requests, untrusted blocks use
+deterministic (HMAC, server-secret) delimiter tags, and stable context comes
+before per-turn content, so a history's prompt grows by appending. Providers
+with prefix/KV caching (vLLM, llama.cpp/LM Studio, Ollama, DeepSeek, OpenAI)
+can reuse the shared prefix without further configuration.
+
+Hosted providers with prompt-cache routing (OpenAI, Azure OpenAI, OpenRouter)
+accept a top-level `prompt_cache_key` that routes a conversation's requests to
+the same cache shard. For text endpoints, this client sends one by default
+(image transcription has no conversation history to key on, so it sends none).
+There is no automatic retry without it: if a provider rejects unknown request
+fields (older implementations may not know this comparatively new field), opt
+that provider out explicitly — together with `include_usage` below if needed:
+
+```json
+{
+  "id": "strict-example",
+  "prompt_cache_key": false,
+  "include_usage": false
+}
+```
+
+The key is derived on the backend as an HMAC of the client identity plus the
+history's stable prompt-prefix identity. For Q&A that identity is the source
+text, translation, languages, tone, and UI language; extraction adds whether
+glossary extraction is enabled, and formatting uses the template and UI
+language in place of tone. The key is stable across a history's turns, differs
+between histories, is at most 64 characters, and never contains the raw client
+history ID or source text. Set `MODEL_ID_SECRET` when running multiple
+replicas (as recommended for opaque model IDs) so the derived tags and keys
+are identical across replicas.
+
+Cache-hit counts are only as available as the provider's usage reporting. When
+a provider returns `usage`, cached prompt tokens are aggregated in
+`/api/metrics` as `tokens.reported.cached_prompt` (and per provider as
+`reported_cached_prompt`) so hit rates can be verified. Providers that gate
+streaming usage behind `stream_options.include_usage` (OpenAI and many
+OpenAI-compatible gateways do) return no usage unless it is requested, so
+this client sends it by default as well. It follows the same opt-out pattern
+as `prompt_cache_key` (`"include_usage": false` on the provider), with
+no automatic retry: a provider that rejects `stream_options` needs the
+explicit opt-out, after which token counts fall back to estimates.
+
+Even then, only providers that report a cached-token split populate the
+cached counters.
+
+Note that a provider may report cache hits without a prompt-token count; in
+that case `reported_cached_prompt` can exceed `reported_prompt` in aggregates
+and logs, because the denominator only counts reported prompt tokens.
+
 ## Variants
 
 Use `variants` to define multiple presets for a single upstream model. Each
@@ -203,9 +258,10 @@ Configuration issues are reported through structured logs
 - Entries missing `id`, `name`, or a valid `base_url` are skipped.
 - Duplicate provider IDs and duplicate model IDs within a provider are skipped
   after the first occurrence.
-- Boolean flags (`enabled`, `discover_models`, and `is_default` on providers,
-  models, and variants) require literal JSON `true` or `false`; other non-null
-  values emit a warning and use the default.
+- Boolean flags (`enabled`, `discover_models`, `prompt_cache_key`, and
+  `include_usage` on providers, plus `is_default` on providers, models, and
+  variants) require literal JSON `true` or `false`; other non-null values emit
+  a warning and use the default (enabled for `prompt_cache_key`/`include_usage`).
 - Numeric fields accept JSON numbers or numeric strings; invalid or empty values
   use the default. `temperature` preserves decimals and is clamped to `0.0`–`2.0`.
   Integer fields (`max_tokens`, `qa_max_tokens`, `timeout_seconds`,

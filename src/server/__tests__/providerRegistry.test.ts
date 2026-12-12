@@ -132,6 +132,7 @@ describe("providerRegistry", () => {
     const publicProvider = toPublicProvider(provider);
     expect(publicProvider).not.toHaveProperty("modelSettings");
     expect(JSON.stringify(publicProvider)).not.toContain("reasoning");
+
     expect(JSON.stringify(publicProvider)).not.toContain("model-a");
     expect(JSON.stringify(publicProvider)).not.toContain("model-c");
   });
@@ -471,8 +472,18 @@ describe("providerRegistry", () => {
           id: "string-flags",
           name: "String Flags",
           base_url: "https://llm.example/v1",
-          models: [{ id: "model-a" }, { id: "model-b", is_default: "true" }],
+          models: [
+            { id: "model-a" },
+            { id: "model-b", is_default: "true" },
+            { id: "model-c" },
+            {
+              id: "model-d",
+              variants: [{ name: "Bad" }, { name: "Off" }],
+            },
+          ],
           discover_models: "false",
+          prompt_cache_key: "true",
+          include_usage: "false",
           is_default: "true",
         },
         {
@@ -481,6 +492,7 @@ describe("providerRegistry", () => {
           base_url: "https://llm.example/v1",
           models: ["model-b"],
           discover_models: false,
+          include_usage: false,
           is_default: true,
         },
       ]);
@@ -488,8 +500,14 @@ describe("providerRegistry", () => {
       // "false" is a truthy string, but must not enable discovery.
       expect(providers[0]?.discoverModels).toBe(false);
       // "true" is a string, so the second model is not treated as the default.
-      expect(providers[0]?.modelVariants).toHaveLength(2);
+      expect(providers[0]?.modelVariants).toHaveLength(5);
       expect(providers[0]?.defaultModel).toBe("model-a");
+      // String "true"/"false" on provider flags warn and fall back to the
+      // enabled default, while a literal false (real-flags) disables.
+      expect(providers[0]?.promptCacheKey).toBe(true);
+      expect(providers[0]?.includeUsage).toBe(true);
+      expect(providers[1]?.promptCacheKey).toBe(true);
+      expect(providers[1]?.includeUsage).toBe(false);
       // The explicit boolean provider default still wins.
       expect(providers[0]?.isDefault).toBe(false);
       expect(providers[1]?.isDefault).toBe(true);
@@ -499,6 +517,8 @@ describe("providerRegistry", () => {
         expect.arrayContaining([
           expect.stringContaining('"discover_models" must be a JSON boolean'),
           expect.stringContaining('"is_default" must be a JSON boolean'),
+          expect.stringContaining('"prompt_cache_key" must be a JSON boolean'),
+          expect.stringContaining('"include_usage" must be a JSON boolean'),
         ]),
       );
     } finally {

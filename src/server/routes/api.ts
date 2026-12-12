@@ -45,6 +45,7 @@ import {
   ModelDiscoveryCache,
   redactProviderModelIds,
 } from "../services/modelDiscoveryCache.ts";
+import { resolveModelIdSecret } from "../services/opaqueModelIds.ts";
 import {
   parseConsolidatedRuleGroups,
   parseExtractedRuleCandidates,
@@ -193,6 +194,10 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
     ...deps.registry,
     logger: deps.registry.logger ?? logger,
   };
+  // Server secret for deterministic prompt delimiter nonces: identical prompts
+  // for identical blocks let upstream prefix/KV caches hit across turns, while
+  // the secret keeps the tags unpredictable to untrusted-content authors.
+  const promptNonceSecret = resolveModelIdSecret(registryOpts.modelIdSecret);
 
   const sec = deps.security ?? {};
   const maxBodyBytes = sec.maxBodyBytes ?? MAX_API_BODY_BYTES;
@@ -607,7 +612,11 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
           previousTranslation: data.previous_translation,
           userPreferences: data.user_preferences,
           glossaryTerms: data.glossary_terms,
+          nonceSecret: promptNonceSecret,
         }),
+      // Re-translating/refining the same source shares its prompt prefix.
+      getPromptCacheKeyMaterial: (data) =>
+        ["translate", data.source_lang, data.target_lang, data.tone, data.source_text].join("\0"),
       getTemperature: (provider) => provider.temperature,
       getMaxTokens: (provider) => provider.maxTokens,
       getCompletedLogFields: (data) => ({
@@ -705,7 +714,20 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
           uiLang: data.ui_lang,
           userPreferences: data.user_preferences,
           glossaryTerms: data.glossary_terms,
+          nonceSecret: promptNonceSecret,
         }),
+      // Every turn of one history shares source + translation, hence one cache key.
+      // ui_lang is included because it appears in the system prompt.
+      getPromptCacheKeyMaterial: (data) =>
+        [
+          "qa",
+          data.source_lang,
+          data.target_lang,
+          data.tone,
+          data.ui_lang,
+          data.source_text,
+          data.translated_text,
+        ].join("\0"),
       getTemperature: (provider) => Math.min(Math.max(provider.temperature, 0.2), 0.8),
       getMaxTokens: (provider) => provider.qaMaxTokens ?? provider.maxTokens,
       getCompletedLogFields: (data) => ({
@@ -749,7 +771,18 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
           template: data.template,
           customInstruction: data.custom_instruction,
           uiLang: data.ui_lang,
+          nonceSecret: promptNonceSecret,
         }),
+      getPromptCacheKeyMaterial: (data) =>
+        [
+          "format",
+          data.source_lang,
+          data.target_lang,
+          data.template,
+          data.ui_lang,
+          data.source_text,
+          data.translated_text,
+        ].join("\0"),
       getTemperature: (provider) => Math.min(Math.max(provider.temperature, 0.1), 0.5),
       getMaxTokens: (provider) => provider.maxTokens,
       getEmptyLogFields: (data) => ({ template: data.template }),
@@ -798,7 +831,23 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
           existingGlossary: data.existing_glossary,
           includeGlossary: data.include_glossary,
           uiLang: data.ui_lang,
+          nonceSecret: promptNonceSecret,
         }),
+      // Extraction runs over the same history as its Q&A turns (auto-suggest after
+      // each turn), so it shares the history's prefix identity; the kind prefix
+      // keeps it in a distinct bucket from the translate/QA system prompts.
+      // ui_lang and include_glossary both shape the extraction system prompt.
+      getPromptCacheKeyMaterial: (data) =>
+        [
+          "extract",
+          data.source_lang,
+          data.target_lang,
+          data.tone,
+          data.ui_lang,
+          String(data.include_glossary),
+          data.source_text,
+          data.translated_text,
+        ].join("\0"),
       getTemperature: (provider) => Math.min(Math.max(provider.temperature, 0.0), 0.2),
       getMaxTokens: (provider) => provider.qaMaxTokens ?? provider.maxTokens,
       getCompletedLogFields: (data) => ({
@@ -855,7 +904,10 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
         buildPreferenceConsolidationMessages({
           rules: data.rules,
           uiLang: data.ui_lang,
+          nonceSecret: promptNonceSecret,
         }),
+      // Consolidation has no history; its reusable prefix is just the system prompt.
+      getPromptCacheKeyMaterial: (data) => ["consolidate", data.ui_lang].join("\0"),
       getTemperature: (provider) => Math.min(Math.max(provider.temperature, 0.0), 0.2),
       getMaxTokens: (provider) => provider.qaMaxTokens ?? provider.maxTokens,
       getCompletedLogFields: (data) => ({

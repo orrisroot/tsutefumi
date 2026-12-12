@@ -47,6 +47,18 @@ export interface ProviderConfig {
   readonly models: readonly string[];
   readonly modelVariants: readonly ProviderModelVariant[];
   readonly discoverModels: boolean;
+  /**
+   * Send a server-derived per-history top-level `prompt_cache_key`. This is an
+   * endpoint/gateway property, so it lives on the provider, not the model.
+   * Defaults to true; set false to opt out for providers that may reject
+   * unknown request fields.
+   */
+  readonly promptCacheKey: boolean;
+  /**
+   * Send `stream_options: { include_usage: true }` so streaming responses carry
+   * a usage object. Defaults to true; set false to opt out.
+   */
+  readonly includeUsage: boolean;
   readonly temperature: number;
   readonly maxTokens: number | null;
   readonly qaMaxTokens: number | null;
@@ -396,19 +408,10 @@ function parseConfiguredModels(
 
     const rawModelName = sanitizeDisplayName(record.name);
     const modelName = rawModelName === realModelId ? "" : rawModelName;
+    const modelLabel = `Provider ${JSON.stringify(providerId)}: model ${JSON.stringify(realModelId)}`;
     const modelSettings = parseModelSettings(record);
-    const modelIsDefault = parseBooleanFlag(
-      record,
-      "is_default",
-      false,
-      `Provider ${JSON.stringify(providerId)}: model ${JSON.stringify(realModelId)}`,
-      logger,
-    );
-    const { inputModalities, outputModalities } = parseModelModalities(
-      record,
-      `Provider ${JSON.stringify(providerId)}: model ${JSON.stringify(realModelId)}`,
-      logger,
-    );
+    const modelIsDefault = parseBooleanFlag(record, "is_default", false, modelLabel, logger);
+    const { inputModalities, outputModalities } = parseModelModalities(record, modelLabel, logger);
 
     const rawVariants: Record<string, unknown>[] = [];
     if (Array.isArray(record.variants)) {
@@ -697,6 +700,20 @@ export function parseProviderEntries(
       models,
       modelVariants,
       discoverModels,
+      promptCacheKey: parseBooleanFlag(
+        entry,
+        "prompt_cache_key",
+        true,
+        `Provider ${JSON.stringify(id)}`,
+        logger,
+      ),
+      includeUsage: parseBooleanFlag(
+        entry,
+        "include_usage",
+        true,
+        `Provider ${JSON.stringify(id)}`,
+        logger,
+      ),
       temperature,
       maxTokens,
       qaMaxTokens,

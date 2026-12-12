@@ -47,6 +47,8 @@ export interface ProviderTelemetrySnapshot {
     reported_prompt: number;
     reported_completion: number;
     reported_total: number;
+    /** Prompt tokens the upstream reported as served from its prompt cache. */
+    reported_cached_prompt: number;
     estimated_prompt: number;
     estimated_completion: number;
     estimated_total: number;
@@ -95,6 +97,7 @@ export interface TelemetrySnapshot {
       prompt: number;
       completion: number;
       total: number;
+      cached_prompt: number;
     };
     estimated: {
       requests: number;
@@ -190,6 +193,7 @@ interface ProviderState {
   reportedPrompt: number;
   reportedCompletion: number;
   reportedTotal: number;
+  reportedCachedPrompt: number;
   estimatedPrompt: number;
   estimatedCompletion: number;
   estimatedTotal: number;
@@ -287,6 +291,7 @@ export class TelemetryCollector {
   private reportedPromptTokens = 0;
   private reportedCompletionTokens = 0;
   private reportedTotalTokens = 0;
+  private reportedCachedPromptTokens = 0;
 
   private estimatedTokenRequests = 0;
   private estimatedPromptTokens = 0;
@@ -336,6 +341,7 @@ export class TelemetryCollector {
       reportedPrompt: 0,
       reportedCompletion: 0,
       reportedTotal: 0,
+      reportedCachedPrompt: 0,
       estimatedPrompt: 0,
       estimatedCompletion: 0,
       estimatedTotal: 0,
@@ -471,10 +477,18 @@ export class TelemetryCollector {
       this.reportedPromptTokens += reported.promptTokens;
       this.reportedCompletionTokens += reported.completionTokens;
       this.reportedTotalTokens += reported.totalTokens;
+      const cachedPromptTokens =
+        typeof reported.cachedPromptTokens === "number" &&
+        Number.isFinite(reported.cachedPromptTokens) &&
+        reported.cachedPromptTokens > 0
+          ? reported.cachedPromptTokens
+          : 0;
+      this.reportedCachedPromptTokens += cachedPromptTokens;
       if (provider) {
         provider.reportedPrompt += reported.promptTokens;
         provider.reportedCompletion += reported.completionTokens;
         provider.reportedTotal += reported.totalTokens;
+        provider.reportedCachedPrompt += cachedPromptTokens;
       }
     } else if (estimated && estimated.totalTokens > 0) {
       this.estimatedTokenRequests += 1;
@@ -547,6 +561,7 @@ export class TelemetryCollector {
           reported_prompt: state.reportedPrompt,
           reported_completion: state.reportedCompletion,
           reported_total: state.reportedTotal,
+          reported_cached_prompt: state.reportedCachedPrompt,
           estimated_prompt: state.estimatedPrompt,
           estimated_completion: state.estimatedCompletion,
           estimated_total: state.estimatedTotal,
@@ -578,6 +593,7 @@ export class TelemetryCollector {
               reported_prompt: 0,
               reported_completion: 0,
               reported_total: 0,
+              reported_cached_prompt: 0,
               estimated_prompt: 0,
               estimated_completion: 0,
               estimated_total: 0,
@@ -623,6 +639,7 @@ export class TelemetryCollector {
           prompt: this.reportedPromptTokens,
           completion: this.reportedCompletionTokens,
           total: this.reportedTotalTokens,
+          cached_prompt: this.reportedCachedPromptTokens,
         },
         estimated: {
           requests: this.estimatedTokenRequests,
@@ -674,6 +691,7 @@ export class TelemetryCollector {
       "# TYPE tsutefumi_tokens_total counter",
       `tsutefumi_tokens_total{source="reported",direction="prompt"} ${snap.tokens.reported.prompt}`,
       `tsutefumi_tokens_total{source="reported",direction="completion"} ${snap.tokens.reported.completion}`,
+      `tsutefumi_tokens_total{source="reported",direction="cached_prompt"} ${snap.tokens.reported.cached_prompt}`,
       `tsutefumi_tokens_total{source="estimated",direction="prompt"} ${snap.tokens.estimated.prompt}`,
       `tsutefumi_tokens_total{source="estimated",direction="completion"} ${snap.tokens.estimated.completion}`,
     );

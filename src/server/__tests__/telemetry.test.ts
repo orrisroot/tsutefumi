@@ -42,12 +42,36 @@ describe("telemetry collector & token usage extraction", () => {
       promptTokens: 120,
       completionTokens: 45,
       totalTokens: 165,
+      cachedPromptTokens: null,
     });
 
     expect(extractTokenUsage({ input_tokens: 30, output_tokens: 15 })).toEqual({
       promptTokens: 30,
       completionTokens: 15,
       totalTokens: 45,
+      cachedPromptTokens: null,
+    });
+
+    // Cached prompt tokens come from the nested OpenAI detail object...
+    expect(
+      extractTokenUsage({
+        prompt_tokens: 1000,
+        completion_tokens: 50,
+        total_tokens: 1050,
+        prompt_tokens_details: { cached_tokens: 800 },
+      }),
+    ).toMatchObject({ promptTokens: 1000, cachedPromptTokens: 800 });
+    // ...or the top-level spellings other compatible providers use, clamped to the prompt size.
+    expect(extractTokenUsage({ prompt_tokens: 100, prompt_cache_hit_tokens: 250 })).toMatchObject({
+      cachedPromptTokens: 100,
+    });
+    expect(extractTokenUsage({ input_tokens: 40, cache_read_input_tokens: 12 })).toMatchObject({
+      cachedPromptTokens: 12,
+    });
+    // Without a reported prompt count there is nothing to clamp against: keep the hits.
+    expect(extractTokenUsage({ total_tokens: 100, prompt_cache_hit_tokens: 80 })).toMatchObject({
+      promptTokens: 0,
+      cachedPromptTokens: 80,
     });
 
     expect(extractTokenUsage(null)).toBeNull();
@@ -89,7 +113,10 @@ describe("telemetry collector & token usage extraction", () => {
 
     expect(sseEvents).toEqual([
       { kind: "content", text: "Hello" },
-      { kind: "usage", usage: { promptTokens: 20, completionTokens: 5, totalTokens: 25 } },
+      {
+        kind: "usage",
+        usage: { promptTokens: 20, completionTokens: 5, totalTokens: 25, cachedPromptTokens: null },
+      },
     ]);
 
     const mockJsonFetch: typeof fetch = vi.fn(async () => {
@@ -117,7 +144,10 @@ describe("telemetry collector & token usage extraction", () => {
     expect(jsonEvents).toEqual([
       { kind: "content", text: "Bonjour" },
       { kind: "finish", finishReason: "stop" },
-      { kind: "usage", usage: { promptTokens: 14, completionTokens: 3, totalTokens: 17 } },
+      {
+        kind: "usage",
+        usage: { promptTokens: 14, completionTokens: 3, totalTokens: 17, cachedPromptTokens: null },
+      },
     ]);
   });
 
@@ -132,7 +162,12 @@ describe("telemetry collector & token usage extraction", () => {
       outcome: "completed",
       durationMs: 200,
       ttftMs: 40,
-      reportedUsage: { promptTokens: 50, completionTokens: 25, totalTokens: 75 },
+      reportedUsage: {
+        promptTokens: 50,
+        completionTokens: 25,
+        totalTokens: 75,
+        cachedPromptTokens: 40,
+      },
     });
 
     let snap = collector.getSnapshot([{ id: "p1", name: "Provider 1" }]);
@@ -142,7 +177,9 @@ describe("telemetry collector & token usage extraction", () => {
       prompt: 50,
       completion: 25,
       total: 75,
+      cached_prompt: 40,
     });
+    expect(snap.providers[0]?.tokens.reported_cached_prompt).toBe(40);
 
     // 1 failure -> degraded
     clock += 1000;
@@ -186,6 +223,9 @@ describe("telemetry collector & token usage extraction", () => {
 
     const prom = collector.toPrometheusText([{ id: "p1", name: "Provider 1" }]);
     expect(prom).toContain('tsutefumi_tokens_total{source="reported",direction="prompt"} 50');
+    expect(prom).toContain(
+      'tsutefumi_tokens_total{source="reported",direction="cached_prompt"} 40',
+    );
     expect(prom).toContain('tsutefumi_provider_health{provider_id="p1",status="healthy"} 1');
     expect(prom).toContain('tsutefumi_streams_total{outcome="completed"} 1');
   });
@@ -242,7 +282,15 @@ describe("/api/metrics endpoint & structured logging integration", () => {
       streamChatCompletion: async function* () {
         yield { kind: "content", text: "Translated text output." };
         yield { kind: "finish", finishReason: "stop" };
-        yield { kind: "usage", usage: { promptTokens: 42, completionTokens: 8, totalTokens: 50 } };
+        yield {
+          kind: "usage",
+          usage: {
+            promptTokens: 42,
+            completionTokens: 8,
+            totalTokens: 50,
+            cachedPromptTokens: null,
+          },
+        };
       },
     });
 
