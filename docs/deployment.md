@@ -91,7 +91,7 @@ Multi-architecture images (`linux/amd64` and `linux/arm64`) are published automa
 | Tag pattern               | Example                              | Behavior                                                           |
 | ------------------------- | ------------------------------------ | ------------------------------------------------------------------ |
 | `latest`                  | `ghcr.io/orrisroot/tsutefumi:latest` | Latest stable release (not updated by prereleases)                 |
-| `<major>.<minor>.<patch>` | `ghcr.io/orrisroot/tsutefumi:0.4.0`  | Exact release version (including prereleases such as `1.0.0-rc.1`) |
+| `<major>.<minor>.<patch>` | `ghcr.io/orrisroot/tsutefumi:0.5.0`  | Exact release version (including prereleases such as `1.0.0-rc.1`) |
 | `<major>.<minor>`         | `ghcr.io/orrisroot/tsutefumi:0.3`    | Latest patch within a minor release line (stable releases only)    |
 | `<major>`                 | `ghcr.io/orrisroot/tsutefumi:1`      | Latest minor within a stable major release line (`>= 1.0.0` only)  |
 
@@ -122,7 +122,7 @@ podman compose up -d
 To upgrade to a newer published image later, run `docker compose pull && docker compose up -d` (or `podman compose pull && podman compose up -d`). To pin a specific release version (or use a custom registry mirror), set `TSUTEFUMI_IMAGE` in `.env` or on the command line:
 
 ```bash
-TSUTEFUMI_IMAGE=ghcr.io/orrisroot/tsutefumi:0.4.0 docker compose up -d
+TSUTEFUMI_IMAGE=ghcr.io/orrisroot/tsutefumi:0.5.0 docker compose up -d
 ```
 
 Alternatively, run the prebuilt image directly without Compose:

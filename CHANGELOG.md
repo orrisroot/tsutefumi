@@ -4,6 +4,21 @@ All notable changes to **TsuteFumi** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-12
+
+### Added
+
+- **More Document Formats**: Translate `.vtt`, `.pptx`, `.xlsx`, `.html` / `.htm`, `.po`, and `.xliff` / `.xlf` files (up to 10 MB) in Document mode while preserving their structure. WebVTT headers, cue identifiers, cue settings, and `NOTE`/`STYLE`/`REGION` blocks; PPTX slide shapes, layouts, and speaker notes; XLSX shared and inline text cells (formulas and numbers untouched); HTML markup, scripts, styles, and code (visible text and `alt`/`title`/`placeholder`/`aria-label` attributes are translated); gettext PO `msgstr` slots; and XLIFF `target` entries with inline placeholders preserved. Outputs download in the same format (`.html` for `.htm`, the input extension for XLIFF).
+- **Image & Screenshot Transcription**: Paste an image into the source pane or use the Image button to transcribe its text with a vision-capable model through `POST /api/translate/image/stream`, then edit and translate the extracted text in the normal text workflow. The browser downscales images (JPEG, PNG, WebP, or GIF; up to 10 MB) before sending, and vision-capable models are badged in the model picker.
+- **Input & Output Modalities**: Configure model capabilities in `providers.json` with `input` and `output` arrays (`text`, `image`, `audio`; both default to `["text"]` and variants inherit them). Discovery infers input modalities from upstream metadata, `GET /api/providers` exposes them per model, and text routes reject models without text input and output (`model_not_text_capable`).
+- **Container Cleanup**: Add a monthly GHCR cleanup workflow that removes package versions older than 30 days that no tag or multi-architecture index references, with a `dry_run` preview.
+
+### Changed
+
+- **Container Publishing**: Republish the floating `latest` and `<major>.<minor>` tags when a base-image digest or npm patch update lands on `main`, while exact release tags stay immutable. Renovate now automerges npm patch and Docker digest updates once the required checks pass.
+- **Configuration Examples**: The private provider example demonstrates `reasoning_effort` and `extra_body` variants, and the README provider notes match the example.
+- **Dependencies**: Upgrade `lucide-react` to `1.91.0`.
+
 ## [0.4.0] - 2026-12-12
 
 ### Added
