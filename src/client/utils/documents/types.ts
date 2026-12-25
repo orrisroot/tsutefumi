@@ -1,15 +1,5 @@
 export type DocumentFormat =
-  | "md"
-  | "txt"
-  | "docx"
-  | "pdf"
-  | "srt"
-  | "vtt"
-  | "pptx"
-  | "xlsx"
-  | "html"
-  | "po"
-  | "xliff";
+  "md" | "txt" | "docx" | "pdf" | "srt" | "vtt" | "pptx" | "xlsx" | "html" | "po" | "xliff";
 
 export const SUPPORTED_DOCUMENT_EXTENSIONS = [
   ".md",

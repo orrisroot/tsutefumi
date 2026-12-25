@@ -3,12 +3,7 @@ import { TONE_PRESETS } from "../../shared/constants.ts";
 const PRESET_TONE_ID_SET = new Set(TONE_PRESETS.map((tone) => tone.id));
 
 export type StaleSettingKey =
-  | "model"
-  | "sourceLang"
-  | "targetLang"
-  | "tone"
-  | "customInstruction"
-  | "personalization";
+  "model" | "sourceLang" | "targetLang" | "tone" | "customInstruction" | "personalization";
 
 export interface TranslationSettingsSnapshot {
   providerId: string;

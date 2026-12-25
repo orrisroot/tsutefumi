@@ -1,13 +1,7 @@
 /** Errors from upstream LLM calls: their kinds, and redaction before any text reaches a browser. */
 
 export type LLMErrorKind =
-  | "timeout"
-  | "redirect"
-  | "connect"
-  | "upstream_http"
-  | "parse"
-  | "stream"
-  | "unknown";
+  "timeout" | "redirect" | "connect" | "upstream_http" | "parse" | "stream" | "unknown";
 
 /**
  * Parse an HTTP `Retry-After` header value (delta seconds or HTTP date) into

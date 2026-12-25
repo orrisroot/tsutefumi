@@ -41,8 +41,7 @@ export interface ParseExtractedCandidatesOptions {
 }
 
 export type ParseExtractedCandidatesResult =
-  | { ok: true; candidates: ExtractedRuleCandidate[] }
-  | { ok: false; error: string };
+  { ok: true; candidates: ExtractedRuleCandidate[] } | { ok: false; error: string };
 
 const MAX_JSON_BLOCK_ATTEMPTS = 10;
 
@@ -287,8 +286,7 @@ export function parseExtractedRuleCandidates(
 }
 
 export type ParseConsolidatedGroupsResult =
-  | { ok: true; groups: ConsolidatedRuleGroup[] }
-  | { ok: false; error: string };
+  { ok: true; groups: ConsolidatedRuleGroup[] } | { ok: false; error: string };
 
 export function parseConsolidatedRuleGroups(
   rawOutput: string,

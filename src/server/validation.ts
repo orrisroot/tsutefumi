@@ -67,8 +67,7 @@ export type ValidatedConsolidatePreferencesRequest = Validated<ConsolidatePrefer
 export type ValidatedImageTranscribeRequest = Validated<ImageTranscribeStreamRequest>;
 
 export type ValidationResult<T> =
-  | { ok: true; data: T }
-  | { ok: false; errors: Record<string, string[]> };
+  { ok: true; data: T } | { ok: false; errors: Record<string, string[]> };
 
 // Strict BCP-47-like tag pattern (e.g. "en", "ja", "zh-Hans", "en-US")
 const SAFE_UI_LANG_RE = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}$/;

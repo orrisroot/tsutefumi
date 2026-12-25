@@ -27,14 +27,7 @@ export type ControlSize = "lg" | "md" | "sm" | "xs";
  * - ghostDanger: a quiet destructive action (clear all)
  */
 export type ButtonVariant =
-  | "primary"
-  | "secondary"
-  | "selected"
-  | "danger"
-  | "ai"
-  | "warning"
-  | "ghost"
-  | "ghostDanger";
+  "primary" | "secondary" | "selected" | "danger" | "ai" | "warning" | "ghost" | "ghostDanger";
 
 export const FOCUS_RING =
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500";
@@ -99,12 +92,7 @@ export function buttonClass(
  * dismiss button of a colored notice.
  */
 export type IconButtonVariant =
-  | "ghost"
-  | "ghostDanger"
-  | "outline"
-  | "selected"
-  | "warning"
-  | "subtle";
+  "ghost" | "ghostDanger" | "outline" | "selected" | "warning" | "subtle";
 
 const ICON_BUTTON_SIZES: Record<ControlSize, string> = {
   lg: "h-9 w-9 rounded-xl",

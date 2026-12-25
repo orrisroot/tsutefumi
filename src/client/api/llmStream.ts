@@ -17,9 +17,7 @@ export type LlmStreamEvent<R> =
 
 /** How a stream ended. An error event and a failed request both end as `error`. */
 export type LlmStreamOutcome<R> =
-  | { status: "done"; result: R }
-  | { status: "error"; error: Error }
-  | { status: "aborted" };
+  { status: "done"; result: R } | { status: "error"; error: Error } | { status: "aborted" };
 
 export interface RunLlmStreamOptions<R> {
   /** Starts the request, e.g. `(onEvent, signal) => api.streamTranslate(payload, onEvent, signal)`. */

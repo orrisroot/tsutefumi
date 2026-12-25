@@ -18,8 +18,7 @@ export interface WebVttCue {
 }
 
 export type WebVttBlock =
-  | { kind: "passthrough"; content: string }
-  | { kind: "cue"; cue: WebVttCue };
+  { kind: "passthrough"; content: string } | { kind: "cue"; cue: WebVttCue };
 
 const TIMING_LINE_RE =
   /^(?:\d+:)?\d{2}:\d{2}\.\d{3}\s+-->\s+(?:\d+:)?\d{2}:\d{2}\.\d{3}(?:\s+\S.*)?$/;

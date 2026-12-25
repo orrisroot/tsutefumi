@@ -22,8 +22,7 @@ import type {
 
 /** One part of a multimodal user message (OpenAI-compatible chat completions format). */
 export type ChatMessageContentPart =
-  | { type: "text"; text: string }
-  | { type: "image_url"; image_url: { url: string } };
+  { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant";

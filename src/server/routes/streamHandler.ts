@@ -52,12 +52,7 @@ export type ApiContext = Context<ApiBindings>;
 
 export type StreamKind = "translate" | "qa" | "format" | "extract" | "consolidate" | "transcribe";
 export type EmptyResponseKind =
-  | "translation"
-  | "qa"
-  | "format"
-  | "extract"
-  | "consolidate"
-  | "transcription";
+  "translation" | "qa" | "format" | "extract" | "consolidate" | "transcription";
 export type AnyStreamEvent =
   | TranslateStreamEvent
   | QAStreamEvent

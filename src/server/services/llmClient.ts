@@ -23,9 +23,7 @@ export interface TokenUsage {
 }
 
 export type StreamEvent =
-  | ParsedTextEvent
-  | { kind: "finish"; finishReason: string }
-  | { kind: "usage"; usage: TokenUsage };
+  ParsedTextEvent | { kind: "finish"; finishReason: string } | { kind: "usage"; usage: TokenUsage };
 
 function parseNonNegativeTokenCount(value: unknown): number | null {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
