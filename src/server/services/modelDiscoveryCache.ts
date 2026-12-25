@@ -28,7 +28,10 @@ export interface DiscoveredCacheEntry {
   expiresAt: number;
 }
 
-export function buildRateLimitMessage(provider: ProviderConfig, block: CooldownBlock): string {
+export function buildRateLimitMessage(
+  provider: Pick<ProviderConfig, "name">,
+  block: CooldownBlock,
+): string {
   return `Provider "${provider.name}" is temporarily rate-limited. Please try again in ${block.retryAfterSeconds} seconds.`;
 }
 

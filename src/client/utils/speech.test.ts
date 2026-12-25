@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { pickBestVoice, resolveSpeechLang, splitTextForSpeech } from "./speech";
+import {
+  pickBestVoice,
+  resolveSpeechLang,
+  resolveSpeechLanguageCode,
+  splitTextForSpeech,
+} from "./speech";
 
 describe("speech utilities", () => {
   it("resolves explicit and auto language codes to BCP 47 tags", () => {
@@ -9,6 +14,9 @@ describe("speech utilities", () => {
     expect(resolveSpeechLang("auto", "ありがとうございます。")).toBe("ja-JP");
     expect(resolveSpeechLang("auto", "Thank you very much.")).toBe("en-US");
     expect(resolveSpeechLang("auto", "12345", "ja")).toBe("ja-JP");
+    expect(resolveSpeechLanguageCode("auto", "ありがとうございます。", "en")).toBe("ja");
+    expect(resolveSpeechLanguageCode("auto", "12345", "ja")).toBe("ja");
+    expect(resolveSpeechLanguageCode("zh-Hans", "hello", "en")).toBe("zh-Hans");
   });
 
   it("picks exact local voices before remote or base-language fallbacks", () => {
@@ -54,5 +62,54 @@ describe("speech utilities", () => {
     }
     expect(chunks.join(" ")).toContain("First sentence");
     expect(chunks.join(" ")).toContain("Third sentence");
+  });
+
+  it("coalesces many short lines instead of creating one chunk per newline", () => {
+    const lines = Array.from({ length: 20 }, (_, i) => `Line ${i + 1}.`);
+    const text = lines.join("\n");
+    const chunks = splitTextForSpeech(text, 60);
+
+    expect(chunks.length).toBeLessThan(lines.length);
+    expect(chunks.every((chunk) => chunk.length <= 60)).toBe(true);
+    expect(chunks.join("\n")).toContain("Line 1.");
+    expect(chunks.join("\n")).toContain("Line 20.");
+  });
+
+  it("keeps the spacing between sentences as written", () => {
+    const english = "Hello there. I paid 3.14 dollars. How are you today? Fine, thanks.";
+    expect(splitTextForSpeech(english, 50)).toEqual([
+      "Hello there. I paid 3.14 dollars.",
+      "How are you today? Fine, thanks.",
+    ]);
+    const japanese = "今日は晴れです。明日は雨です。明後日は曇りです。";
+    expect(splitTextForSpeech(japanese, 16)).toEqual([
+      "今日は晴れです。明日は雨です。",
+      "明後日は曇りです。",
+    ]);
+  });
+
+  it("loses no text and cuts no number, address or emoji in half", () => {
+    expect(splitTextForSpeech("...そして彼は言った。次の文です。", 12)).toEqual([
+      "...そして彼は言った。",
+      "次の文です。",
+    ]);
+    expect(splitTextForSpeech("Pi is about 3.14159. See example.com/?q=1 for more.", 32)).toEqual([
+      "Pi is about 3.14159.",
+      "See example.com/?q=1 for more.",
+    ]);
+    expect(splitTextForSpeech("The total is close to 1,234,567 yen in all", 27)).toEqual([
+      "The total is close to",
+      "1,234,567 yen in all",
+    ]);
+    expect(splitTextForSpeech(`a${"😀".repeat(6)}`, 6)).toEqual(["a😀😀", "😀😀😀", "😀"]);
+    expect(splitTextForSpeech("これは（重要！）です。確認してください。", 12)).toEqual([
+      "これは（重要！）です。",
+      "確認してください。",
+    ]);
+    // Punctuation alone is nothing to read, so it stays with a sentence
+    expect(splitTextForSpeech("Wait for it. ... Now it is done.", 20)).toEqual([
+      "Wait for it.",
+      "... Now it is done.",
+    ]);
   });
 });

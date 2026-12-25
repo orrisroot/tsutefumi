@@ -100,7 +100,7 @@ export interface StreamEndpointSpec<TData, TEvent extends AnyStreamEvent> {
  * client that stopped reading does not keep a socket and its buffered output alive. Other
  * runtimes rely on the stream abort alone.
  */
-function destroyConnection(c: Context): void {
+export function destroyConnection(c: Context): void {
   const env = c.env as { outgoing?: { destroy?: () => void } } | undefined;
   try {
     env?.outgoing?.destroy?.();

@@ -1,7 +1,7 @@
 # Provider Configuration Reference
 
-TsuteFumi connects to LLM servers through a single backend-only JSON
-configuration file. This document describes every field, default value, and
+TsuteFumi connects to LLM servers and speech services through a single
+backend-only JSON configuration file. This document describes every field, default value, and
 validation rule. For a quick start, see
 [Backend Provider Configuration](../README.md#backend-provider-configuration) in
 `README.md`.
@@ -13,7 +13,16 @@ validation rule. For a quick start, see
 - **Hot reload**: the file reloads automatically when its mtime, size, or inode
   changes; if a reload encounters invalid JSON, the last valid configuration
   remains active.
-- **Top-level shape**: a JSON array of provider objects.
+- **Top-level shape**: an object with a `providers` array and an optional
+  [`speech`](#speech-services) object. A bare array of provider objects is also
+  accepted, for a configuration without speech services.
+
+```json
+{
+  "providers": [{ "id": "...", "name": "...", "base_url": "..." }],
+  "speech": { "stt": { "...": "..." }, "tts": { "...": "..." } }
+}
+```
 
 ```bash
 cp providers.example.json providers.json
@@ -21,7 +30,8 @@ cp providers.example.json providers.json
 
 Connection details (`base_url`, `api_key`, `extra_headers`) and real upstream
 model IDs remain on the backend. The public `/api/providers` endpoint returns
-only provider metadata, display names, and opaque model IDs.
+only provider metadata, display names, and opaque model IDs, and `/api/speech`
+only the names of the speech services and their voices.
 
 ## Contents
 
@@ -29,6 +39,7 @@ only provider metadata, display names, and opaque model IDs.
 - [Model entries](#model-entries)
 - [Variants](#variants)
 - [Defaults and selection order](#defaults-and-selection-order)
+- [Speech services](#speech-services)
 - [Request settings and precedence](#request-settings-and-precedence)
 - [Validation and warnings](#validation-and-warnings)
 - [Opaque model IDs](#opaque-model-ids)
@@ -65,11 +76,12 @@ text sent to it are encrypted.
 Before use, the server:
 
 - trims surrounding whitespace and trailing slashes;
-- strips a trailing `/chat/completions` or `/models` suffix when a full endpoint
-  URL is supplied.
+- strips a trailing `/chat/completions`, `/models`, `/audio/transcriptions`, or
+  `/audio/speech` suffix when a full endpoint URL is supplied.
 
 The server appends `/chat/completions` for chat requests and `/models` for
-discovery.
+discovery. For [speech services](#speech-services) it appends
+`/audio/transcriptions` or `/audio/speech`.
 
 ### Timeouts
 
@@ -234,6 +246,74 @@ Two independent defaults exist:
 When `models` is empty and `discover_models` is `true`, `default_model` is empty
 and the client selects the first discovered model.
 
+## Speech services
+
+Voice input (speech-to-text) and reading aloud (text-to-speech) each use one
+service that the administrator chooses for everyone. They are independent of the
+LLM providers: whichever provider a user translates with, speech goes to the
+service configured here. Users choose only the voice.
+
+```json
+"speech": {
+  "stt": { "name": "Whisper Server", "base_url": "https://stt.example.com/v1", "model": "whisper" },
+  "tts": { "name": "Qwen3-TTS", "base_url": "https://tts.example.com/v1", "model": "qwen3-tts" }
+}
+```
+
+> **Confidential text:** recordings and text read aloud are sent to these
+> services even when the user has selected a local LLM provider. Where
+> confidential documents are handled, use services inside your organization. The
+> Voice and Listen buttons name the destination in their tooltips.
+
+Fields of `speech.stt` and `speech.tts`:
+
+| Field                         | Type    | Default      | Description                                                                                                            |
+| ----------------------------- | ------- | ------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `name`                        | string  | _(required)_ | Shown to users as the place their audio or text is sent to.                                                            |
+| `base_url`                    | string  | _(required)_ | Base URL of the service. See [base_url rules](#base_url-rules).                                                        |
+| `model`                       | string  | _(required)_ | Upstream model ID. Never sent to clients, and replaced with `name` in upstream errors.                                 |
+| `api_key`                     | string  | `""`         | Sent as `Authorization: Bearer <api_key>` when non-empty. Repeat it when the service shares a gateway with a provider. |
+| `timeout_seconds`             | integer | `120`        | Upstream timeout, clamped to `5`–`600`.                                                                                |
+| `rate_limit_cooldown_seconds` | integer | `60`         | Cooldown after an upstream `429`, clamped to `0`–`300`. It does not affect the providers.                              |
+| `extra_headers`               | object  | `{}`         | Extra request headers. See [extra_headers](#extra_headers).                                                            |
+| `enabled`                     | boolean | `true`       | Set to `false` to turn the service off.                                                                                |
+
+Additional fields of `speech.tts`:
+
+| Field             | Type    | Default     | Description                                                                                                                                                                           |
+| ----------------- | ------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `voices`          | array   | `["alloy"]` | The voices users choose from: voice IDs, or objects with the `id` sent to the service and the `name` shown to users. The first is the default. With a single voice, no menu is shown. |
+| `language_format` | string  | `"none"`    | How to send the language of the text: `"none"` omits it, `"code"` sends `ja` / `en` / `zh`, and `"name"` sends `Japanese` / `English` / `Chinese` (Qwen3-TTS).                        |
+| `streaming`       | boolean | `false`     | Receive speech as PCM through a LiteLLM `/vllm/audio/speech` SSE endpoint, derived from the `base_url`'s `/v1` suffix, and play it with Web Audio.                                    |
+
+**Without a service:** the Voice button is hidden when `speech.stt` is not
+configured. Without `speech.tts`, text is read by the browser's on-device voices
+only, with no choice of voice. When a configured service fails, the user sees an
+error; nothing is sent elsewhere instead.
+
+**Voice input:** the browser streams 16 kHz PCM16 audio to TsuteFumi over
+`/api/audio/realtime`. The server cuts it into utterances at silences and sends
+them to the service's `/audio/transcriptions`, with partial updates while the
+user speaks, so the service needs no realtime WebSocket endpoint. Browsers
+without Web Audio or WebSocket support record a clip instead and send it to
+`POST /api/audio/transcribe` as a base64 data URL (WebM/Opus, Ogg, MP3, MP4/M4A,
+WAV, or FLAC; up to 16 MB).
+
+**Reading aloud:** the browser splits the text at sentences into parts of up to
+300 characters and asks for each one while the part before it plays, so at most
+two requests run at once. For each part the server calls the service's
+`/audio/speech`. With `streaming`, it calls the LiteLLM vLLM passthrough
+endpoint instead (for example `https://llm.example.com/v1` →
+`https://llm.example.com/vllm/audio/speech`) and relays the PCM16 audio, which
+the browser plays with Web Audio as it arrives, without the short pause an audio
+element leaves between parts. The service must make speech faster than it plays,
+or reading stops and starts. Set `language_format` to `"name"` for Qwen3-TTS so
+that numbers and kanji are not read with the model's own language guess; leave
+`"none"` for services that accept only the standard OpenAI fields.
+
+A voice that a user chose earlier and that is no longer listed is replaced with
+the default one.
+
 ## Request settings and precedence
 
 Effective temperature and token limits per request kind:
@@ -254,7 +334,12 @@ Configuration issues are reported through structured logs
 (`providers.config_warning` / `providers.config_error`), or `console.warn` /
 `console.error` when no logger is configured:
 
-- The top-level JSON value must be an array.
+- The top-level JSON value must be an object with a `providers` array, or an
+  array of providers.
+- A speech service without a valid `name`, `base_url`, or `model` is disabled,
+  and unusable or duplicate `voices` are skipped.
+- `stt_model` and `tts_*` fields on a provider are ignored; speech is configured
+  in the top-level `speech` object.
 - Entries missing `id`, `name`, or a valid `base_url` are skipped.
 - Duplicate provider IDs and duplicate model IDs within a provider are skipped
   after the first occurrence.
@@ -349,6 +434,39 @@ with the same real ID.
     "is_default": true
   }
 ]
+```
+
+### Separate speech services
+
+```json
+{
+  "providers": [
+    {
+      "id": "private-llm",
+      "name": "Private LLM Server",
+      "base_url": "https://llm.example.com/v1",
+      "api_key": "REPLACE_WITH_YOUR_API_KEY",
+      "discover_models": true
+    }
+  ],
+  "speech": {
+    "stt": {
+      "name": "Whisper Server",
+      "base_url": "https://stt.example.com/v1",
+      "api_key": "REPLACE_WITH_YOUR_API_KEY",
+      "model": "whisper"
+    },
+    "tts": {
+      "name": "Qwen3-TTS",
+      "base_url": "https://tts.example.com/v1",
+      "api_key": "REPLACE_WITH_YOUR_API_KEY",
+      "model": "qwen3-tts",
+      "voices": [{ "id": "ono_anna", "name": "Ono Anna" }, { "id": "ryan", "name": "Ryan" }],
+      "language_format": "name",
+      "streaming": true
+    }
+  }
+}
 ```
 
 ### Reasoning variants with provider-specific body fields

@@ -40,6 +40,29 @@ export interface ModelListResponse {
   retry_after_seconds?: number;
 }
 
+/** A voice for reading aloud. */
+export interface SpeechVoice {
+  id: string;
+  name: string;
+}
+
+/**
+ * The speech services the administrator set up, independent of the LLM providers (connection
+ * details and model IDs stay backend-only). `name` is where audio or text is sent to.
+ */
+export interface SpeechServices {
+  /** Voice input; null when not configured. */
+  stt: { name: string } | null;
+  /** Reading aloud; null when not configured. */
+  tts: {
+    name: string;
+    /** Whether PCM audio can be streamed while it is synthesized. */
+    streaming: boolean;
+    /** The voices users choose from; the first is the default. */
+    voices: SpeechVoice[];
+  } | null;
+}
+
 /** Public provider metadata served from the backend (URLs and API keys stay backend-only). */
 export interface LLMProvider {
   id: string;
@@ -197,6 +220,8 @@ export type ApiErrorCode =
   | "model_not_allowed"
   | "model_not_vision_capable"
   | "model_not_text_capable"
+  | "speech_to_text_not_configured"
+  | "text_to_speech_not_configured"
   | "upstream_timeout"
   | "upstream_unreachable"
   | "upstream_http"
@@ -326,6 +351,29 @@ export type ImageTranscribeStreamEvent =
   | { type: "content"; delta: string }
   | { type: "done"; result: ImageTranscribeStreamResult }
   | StreamErrorEvent;
+
+/** Transcribe recorded speech to text (the result is appended to the source pane). */
+export interface AudioTranscribeRequest {
+  /** `data:audio/<type>;base64,...` URL captured from the browser microphone. */
+  audio_data_url: string;
+  /** Optional source language hint (Whisper language code); "auto" omits it. */
+  source_lang?: string;
+}
+
+export interface AudioTranscribeResult {
+  transcribed_text: string;
+}
+
+/** Synthesize speech audio for the supplied text. */
+export interface SpeechSynthesisRequest {
+  text: string;
+  /** Optional text language hint (TsuteFumi language code or "auto"). */
+  language?: string;
+  /** ID of a configured voice; the default voice is used when it is missing or unknown. */
+  voice?: string;
+  /** Request streamed raw PCM (`audio/pcm`) instead of a complete audio blob. */
+  stream?: boolean;
+}
 
 export interface ExtractedPreferenceCandidate {
   kind: "preference";

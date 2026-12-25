@@ -16,6 +16,8 @@ const MESSAGE_KEYS: Record<ErrorCode, keyof ApiErrorMessages> = {
   model_not_allowed: "modelNotAllowed",
   model_not_vision_capable: "modelNotVisionCapable",
   model_not_text_capable: "modelNotTextCapable",
+  speech_to_text_not_configured: "speechToTextNotConfigured",
+  text_to_speech_not_configured: "textToSpeechNotConfigured",
   upstream_timeout: "upstreamTimeout",
   upstream_unreachable: "upstreamUnreachable",
   upstream_http: "upstreamHttp",

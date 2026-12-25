@@ -19,6 +19,7 @@ import { usePromptPersonalization } from "./hooks/usePromptPersonalization";
 import { useProviders } from "./hooks/useProviders";
 import { useQaChat } from "./hooks/useQaChat";
 import { useQaPersonalization } from "./hooks/useQaPersonalization";
+import { useSpeechServices } from "./hooks/useSpeechServices";
 import { useTextTranslation } from "./hooks/useTextTranslation";
 import { useTranslationSettings } from "./hooks/useTranslationSettings";
 import { useWorkspaceActions } from "./hooks/useWorkspaceActions";
@@ -85,6 +86,9 @@ export function App() {
       activeProvider?.models.find((m) => m.id === activeId);
     return matched ? supportsImageInput(matched) : false;
   }, [availableModels, activeProvider, selectedModel]);
+
+  // Voice input and reading aloud, set up on the backend independently of the providers
+  const { stt: speechToText, tts: textToSpeech, voiceId, selectVoice } = useSpeechServices();
 
   // Sidebar histories (lightweight summaries persisted in browser IndexedDB)
   const {
@@ -312,6 +316,11 @@ export function App() {
     imagePreviewUrl,
     transcribeImage,
     notifyImageUnsupported,
+    isStartingAudio,
+    isRecordingAudio,
+    isTranscribingAudio,
+    audioRecordingSupported,
+    toggleAudioRecording,
     autoTranslate,
     isAutoTranslatePending,
     setIsSourceComposing,
@@ -324,6 +333,7 @@ export function App() {
     workspace,
     dispatch,
     activeProvider,
+    speechToTextEnabled: speechToText !== null,
     selectedModel,
     resolvePreferences: resolveTranslatePreferences,
     resolveGlossary: resolveTranslateGlossary,
@@ -609,6 +619,15 @@ export function App() {
                   supportsVision: selectedModelSupportsVision,
                   isTranscribingImage,
                   imagePreviewUrl,
+                  speechToText,
+                  textToSpeech,
+                  voiceId,
+                  onVoiceChange: selectVoice,
+                  audioRecordingSupported,
+                  isStartingAudio,
+                  isRecordingAudio,
+                  isTranscribingAudio,
+                  onToggleAudioRecording: toggleAudioRecording,
                   onTranscribeImage: (file) => void transcribeImage(file),
                   onImageUnsupported: notifyImageUnsupported,
                   onSourceTextChange: edits.setSourceText,

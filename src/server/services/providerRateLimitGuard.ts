@@ -8,8 +8,7 @@
  * `rate_limit_cooldown_seconds`.
  */
 
-import type { CooldownBlock, CooldownStore } from "../stores/interfaces.ts";
-import type { ProviderConfig } from "./providerConfig.ts";
+import type { CooldownBlock, CooldownStore, CooldownTarget } from "../stores/interfaces.ts";
 
 export interface ProviderRateLimitGuardOptions {
   /** Injectable clock (milliseconds since epoch) for tests. */
@@ -27,7 +26,7 @@ export const DEFAULT_MAX_COOLDOWN_SECONDS = 300;
 const DEFAULT_REASON = "upstream_rate_limited";
 const MAX_TRACKED_BLOCKS = 1024;
 
-function scopeKey(provider: ProviderConfig, scope?: string): string {
+function scopeKey(provider: CooldownTarget, scope?: string): string {
   // Include baseUrl so editing providers.json invalidates a stale cooldown,
   // and optional scope (e.g. model ID or "__models__") so one model's 429
   // does not lock out other models on the same provider.
@@ -60,7 +59,7 @@ export class ProviderRateLimitGuard implements CooldownStore {
   }
 
   /** Return the active block for a provider (and optional model scope), or null when available. */
-  check(provider: ProviderConfig, scope?: string): CooldownBlock | null {
+  check(provider: CooldownTarget, scope?: string): CooldownBlock | null {
     const key = scopeKey(provider, scope);
     const block = this.blocks.get(key);
     if (!block) {
@@ -86,7 +85,7 @@ export class ProviderRateLimitGuard implements CooldownStore {
    * a positive number. A cooldown of 0 disables blocking entirely.
    */
   record(
-    provider: ProviderConfig,
+    provider: CooldownTarget,
     retryAfterSeconds?: number | null,
     reason = DEFAULT_REASON,
     scope?: string,
@@ -128,7 +127,7 @@ export class ProviderRateLimitGuard implements CooldownStore {
   }
 
   /** Clear a provider/scope cooldown (useful for tests or administrative resets). */
-  clear(provider: ProviderConfig, scope?: string): void {
+  clear(provider: CooldownTarget, scope?: string): void {
     this.blocks.delete(scopeKey(provider, scope));
   }
 

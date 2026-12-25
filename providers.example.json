@@ -1,69 +1,90 @@
-[
-  {
-    "id": "lm-studio",
-    "name": "LM Studio (Local)",
-    "description": "Local LM Studio server",
-    "base_url": "http://localhost:1234/v1",
-    "api_key": "",
-    "models": [],
-    "discover_models": true,
-    "is_default": true,
-    "enabled": true
-  },
-  {
-    "id": "ollama",
-    "name": "Ollama (Local)",
-    "description": "Local Ollama endpoint",
-    "base_url": "http://localhost:11434/v1",
-    "api_key": "",
-    "models": [],
-    "discover_models": true,
-    "is_default": false,
-    "enabled": true
-  },
-  {
-    "id": "private-llm",
-    "name": "Private LLM Server",
-    "description": "Authenticated server with a curated model allowlist",
-    "base_url": "https://llm.example.com/v1",
-    "api_key": "REPLACE_WITH_YOUR_API_KEY",
-    "models": [
-      {
-        "id": "qwen4-35b-a3b",
-        "name": "Small",
-        "variants": [
-          {
-            "name": "Fast",
-            "reasoning_effort": "off",
-            "extra_body": { "enable_thinking": false },
-            "is_default": true
-          },
-          { "name": "Deep", "reasoning_effort": "xhigh" }
-        ]
-      },
-      {
-        "id": "qwen3.8-flash-next",
-        "name": "Medium",
-        "variants": [
-          { "name": "Fast", "extra_body": { "enable_thinking": false } },
-          { "name": "Deep", "reasoning_effort": "xhigh" }
-        ]
-      },
-      {
-        "id": "deepseek-v4.1-flash-1017",
-        "name": "Large",
-        "variants": [
-          {
-            "name": "Fast",
-            "reasoning_effort": "none",
-            "extra_body": { "enable_thinking": false }
-          },
-          { "name": "Deep", "reasoning_effort": "max" }
-        ]
-      }
-    ],
-    "discover_models": false,
-    "is_default": false,
-    "enabled": false
+{
+  "providers": [
+    {
+      "id": "lm-studio",
+      "name": "LM Studio (Local)",
+      "description": "Local LM Studio server",
+      "base_url": "http://localhost:1234/v1",
+      "api_key": "",
+      "models": [],
+      "discover_models": true,
+      "is_default": true,
+      "enabled": true
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama (Local)",
+      "description": "Local Ollama endpoint",
+      "base_url": "http://localhost:11434/v1",
+      "api_key": "",
+      "models": [],
+      "discover_models": true,
+      "is_default": false,
+      "enabled": true
+    },
+    {
+      "id": "private-llm",
+      "name": "Private LLM Server",
+      "description": "Authenticated server with a curated model allowlist",
+      "base_url": "https://llm.example.com/v1",
+      "api_key": "REPLACE_WITH_YOUR_API_KEY",
+      "models": [
+        {
+          "id": "qwen4-35b-a3b",
+          "name": "Small",
+          "variants": [
+            {
+              "name": "Fast",
+              "reasoning_effort": "off",
+              "extra_body": { "enable_thinking": false },
+              "is_default": true
+            },
+            { "name": "Deep", "reasoning_effort": "xhigh" }
+          ]
+        },
+        {
+          "id": "qwen3.8-flash-next",
+          "name": "Medium",
+          "variants": [
+            { "name": "Fast", "extra_body": { "enable_thinking": false } },
+            { "name": "Deep", "reasoning_effort": "xhigh" }
+          ]
+        },
+        {
+          "id": "deepseek-v4.1-flash-1017",
+          "name": "Large",
+          "variants": [
+            {
+              "name": "Fast",
+              "reasoning_effort": "none",
+              "extra_body": { "enable_thinking": false }
+            },
+            { "name": "Deep", "reasoning_effort": "max" }
+          ]
+        }
+      ],
+      "discover_models": false,
+      "is_default": false,
+      "enabled": false
+    }
+  ],
+  "speech": {
+    "stt": {
+      "name": "Whisper Server",
+      "base_url": "https://speech.example.com/v1",
+      "api_key": "REPLACE_WITH_YOUR_API_KEY",
+      "model": "whisper",
+      "enabled": false
+    },
+    "tts": {
+      "name": "Speech Synthesis Server",
+      "base_url": "https://speech.example.com/v1",
+      "api_key": "REPLACE_WITH_YOUR_API_KEY",
+      "model": "qwen3-tts",
+      "voices": [{ "id": "ono_anna", "name": "Ono Anna" }, { "id": "ryan", "name": "Ryan" }],
+      "language_format": "name",
+      "streaming": false,
+      "enabled": false
+    }
   }
-]
+}

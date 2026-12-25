@@ -4,6 +4,31 @@ All notable changes to **TsuteFumi** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Voice Input (Speech-to-Text)**: Stream microphone PCM16 audio from the source pane over the `/api/audio/realtime` WebSocket with server-side speech/silence segmentation, live partial transcripts while speaking, and ordered finalized utterances appended to the source text. Transcription uses the configured speech-to-text service through OpenAI-compatible `/audio/transcriptions` with the selected source language hint; browsers without Web Audio/WebSocket support fall back to the recorded-clip `POST /api/audio/transcribe` endpoint. Clearing the workspace or opening a history record discards voice input in progress, and sounds under about 0.2 seconds are ignored.
+- **Speech Limits**: Voice input and read-aloud have concurrency slots separate from translation streams, sized by `MAX_CONCURRENT_STREAMS` and `MAX_CONCURRENT_STREAMS_PER_IP`. Live transcription sockets accept messages up to 64 KB, close after 30 seconds without audio, and finalize after 30 minutes.
+- **Speech Destination Disclosure**: The Voice and Listen tooltips name the service that receives the audio or text.
+- **Backend Text-to-Speech**: Read source text, translations, and back-translations aloud through the configured text-to-speech service via `POST /api/audio/speech` (OpenAI-compatible `/audio/speech`), with automatic chunked playback and fallback to on-device Web Speech voices when no backend TTS is configured.
+- **Voice Selection**: Choose the reading voice from the administrator's list with a menu beside the Listen buttons. The choice applies to all reading aloud and is remembered in the browser.
+- **Streaming Text-to-Speech**: Add the `streaming` setting and streamed raw PCM (`audio/pcm`) responses from `POST /api/audio/speech` with `stream: true`, proxying the LiteLLM `/vllm/audio/speech` SSE endpoint (`speech.audio.delta`, `stream_format: "sse"`). The text is read in parts of up to 300 characters split at sentences, each requested while the one before it plays, and the client plays the PCM16 with Web Audio as it arrives, joining samples split between network reads.
+- **Speech Service Configuration**: Set up one speech-to-text and one text-to-speech service in a top-level `speech` object of `providers.json`, independent of the LLM provider a user selects. The file may now be an object with `providers` and `speech`; a plain array of providers still works. Connection details and model IDs remain backend-only, `GET /api/speech` exposes the service names and voices, and CSP/Permissions-Policy allow microphone recording, blob audio playback, and WebSockets to the app's own host.
+
+### Fixed
+
+- **Read-Aloud Text Splitting**: When long paragraphs are split for speech, keep the spaces between sentences and punctuation at the start of a paragraph, and no longer cut decimals, large numbers, web addresses, or emoji in half.
+- **Read-Aloud of Replaced Text**: Stop reading when a history record is opened, the languages are swapped, or Document mode hides the stop button, instead of continuing with the old text. Starting voice input also stops it, so the microphone does not transcribe it.
+- **Image Transcription Cancel**: Clearing the workspace or opening a history record now stops an image transcription instead of letting it overwrite the new content, and the source pane is locked while a large image is being resized so typed text is not lost.
+- **Image Preview**: Show the thumbnail of the image being transcribed, which the production Content Security Policy blocked.
+- **Back-Translation Reopen**: Closing the panel with the Back-translate button while it is still running no longer shows the cut-off text as a finished result when the panel is reopened.
+- **On-Device Voice List**: Retain cached on-device voices when the browser briefly reports an empty `getVoices()` list, which could show "No voice".
+- **Read-Aloud Chunking**: Coalesce short paragraphs/lines separated by newlines into larger speech chunks instead of sending one slow TTS request per line, and flatten line breaks before synthesis.
+- **TTS Language Hint**: Send the resolved utterance language to `/audio/speech` when configured with `language_format` (`"name"` for Qwen3-TTS, `"code"` for ISO-code endpoints, `"none"` default), preventing numeric text from being read with the wrong language.
+- **Live Transcription Deduplication**: Tag realtime partial/final events with utterance IDs so stale partials or duplicate finals cannot be appended twice, and trim silent padding around each utterance before transcription to reduce repetition.
+- **Speech Button Availability**: Hide the Voice button when STT is not configured (instead of showing it disabled), and in browser-TTS fallback mode show "No voice" ahead of clicking once the loaded on-device voice list has no matching language voice.
+
 ## [0.5.0] - 2026-12-12
 
 ### Added

@@ -1,6 +1,8 @@
 export type {
   ApiErrorCode,
   AppMeta,
+  AudioTranscribeRequest,
+  AudioTranscribeResult,
   AutoSuggestConfig,
   ConsolidatedRuleGroup,
   ConsolidatePreferencesStreamEvent,
@@ -43,6 +45,9 @@ export type {
   RuleProvenance,
   RuleScope,
   RuleSyncMetadata,
+  SpeechServices,
+  SpeechSynthesisRequest,
+  SpeechVoice,
   StreamErrorEvent,
   TonePreset,
   TranslateStreamEvent,

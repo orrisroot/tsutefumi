@@ -7,19 +7,28 @@ import { isAllowedHost } from "./security.ts";
 import { createLogger } from "./services/logger.ts";
 import { createStaticSpaHandler } from "./staticFiles.ts";
 
-const CONTENT_SECURITY_POLICY = [
-  "default-src 'self'",
-  "script-src 'self'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
-  "font-src 'self'",
-  "connect-src 'self'",
-  "worker-src 'self'",
-  "object-src 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-  "frame-ancestors 'none'",
-].join("; ");
+/**
+ * `'self'` covers same-origin WebSockets in current browsers; older ones need the ws/wss origin
+ * spelled out. Only this app's own host is ever added, so the page cannot connect elsewhere.
+ */
+function contentSecurityPolicy(hostHeader: string | undefined): string {
+  const host = hostHeader?.trim().toLowerCase() ?? "";
+  const ownWebSocket = /^[a-z0-9.-]+(?::\d{1,5})?$/.test(host) ? ` ws://${host} wss://${host}` : "";
+  return [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self'",
+    `connect-src 'self'${ownWebSocket}`,
+    "media-src 'self' blob:",
+    "worker-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
 
 export interface CreateAppOptions extends ApiDeps {
   basePath?: string;
@@ -60,8 +69,8 @@ export function createApp(options: CreateAppOptions): Hono {
     c.header("Referrer-Policy", "same-origin");
     c.header("X-Frame-Options", "DENY");
     c.header("Cross-Origin-Opener-Policy", "same-origin");
-    c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
-    c.header("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+    c.header("Permissions-Policy", "camera=(), microphone=(self), geolocation=()");
+    c.header("Content-Security-Policy", contentSecurityPolicy(c.req.header("host")));
   });
 
   // Host header allowlist check (DNS rebinding defense)
@@ -109,6 +118,9 @@ export function createApp(options: CreateAppOptions): Hono {
     registry: options.registry,
     fetchModels: options.fetchModels,
     streamChatCompletion: options.streamChatCompletion,
+    transcribeAudio: options.transcribeAudio,
+    synthesizeSpeech: options.synthesizeSpeech,
+    streamSynthesizeSpeech: options.streamSynthesizeSpeech,
     logger,
     telemetry: options.telemetry,
     metrics: options.metrics,
@@ -120,6 +132,8 @@ export function createApp(options: CreateAppOptions): Hono {
     isShuttingDown: options.isShuttingDown,
     sseHeartbeatIntervalMs: options.sseHeartbeatIntervalMs,
     streamWriteStallMs: options.streamWriteStallMs,
+    realtimeIdleTimeoutMs: options.realtimeIdleTimeoutMs,
+    realtimeMaxSessionMs: options.realtimeMaxSessionMs,
     security: {
       ...options.security,
       corsAllowedOrigins: options.security?.corsAllowedOrigins ?? allowedOrigins,

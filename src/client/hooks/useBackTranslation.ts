@@ -130,6 +130,11 @@ export function useBackTranslation({
     if (backTranslateOpen) {
       abortRef.current?.abort();
       setBackTranslateOpen(false);
+      if (isBackTranslating) {
+        // Reopening starts over instead of showing a cut-off translation as if it were complete
+        setBackTranslatedText("");
+        setBackTranslateReasoning("");
+      }
       return;
     }
 

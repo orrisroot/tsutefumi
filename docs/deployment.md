@@ -183,7 +183,7 @@ Container configuration notes:
 
 ## HTTPS Reverse Proxy
 
-Because `/api/translate/stream`, `/api/qa/stream`, and `/api/format/stream` use Server-Sent Events (SSE), disable proxy response buffering and set an upstream read timeout of `600s` so streamed tokens flush immediately. A client that stops reading a stream for 30 seconds is disconnected so it cannot hold a concurrency slot. When running behind a trusted reverse proxy, set `TRUST_PROXY=true`, set `TRUSTED_PROXY_IPS` unless the proxy connects from loopback, preserve the incoming `Host` header, and set `TRUST_PROXY_HOPS` if multiple trusted proxies sit in front of TsuteFumi.
+Because `/api/translate/stream`, `/api/qa/stream`, and `/api/format/stream` use Server-Sent Events (SSE), disable proxy response buffering and set an upstream read timeout of `600s` so streamed tokens flush immediately. A client that stops reading a stream for 30 seconds is disconnected so it cannot hold a concurrency slot. Live voice input uses a WebSocket at `/api/audio/realtime`, so reverse proxies must forward HTTP `Upgrade`/`Connection: upgrade` headers (and WebSocket frames) to the backend; the server sends a heartbeat every 15 seconds, which keeps the connection open through proxy idle timeouts; the examples below include the required Nginx and Apache settings (Caddy handles WebSockets automatically). When running behind a trusted reverse proxy, set `TRUST_PROXY=true`, set `TRUSTED_PROXY_IPS` unless the proxy connects from loopback, preserve the incoming `Host` header, and set `TRUST_PROXY_HOPS` if multiple trusted proxies sit in front of TsuteFumi.
 
 > **Access Control & Trusted Auth Header Integration:** TsuteFumi delegates user authentication to your reverse proxy or network layer (such as Basic Auth, OAuth2 Proxy, Authelia, Tailscale, or Cloudflare Access). When your authenticating proxy injects a verified identity header (such as `X-Forwarded-User` or `Cf-Access-Authenticated-User-Email`), configure `TRUST_PROXY=true`, `TRUSTED_PROXY_IPS`, and `TRUSTED_AUTH_USER_HEADER=<header>`. `/api/*` then answers `401` to requests without the header (set `TRUSTED_AUTH_REQUIRED=false` to make authentication optional), and rate and concurrency limits apply per hashed user identity. Set `TRUSTED_PROXY_IPS` to the authenticating proxy's address: without it, only loopback peers are trusted, so a proxy on a container or LAN network is ignored. Configure the proxy to overwrite or strip the identity header on every request so clients cannot supply their own.
 
@@ -199,6 +199,11 @@ translate.example.com {
 ### Nginx
 
 ```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 server {
     listen 443 ssl http2;
     server_name translate.example.com;
@@ -211,7 +216,8 @@ server {
     location / {
         proxy_pass http://127.0.0.1:8000;
         proxy_http_version 1.1;
-        proxy_set_header Connection "";
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
@@ -224,7 +230,7 @@ server {
 
 ### Apache HTTP Server (`httpd`)
 
-Enable `mod_proxy`, `mod_proxy_http`, `mod_headers`, `mod_ssl`, and `mod_setenvif`. Use `flushpackets=on` and disable gzip compression on the SSE stream routes so chunks forward immediately:
+Enable `mod_proxy`, `mod_proxy_http`, `mod_proxy_wstunnel`, `mod_headers`, `mod_rewrite`, `mod_ssl`, and `mod_setenvif`. Use `flushpackets=on`, disable gzip compression on the SSE stream routes so chunks forward immediately, and forward WebSocket upgrades for live audio transcription:
 
 ```apache
 <VirtualHost *:443>
@@ -240,6 +246,11 @@ Enable `mod_proxy`, `mod_proxy_http`, `mod_headers`, `mod_ssl`, and `mod_setenvi
 
     # Prevent output compression buffering on SSE streaming endpoints
     SetEnvIf Request_URI "^/api/(translate|qa|format)/stream" no-gzip=1
+
+    RewriteEngine On
+    RewriteCond %{HTTP:Upgrade} =websocket [NC]
+    RewriteCond %{HTTP:Connection} upgrade [NC]
+    RewriteRule ^/(.*)$ ws://127.0.0.1:8000/$1 [P,L]
 
     ProxyPass / http://127.0.0.1:8000/ flushpackets=on timeout=600
     ProxyPassReverse / http://127.0.0.1:8000/
@@ -282,6 +293,11 @@ example.com {
 With `BASE_PATH=/translate` (prefix-preserving):
 
 ```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 location = /translate {
     return 301 /translate/;
 }
@@ -289,7 +305,8 @@ location = /translate {
 location /translate/ {
     proxy_pass http://127.0.0.1:8000;
     proxy_http_version 1.1;
-    proxy_set_header Connection "";
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
@@ -312,6 +329,10 @@ RequestHeader set X-Forwarded-Proto "https"
 SetEnvIf Request_URI "^/translate/api/(translate|qa|format)/stream" no-gzip=1
 
 RedirectMatch 301 ^/translate$ /translate/
+RewriteEngine On
+RewriteCond %{HTTP:Upgrade} =websocket [NC]
+RewriteCond %{HTTP:Connection} upgrade [NC]
+RewriteRule ^/translate/(.*)$ ws://127.0.0.1:8000/translate/$1 [P,L]
 ProxyPass /translate/ http://127.0.0.1:8000/translate/ flushpackets=on timeout=600
 ProxyPassReverse /translate/ http://127.0.0.1:8000/translate/
 ```
@@ -324,4 +345,4 @@ ProxyPassReverse /translate/ http://127.0.0.1:8000/translate/
 - **Structured Logging**: The server writes NDJSON logs to stdout/stderr by default (`LOG_FORMAT=json`, `LOG_LEVEL=info`), recording request latency, TTFT, provider status, and token counts while redacting secrets and omitting user text. Use `LOG_FORMAT=pretty` for human-readable terminal logs.
 - **Metrics Endpoint**: Set `METRICS_ENABLED=true` and `METRICS_AUTH_TOKEN=<secret>` to enable `GET /api/metrics` for JSON snapshots or `GET /api/metrics?format=prometheus` for Prometheus scraping, with `Authorization: Bearer <secret>`. Without a token the endpoint stays disabled.
 - **Hot-Reloading Providers**: Edits to `providers.json` (or `LLM_PROVIDERS_FILE`) reload automatically on the running server.
-- **Rate & Stream Limits**: Tune `RATE_LIMIT_WINDOW_SECONDS`, `RATE_LIMIT_MAX_REQUESTS`, `MAX_CONCURRENT_STREAMS`, and `MAX_CONCURRENT_STREAMS_PER_IP` as documented in [README.md](../README.md#environment-variables).
+- **Rate & Stream Limits**: Tune `RATE_LIMIT_WINDOW_SECONDS`, `RATE_LIMIT_MAX_REQUESTS`, `MAX_CONCURRENT_STREAMS`, and `MAX_CONCURRENT_STREAMS_PER_IP` as documented in [README.md](../README.md#environment-variables). Voice input and read-aloud count against their own allowance of the same size; read-aloud uses two requests at a time (the part being read and the next one), so raise the per-IP limit when many users share one address.

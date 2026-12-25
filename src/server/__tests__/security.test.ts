@@ -289,11 +289,23 @@ describe("API security controls", () => {
     const res = await app.request("/api/health");
     const csp = res.headers.get("content-security-policy") ?? "";
     expect(csp).toContain("script-src 'self'");
-    expect(csp).toContain("img-src 'self' data:");
+    // blob: is the preview of an image being transcribed; other hosts stay blocked
+    expect(csp).toContain("img-src 'self' data: blob:;");
+    // WebSockets are limited to this app's own host
+    expect(csp).toContain("connect-src 'self';");
+    const viaProxy = await app.request("/api/health", {
+      headers: { Host: "App.example.com:8443" },
+    });
+    expect(viaProxy.headers.get("content-security-policy")).toContain(
+      "connect-src 'self' ws://app.example.com:8443 wss://app.example.com:8443;",
+    );
+    expect(csp).toContain("media-src 'self' blob:");
     expect(csp).toContain("worker-src 'self'");
     expect(csp).toContain("frame-ancestors 'none'");
     expect(res.headers.get("cross-origin-opener-policy")).toBe("same-origin");
-    expect(res.headers.get("permissions-policy")).toBe("camera=(), microphone=(), geolocation=()");
+    expect(res.headers.get("permissions-policy")).toBe(
+      "camera=(), microphone=(self), geolocation=()",
+    );
   });
 
   it("refuses rate-limited stream requests before reading their bodies", async () => {

@@ -8,6 +8,7 @@ import {
   Info,
   Loader2,
   MessageSquareText,
+  Mic,
   RotateCcw,
   Sparkles,
   Square,
@@ -17,8 +18,9 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { MAX_SOURCE_TEXT_CHARS } from "../../shared/constants.ts";
 import { useSpeechSynthesis } from "../hooks/useSpeechSynthesis";
+import { useStopStaleSpeech } from "../hooks/useStopStaleSpeech";
 import { interpolate, useI18n } from "../i18n";
-import type { LanguageOption, TonePreset } from "../types";
+import type { LanguageOption, SpeechServices, TonePreset } from "../types";
 import type {
   DocumentTranslationOutput,
   DocumentTranslationProgress,
@@ -65,6 +67,17 @@ export interface WorkspaceTranslationProps {
   supportsVision: boolean;
   isTranscribingImage: boolean;
   imagePreviewUrl: string | null;
+  /** The services for voice input and reading aloud; null when not configured. */
+  speechToText: SpeechServices["stt"];
+  textToSpeech: SpeechServices["tts"];
+  /** The voice chosen among those of `textToSpeech`. */
+  voiceId: string;
+  onVoiceChange: (voiceId: string) => void;
+  audioRecordingSupported: boolean;
+  isStartingAudio: boolean;
+  isRecordingAudio: boolean;
+  isTranscribingAudio: boolean;
+  onToggleAudioRecording: () => void;
   onTranscribeImage: (file: File) => void;
   onImageUnsupported: () => void;
   onSourceTextChange: (text: string) => void;
@@ -153,44 +166,43 @@ export function TranslatorWorkspace({
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const translatedTextRef = useRef<HTMLDivElement | null>(null);
   const { locale, messages, formatNumber, localizeLanguageShort } = useI18n();
+  const { speechToText, textToSpeech } = translation;
   const {
     isSupported: ttsSupported,
     speakingKey,
     voiceUnavailableKey,
+    speechErrorKey,
+    localVoiceStatus,
     speak,
     stop: stopSpeaking,
-  } = useSpeechSynthesis();
+  } = useSpeechSynthesis({
+    backend: textToSpeech && { voice: translation.voiceId, streaming: textToSpeech.streaming },
+  });
   const w = messages.workspace;
-  // Stop speech automatically when the spoken content changes or streaming restarts
-  useEffect(() => {
-    if (speakingKey === "source" && !translation.sourceText.trim()) {
-      stopSpeaking();
+  const speakStateFor = (key: string, text: string, langCode: string) => {
+    const state = speakButtonState(key, speakingKey, voiceUnavailableKey, speechErrorKey);
+    if (state === "idle" && !textToSpeech) {
+      if (localVoiceStatus(langCode, text, locale) === "unavailable") {
+        return "noVoice" as const;
+      }
     }
-  }, [translation.sourceText, speakingKey, stopSpeaking]);
-
-  useEffect(() => {
-    if (
-      speakingKey === "target" &&
-      (translation.isStreaming || !translation.translatedText.trim())
-    ) {
-      stopSpeaking();
-    }
-  }, [translation.translatedText, translation.isStreaming, speakingKey, stopSpeaking]);
-
-  useEffect(() => {
-    if (
-      speakingKey === "backTranslation" &&
-      (!backTranslation.open || backTranslation.isStreaming || !backTranslation.text.trim())
-    ) {
-      stopSpeaking();
-    }
-  }, [
-    backTranslation.open,
-    backTranslation.text,
-    backTranslation.isStreaming,
+    return state;
+  };
+  const shownTextFor = (key: string | null): string => {
+    if (workspaceMode !== "text") return "";
+    if (key === "source") return translation.sourceText;
+    if (key === "target") return translation.isStreaming ? "" : translation.translatedText;
+    return backTranslation.open && !backTranslation.isStreaming ? backTranslation.text : "";
+  };
+  const markSpokenText = useStopStaleSpeech({
     speakingKey,
-    stopSpeaking,
-  ]);
+    shownText: shownTextFor(speakingKey),
+    stop: stopSpeaking,
+  });
+  const readAloud = (key: string, text: string, langCode: string) => {
+    markSpokenText(text);
+    speak(key, text, langCode, locale);
+  };
 
   const handleCopy = async () => {
     if (!translation.translatedText) return;
@@ -227,13 +239,20 @@ export function TranslatorWorkspace({
     }
   };
 
+  const isVoiceInputActive =
+    translation.isStartingAudio || translation.isRecordingAudio || translation.isTranscribingAudio;
+  // The microphone would pick up the speech and transcribe it into the source text
+  useEffect(() => {
+    if (isVoiceInputActive) stopSpeaking();
+  }, [isVoiceInputActive, stopSpeaking]);
+
   const handleSourcePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const file = Array.from(e.clipboardData.files).find(isSupportedImageFile);
     if (!file) return;
     const action = resolveImagePasteAction({
       supportsVision: translation.supportsVision,
       isTranscribingImage: translation.isTranscribingImage,
-      isStreaming: translation.isStreaming,
+      isStreaming: translation.isStreaming || isVoiceInputActive,
     });
     // Only consume the paste when the image is handled or explained; otherwise the
     // browser keeps its normal behavior.
@@ -246,7 +265,34 @@ export function TranslatorWorkspace({
     }
   };
 
-  const busy = translation.isStreaming || translation.isTranscribingImage || doc.isTranslating;
+  const busy =
+    translation.isStreaming ||
+    translation.isTranscribingImage ||
+    isVoiceInputActive ||
+    doc.isTranslating;
+  // Speech goes to its own service whichever provider is selected; say so before it is sent.
+  const withDestination = (title: string, service: { name: string } | null) =>
+    service ? `${title} ${interpolate(w.speechServiceNotice, { service: service.name })}` : title;
+  const voiceMenu = textToSpeech
+    ? {
+        voices: textToSpeech.voices,
+        value: translation.voiceId,
+        onChange: translation.onVoiceChange,
+      }
+    : undefined;
+  const audioButtonTitle = translation.isStartingAudio
+    ? w.audioCancelStartTitle
+    : translation.isRecordingAudio
+      ? w.audioStopRecordingTitle
+      : !translation.audioRecordingSupported
+        ? w.audioRecordingUnsupported
+        : withDestination(w.audioButtonTitle, speechToText);
+  const audioButtonDisabled =
+    translation.isTranscribingAudio ||
+    (!translation.isRecordingAudio &&
+      (!translation.audioRecordingSupported ||
+        translation.isStreaming ||
+        translation.isTranscribingImage));
   const hasStaleTextSettings =
     Boolean(translation.translatedText) &&
     !translation.isStreaming &&
@@ -331,10 +377,12 @@ export function TranslatorWorkspace({
                 <textarea
                   value={translation.sourceText}
                   onPaste={handleSourcePaste}
-                  readOnly={translation.isTranscribingImage}
-                  onChange={(e) =>
-                    translation.onSourceTextChange(e.target.value.slice(0, MAX_SOURCE_CHARS))
-                  }
+                  readOnly={translation.isTranscribingImage || isVoiceInputActive}
+                  onChange={(e) => {
+                    const text = e.target.value.slice(0, MAX_SOURCE_CHARS);
+                    if (speakingKey === "source") markSpokenText(text);
+                    translation.onSourceTextChange(text);
+                  }}
                   onCompositionStart={() => translation.onSourceCompositionChange(true)}
                   onCompositionEnd={() => translation.onSourceCompositionChange(false)}
                   onKeyDown={(e) => {
@@ -375,7 +423,8 @@ export function TranslatorWorkspace({
                     disabled={
                       !translation.supportsVision ||
                       translation.isTranscribingImage ||
-                      translation.isStreaming
+                      translation.isStreaming ||
+                      isVoiceInputActive
                     }
                     title={
                       translation.supportsVision
@@ -392,6 +441,37 @@ export function TranslatorWorkspace({
                     )}
                     <span>{w.imageButton}</span>
                   </button>
+                  {speechToText && (
+                    <button
+                      type="button"
+                      onClick={translation.onToggleAudioRecording}
+                      disabled={audioButtonDisabled}
+                      title={audioButtonTitle}
+                      aria-busy={translation.isStartingAudio || translation.isTranscribingAudio}
+                      aria-pressed={translation.isRecordingAudio}
+                      className={buttonClass(
+                        translation.isRecordingAudio ? "danger" : "secondary",
+                        "xs",
+                      )}
+                    >
+                      {translation.isStartingAudio || translation.isTranscribingAudio ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : translation.isRecordingAudio ? (
+                        <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                      ) : (
+                        <Mic className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      <span>
+                        {translation.isStartingAudio
+                          ? w.audioStarting
+                          : translation.isRecordingAudio
+                            ? w.audioRecording
+                            : translation.isTranscribingAudio
+                              ? w.audioTranscribing
+                              : w.audioButton}
+                      </span>
+                    </button>
+                  )}
                   {!translation.sourceText ? (
                     <button
                       type="button"
@@ -403,11 +483,12 @@ export function TranslatorWorkspace({
                     </button>
                   ) : ttsSupported ? (
                     <SpeakButton
-                      state={speakButtonState("source", speakingKey, voiceUnavailableKey)}
-                      idleTitle={w.speakSourceTitle}
+                      state={speakStateFor("source", translation.sourceText, languages.sourceLang)}
+                      idleTitle={withDestination(w.speakSourceTitle, textToSpeech)}
                       onClick={() =>
-                        speak("source", translation.sourceText, languages.sourceLang, locale)
+                        readAloud("source", translation.sourceText, languages.sourceLang)
                       }
+                      voiceMenu={voiceMenu}
                     />
                   ) : null}
                 </div>
@@ -569,16 +650,16 @@ export function TranslatorWorkspace({
                       </span>
                       {!translation.isStreaming && ttsSupported && (
                         <SpeakButton
-                          state={speakButtonState("target", speakingKey, voiceUnavailableKey)}
-                          idleTitle={w.speakTranslationTitle}
+                          state={speakStateFor(
+                            "target",
+                            translation.translatedText,
+                            languages.targetLang,
+                          )}
+                          idleTitle={withDestination(w.speakTranslationTitle, textToSpeech)}
                           onClick={() =>
-                            speak(
-                              "target",
-                              translation.translatedText,
-                              languages.targetLang,
-                              locale,
-                            )
+                            readAloud("target", translation.translatedText, languages.targetLang)
                           }
+                          voiceMenu={voiceMenu}
                         />
                       )}
                     </>
@@ -682,9 +763,15 @@ export function TranslatorWorkspace({
               isBackTranslating={backTranslation.isStreaming}
               backTranslateError={backTranslation.error}
               ttsSupported={ttsSupported}
-              speakState={speakButtonState("backTranslation", speakingKey, voiceUnavailableKey)}
+              speakTitle={withDestination(w.speakBackTranslationTitle, textToSpeech)}
+              voiceMenu={voiceMenu}
+              speakState={speakStateFor(
+                "backTranslation",
+                backTranslation.text,
+                backTranslation.lang,
+              )}
               onSpeak={() =>
-                speak("backTranslation", backTranslation.text, backTranslation.lang, locale)
+                readAloud("backTranslation", backTranslation.text, backTranslation.lang)
               }
               onChangeLang={backTranslation.onChangeLang}
               onRun={backTranslation.onRun}

@@ -1,6 +1,8 @@
 import type {
   ApiErrorCode,
   AppMeta,
+  AudioTranscribeRequest,
+  AudioTranscribeResult,
   ConsolidatePreferencesStreamEvent,
   ConsolidatePreferencesStreamRequest,
   ExtractPreferencesStreamEvent,
@@ -13,6 +15,8 @@ import type {
   ModelListResponse,
   QAStreamEvent,
   QAStreamRequest,
+  SpeechServices,
+  SpeechSynthesisRequest,
   StreamErrorEvent,
   TranslateStreamEvent,
   TranslateStreamRequest,
@@ -36,6 +40,44 @@ export function resolveApiBase(
 }
 
 const API_BASE = resolveApiBase();
+
+/** Build a WebSocket URL for an API path, deriving ws/wss from the page or API base. */
+export function resolveWebSocketUrl(
+  path: string,
+  options?: {
+    apiBase?: string;
+    locationHref?: string;
+    query?: Record<string, string | null | undefined>;
+  },
+): string {
+  const apiBase = (options?.apiBase ?? API_BASE).replace(/\/+$/, "");
+  const locationHref =
+    options?.locationHref ??
+    (typeof window !== "undefined" ? window.location.href : "http://localhost/");
+  const url = new URL(`${apiBase}${path}`, locationHref);
+  url.protocol = url.protocol === "https:" || url.protocol === "wss:" ? "wss:" : "ws:";
+  if (options?.query) {
+    for (const [key, value] of Object.entries(options.query)) {
+      if (value) url.searchParams.set(key, value);
+    }
+  }
+  return url.toString();
+}
+
+export function resolveAudioRealtimeUrl(
+  params: { sourceLang?: string },
+  options?: {
+    apiBase?: string;
+    locationHref?: string;
+  },
+): string {
+  return resolveWebSocketUrl("/audio/realtime", {
+    ...options,
+    query: {
+      source_lang: params.sourceLang ?? undefined,
+    },
+  });
+}
 
 /** Why the client itself could not finish a stream. */
 export type ClientErrorCode = "stream_timeout" | "stream_incomplete" | "stream_unreadable";
@@ -143,6 +185,114 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     return undefined as T;
   }
   return (await res.json()) as T;
+}
+
+async function requestBlob(path: string, body: unknown, signal?: AbortSignal): Promise<Blob> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "audio/*, application/json",
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.ok) {
+    throw await errorFromResponse(res);
+  }
+  return await res.blob();
+}
+
+export interface SpeechStreamFormat {
+  sampleRate: number;
+  channels: number;
+}
+
+export interface SpeechStreamHandlers {
+  onAudio: (chunk: Uint8Array, format: SpeechStreamFormat) => void;
+}
+
+async function requestSpeechStream(
+  payload: SpeechSynthesisRequest,
+  handlers: SpeechStreamHandlers,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/audio/speech`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "audio/pcm, application/json",
+    },
+    body: JSON.stringify({ ...payload, stream: true }),
+    signal,
+  });
+  if (!res.ok) {
+    throw await errorFromResponse(res);
+  }
+
+  const contentType = (res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
+  if (contentType !== "audio/pcm") {
+    throw new ApiError("Received an unexpected audio stream format.", {
+      status: res.status,
+      code: "unexpected_format",
+    });
+  }
+  const sampleRate = Number.parseInt(res.headers.get("x-audio-sample-rate") ?? "", 10);
+  const channels = Number.parseInt(res.headers.get("x-audio-channels") ?? "", 10);
+  if (
+    !Number.isFinite(sampleRate) ||
+    sampleRate <= 0 ||
+    !Number.isFinite(channels) ||
+    channels <= 0
+  ) {
+    throw new ApiError("Received an invalid audio stream format.", {
+      status: res.status,
+      code: "unexpected_format",
+    });
+  }
+  if (!res.body) {
+    throw new ApiError("Unable to read streaming response.", {
+      status: 500,
+      code: "stream_unreadable",
+    });
+  }
+
+  const format: SpeechStreamFormat = { sampleRate, channels };
+  const reader = res.body.getReader();
+  let released = false;
+  let completed = false;
+  const releaseReader = () => {
+    if (released) return;
+    released = true;
+    try {
+      reader.releaseLock();
+    } catch {
+      // Ignore release errors during cleanup
+    }
+  };
+  const onAbort = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) {
+        completed = true;
+        break;
+      }
+      if (signal?.aborted) break;
+      if (value && value.byteLength > 0) {
+        handlers.onAudio(value, format);
+      }
+    }
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    if (!completed) {
+      await reader.cancel().catch(() => {});
+    }
+    releaseReader();
+  }
 }
 
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 120_000;
@@ -291,6 +441,11 @@ export const api = {
     return requestJson<LLMProvider[]>("/providers");
   },
 
+  /** The speech services set up on the backend, independent of the providers. */
+  getSpeechServices(): Promise<SpeechServices> {
+    return requestJson<SpeechServices>("/speech");
+  },
+
   /** Lists a provider's models; `refresh` bypasses the server's 5-minute discovery cache. */
   getProviderModels(
     providerId: string,
@@ -332,6 +487,30 @@ export const api = {
       signal,
       idleTimeoutMs,
     );
+  },
+
+  transcribeAudio(
+    payload: AudioTranscribeRequest,
+    signal?: AbortSignal,
+  ): Promise<AudioTranscribeResult> {
+    return requestJson<AudioTranscribeResult>(
+      "/audio/transcribe",
+      signal
+        ? { method: "POST", body: JSON.stringify(payload), signal }
+        : { method: "POST", body: JSON.stringify(payload) },
+    );
+  },
+
+  synthesizeSpeech(payload: SpeechSynthesisRequest, signal?: AbortSignal): Promise<Blob> {
+    return requestBlob("/audio/speech", payload, signal);
+  },
+
+  streamSpeech(
+    payload: SpeechSynthesisRequest,
+    handlers: SpeechStreamHandlers,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    return requestSpeechStream(payload, handlers, signal);
   },
 
   streamQA(

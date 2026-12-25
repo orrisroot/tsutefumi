@@ -157,6 +157,13 @@ export const MAX_API_BODY_BYTES = 512 * 1024;
 /** Decoded size cap for an image submitted for transcription (the JSON body carries it base64-encoded). */
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_IMAGE_BODY_BYTES = 12 * 1024 * 1024;
+/** Decoded size cap for recorded audio submitted for speech-to-text (base64 JSON body). */
+export const MAX_AUDIO_BYTES = 16 * 1024 * 1024;
+export const MAX_AUDIO_BODY_BYTES = 24 * 1024 * 1024;
+/** Maximum characters accepted by the text-to-speech endpoint per request. */
+export const MAX_SPEECH_TEXT_CHARS = 4096;
+/** Longest microphone recording accepted by the browser voice-input UI. */
+export const MAX_RECORDING_SECONDS = 120;
 /** Modalities accepted in provider configuration (`input` / `output`). */
 export const MODEL_MODALITIES = ["text", "image", "audio"] as const;
 export const DEFAULT_INPUT_MODALITIES = ["text"] as const;

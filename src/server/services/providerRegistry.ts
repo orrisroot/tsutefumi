@@ -1,5 +1,5 @@
 /**
- * Backend-only registry for OpenAI-compatible LLM provider configurations.
+ * Backend-only registry for OpenAI-compatible LLM provider and speech service configurations.
  *
  * Sensitive connection details (base_url, api_key, extra_headers) and real
  * upstream model IDs live exclusively on the backend via `providers.json`
@@ -13,14 +13,24 @@ import type { ApiErrorCode, LLMProvider, ModelModality } from "../../shared/type
 import type { StructuredLogger } from "./logger.ts";
 import { generateOpaqueModelId, isOpaqueModelId, resolveModelIdSecret } from "./opaqueModelIds.ts";
 import {
+  emitConfigWarn,
   type ModelRequestSettings,
   type ProviderConfig,
   type ProviderModelVariant,
   parseProviderEntries,
 } from "./providerConfig.ts";
+import { NO_SPEECH, parseSpeechConfig, type SpeechConfig } from "./speechConfig.ts";
+
+/** Everything `providers.json` defines. */
+export interface BackendConfig {
+  readonly providers: readonly ProviderConfig[];
+  readonly speech: SpeechConfig;
+}
+
+const EMPTY_CONFIG: BackendConfig = { providers: [], speech: NO_SPEECH };
 
 export interface ProviderRegistryOptions {
-  /** Direct raw provider definitions (useful for programmatic config / tests). */
+  /** Parsed content of a providers file (useful for programmatic config / tests). */
   providers?: unknown;
   /** JSON string containing provider definitions (e.g. from LLM_PROVIDERS_JSON). */
   providersJson?: string;
@@ -133,11 +143,11 @@ interface FileCacheEntry {
   size: number;
   ino: number;
   secret: string;
-  providers: ProviderConfig[];
+  config: BackendConfig;
 }
 
 const fileCaches = new Map<string, FileCacheEntry>();
-const jsonCaches = new Map<string, ProviderConfig[]>();
+const jsonCaches = new Map<string, BackendConfig>();
 
 function setBoundedCache<K, V>(cache: Map<K, V>, key: K, value: V, maxEntries: number): void {
   if (!cache.has(key) && cache.size >= maxEntries) {
@@ -158,16 +168,38 @@ export function clearProviderCache(filePath?: string): void {
   jsonCaches.clear();
 }
 
+/**
+ * Parses the content of `providers.json`: a bare array of providers, or an object with
+ * `providers` and, for voice input and reading aloud, `speech`.
+ */
+export function parseBackendConfig(
+  raw: unknown,
+  options?: { modelIdSecret?: string; logger?: StructuredLogger },
+): BackendConfig {
+  if (Array.isArray(raw)) {
+    return { providers: parseProviderEntries(raw, options), speech: NO_SPEECH };
+  }
+  if (!raw || typeof raw !== "object" || !("providers" in raw)) {
+    emitConfigWarn(
+      options?.logger,
+      'LLM provider config must be a JSON array, or an object with a "providers" array.',
+    );
+    return EMPTY_CONFIG;
+  }
+  return {
+    providers: parseProviderEntries(raw.providers, options),
+    speech: parseSpeechConfig("speech" in raw ? raw.speech : undefined, options?.logger),
+  };
+}
+
 function loadFromJsonString(
   envJson: string,
   secret: string,
   logger?: StructuredLogger,
-): ProviderConfig[] {
+): BackendConfig {
   const cacheKey = `${secret}\0${envJson}`;
   const cached = jsonCaches.get(cacheKey);
-  if (cached) {
-    return [...cached];
-  }
+  if (cached) return cached;
 
   let parsedRaw: unknown;
   try {
@@ -175,24 +207,22 @@ function loadFromJsonString(
   } catch {
     // Never log raw JSON.parse error details because LLM_PROVIDERS_JSON may contain API keys.
     emitConfigError(logger, "Failed to parse LLM_PROVIDERS_JSON: invalid JSON syntax.");
-    return [];
+    return EMPTY_CONFIG;
   }
 
-  const providers = parseProviderEntries(parsedRaw, { modelIdSecret: secret, logger });
-  setBoundedCache(jsonCaches, cacheKey, providers, MAX_JSON_CACHE_ENTRIES);
-  return [...providers];
+  const config = parseBackendConfig(parsedRaw, { modelIdSecret: secret, logger });
+  setBoundedCache(jsonCaches, cacheKey, config, MAX_JSON_CACHE_ENTRIES);
+  return config;
 }
 
 /**
- * The configured providers: `providers` (tests), else LLM_PROVIDERS_JSON, else the providers
+ * The backend configuration: `providers` (tests), else LLM_PROVIDERS_JSON, else the providers
  * file, which is re-read only when its mtime, size or inode changes. Never blocks the event loop.
  */
-export async function loadProvidersAsync(
-  options: ProviderRegistryOptions,
-): Promise<ProviderConfig[]> {
+async function loadBackendConfig(options: ProviderRegistryOptions): Promise<BackendConfig> {
   const secret = resolveModelIdSecret(options.modelIdSecret);
   if (options.providers !== undefined) {
-    return parseProviderEntries(options.providers, {
+    return parseBackendConfig(options.providers, {
       modelIdSecret: secret,
       logger: options.logger,
     });
@@ -205,7 +235,7 @@ export async function loadProvidersAsync(
 
   const filePath = (options.providersFile ?? "").trim();
   if (!filePath) {
-    return [];
+    return EMPTY_CONFIG;
   }
 
   let mtimeMs: number;
@@ -218,7 +248,7 @@ export async function loadProvidersAsync(
     ino = info.ino;
   } catch {
     fileCaches.delete(filePath);
-    return [];
+    return EMPTY_CONFIG;
   }
 
   const cached = fileCaches.get(filePath);
@@ -229,7 +259,7 @@ export async function loadProvidersAsync(
     cached.ino === ino &&
     cached.secret === secret
   ) {
-    return [...cached.providers];
+    return cached.config;
   }
 
   let raw: unknown;
@@ -238,19 +268,31 @@ export async function loadProvidersAsync(
   } catch {
     emitConfigError(options.logger, `Failed to read or parse LLM providers file (${filePath}).`);
     if (cached && cached.secret === secret) {
-      return [...cached.providers];
+      return cached.config;
     }
-    return [];
+    return EMPTY_CONFIG;
   }
 
-  const parsed = parseProviderEntries(raw, { modelIdSecret: secret, logger: options.logger });
+  const config = parseBackendConfig(raw, { modelIdSecret: secret, logger: options.logger });
   setBoundedCache(
     fileCaches,
     filePath,
-    { mtimeMs, size, ino, secret, providers: parsed },
+    { mtimeMs, size, ino, secret, config },
     MAX_FILE_CACHE_ENTRIES,
   );
-  return [...parsed];
+  return config;
+}
+
+export async function loadProvidersAsync(
+  options: ProviderRegistryOptions,
+): Promise<ProviderConfig[]> {
+  return [...(await loadBackendConfig(options)).providers];
+}
+
+export async function loadSpeechConfigAsync(
+  options: ProviderRegistryOptions,
+): Promise<SpeechConfig> {
+  return (await loadBackendConfig(options)).speech;
 }
 
 function selectProviderFromList(

@@ -28,17 +28,30 @@ export function isSpeechSynthesisSupported(): boolean {
 }
 
 /**
- * Resolve a TsuteFumi language code (including "auto") to a BCP 47 tag for Web Speech API.
+ * Resolve a TsuteFumi language code (including "auto") to a canonical language
+ * code (ja, en, zh-Hans, zh-Hant, ko, fr, de, es).
  */
-export function resolveSpeechLang(langCode: string, text: string, fallbackLocale = "en"): string {
+export function resolveSpeechLanguageCode(
+  langCode: string,
+  text: string,
+  fallbackLocale = "en",
+): string {
   if (langCode && langCode !== "auto" && langCode in SPEECH_LANG_MAP) {
-    return SPEECH_LANG_MAP[langCode];
+    return langCode;
   }
   const detected = inferLanguageCodeFromText(text);
   if (detected && detected in SPEECH_LANG_MAP) {
-    return SPEECH_LANG_MAP[detected];
+    return detected;
   }
-  return SPEECH_LANG_MAP[fallbackLocale] ?? "en-US";
+  return fallbackLocale in SPEECH_LANG_MAP ? fallbackLocale : "en";
+}
+
+/**
+ * Resolve a TsuteFumi language code (including "auto") to a BCP 47 tag for Web Speech API.
+ */
+export function resolveSpeechLang(langCode: string, text: string, fallbackLocale = "en"): string {
+  const code = resolveSpeechLanguageCode(langCode, text, fallbackLocale);
+  return SPEECH_LANG_MAP[code] ?? "en-US";
 }
 
 /**
@@ -46,7 +59,7 @@ export function resolveSpeechLang(langCode: string, text: string, fallbackLocale
  *
  * Remote voices (`localService: false`, e.g. Chrome's "Google US English") send the
  * spoken text to an online speech service, so they are never chosen: TsuteFumi
- * only sends text to the LLM provider the user picked. Returns null when no
+ * only sends text to providers configured on its backend. Returns null when no
  * on-device voice fits; callers must then not speak, because the browser's
  * default voice for the language may itself be remote.
  */
@@ -71,13 +84,44 @@ export function pickBestVoice<T extends SpeechVoiceLike>(
 }
 
 /**
+ * The end of a sentence with the quotes and brackets that close it. Latin marks inside a number or
+ * an address ("3.14", "example.com/?q=1") do not end one.
+ */
+const SENTENCE_END = /(?:[。！？]|[.!?](?![.!?A-Za-z0-9]))[.!?。！？]*["'”’」』)）]*/g;
+const HAS_WORDS = /[\p{L}\p{N}]/u;
+
+/** Splits a paragraph after each sentence. Joined together, the parts are the paragraph. */
+function splitSentences(paragraph: string): string[] {
+  const sentences: string[] = [];
+  let start = 0;
+  for (const match of paragraph.matchAll(SENTENCE_END)) {
+    const end = match.index + match[0].length;
+    // Punctuation alone, such as a leading "...", stays with the sentence after it
+    if (!HAS_WORDS.test(paragraph.slice(start, end))) continue;
+    sentences.push(paragraph.slice(start, end));
+    start = end;
+  }
+  if (start < paragraph.length) sentences.push(paragraph.slice(start));
+  return sentences;
+}
+
+/** Whether a line may break after the character at `index`. */
+function canBreakAfter(text: string, index: number): boolean {
+  const ch = text[index];
+  // Not inside "1,234"
+  if (ch === ",") return !/[0-9]/.test(text[index + 1] ?? "");
+  return /[\s、，;；]/.test(ch);
+}
+
+/**
  * Split long text into natural sentence/paragraph chunks so browsers with
  * utterance length limits (e.g. Chromium ~15s timeout) speak reliably.
  */
 export function splitTextForSpeech(text: string, maxChunkLength = 240): string[] {
+  const limit = Math.max(1, Math.floor(maxChunkLength));
   const normalized = text.replace(/\r\n/g, "\n").trim();
   if (!normalized) return [];
-  if (normalized.length <= maxChunkLength) return [normalized];
+  if (normalized.length <= limit) return [normalized];
 
   const chunks: string[] = [];
   const paragraphs = normalized
@@ -87,19 +131,19 @@ export function splitTextForSpeech(text: string, maxChunkLength = 240): string[]
 
   const pushWrapped = (segment: string) => {
     let rest = segment.trim();
-    while (rest.length > maxChunkLength) {
-      // Prefer breaking on whitespace or CJK punctuation before maxChunkLength
-      const slice = rest.slice(0, maxChunkLength);
+    while (rest.length > limit) {
+      // Prefer breaking on whitespace or a comma before maxChunkLength
       let breakIdx = -1;
-      for (let i = slice.length - 1; i >= Math.floor(maxChunkLength * 0.4); i--) {
-        const ch = slice[i];
-        if (ch === " " || ch === "、" || ch === "，" || ch === "," || ch === ";" || ch === "；") {
+      for (let i = limit - 1; i >= Math.floor(limit * 0.4); i--) {
+        if (canBreakAfter(rest, i)) {
           breakIdx = i + 1;
           break;
         }
       }
       if (breakIdx === -1) {
-        breakIdx = maxChunkLength;
+        // Never between the two halves of an emoji or a rare kanji
+        const splitsPair = limit > 1 && (rest.codePointAt(limit - 1) ?? 0) > 0xffff;
+        breakIdx = splitsPair ? limit - 1 : limit;
       }
       chunks.push(rest.slice(0, breakIdx).trim());
       rest = rest.slice(breakIdx).trim();
@@ -109,19 +153,35 @@ export function splitTextForSpeech(text: string, maxChunkLength = 240): string[]
     }
   };
 
+  // Coalesce short paragraphs (e.g. lines in a list) into one chunk up to the limit
+  // instead of turning every line break into a separate synthesis request.
+  let pending = "";
+  const flushPending = () => {
+    const trimmed = pending.trim();
+    if (trimmed) chunks.push(trimmed);
+    pending = "";
+  };
+
   for (const para of paragraphs) {
-    if (para.length <= maxChunkLength) {
-      chunks.push(para);
+    if (para.length <= limit) {
+      const candidate = pending ? `${pending}\n${para}` : para;
+      if (candidate.length <= limit) {
+        pending = candidate;
+      } else {
+        flushPending();
+        pending = para;
+      }
       continue;
     }
 
-    // Split by sentence terminators while keeping punctuation attached
-    const sentences = para.match(/[^.!?。！？]+[.!?。！？]*["'」』)]*/g) ?? [para];
+    flushPending();
     let current = "";
-    for (const rawSentence of sentences) {
+    for (const rawSentence of splitSentences(para)) {
       const sentence = rawSentence.trim();
       if (!sentence) continue;
-      if (sentence.length > maxChunkLength) {
+      // Keep the text's own spacing: "One. Two" needs its space, "3.14" and "です。次" have none.
+      const joiner = current && /^\s/.test(rawSentence) ? " " : "";
+      if (sentence.length > limit) {
         if (current) {
           chunks.push(current);
           current = "";
@@ -129,8 +189,7 @@ export function splitTextForSpeech(text: string, maxChunkLength = 240): string[]
         pushWrapped(sentence);
         continue;
       }
-      const joiner = current ? (/[A-Za-z0-9]$/.test(current) ? " " : "") : "";
-      if (current.length + joiner.length + sentence.length <= maxChunkLength) {
+      if (current.length + joiner.length + sentence.length <= limit) {
         current = `${current}${joiner}${sentence}`;
       } else {
         if (current) chunks.push(current);
@@ -141,6 +200,7 @@ export function splitTextForSpeech(text: string, maxChunkLength = 240): string[]
       chunks.push(current);
     }
   }
+  flushPending();
 
   return chunks;
 }

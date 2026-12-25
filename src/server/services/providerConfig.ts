@@ -76,7 +76,7 @@ export interface ParseProviderEntriesOptions {
   logger?: StructuredLogger;
 }
 
-function emitConfigWarn(logger: StructuredLogger | undefined, message: string): void {
+export function emitConfigWarn(logger: StructuredLogger | undefined, message: string): void {
   if (logger) {
     logger.warn("providers.config_warning", { detail: message });
   } else {
@@ -84,7 +84,7 @@ function emitConfigWarn(logger: StructuredLogger | undefined, message: string): 
   }
 }
 
-function hasControlChars(value: string): boolean {
+export function hasControlChars(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);
     if (code <= 0x1f || code === 0x7f) {
@@ -94,7 +94,7 @@ function hasControlChars(value: string): boolean {
   return false;
 }
 
-function sanitizeDisplayName(raw: unknown): string {
+export function sanitizeDisplayName(raw: unknown): string {
   if (typeof raw !== "string") return "";
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > MAX_MODEL_NAME_CHARS || hasControlChars(trimmed)) {
@@ -116,9 +116,9 @@ function canonicalizeJsonValue(value: unknown): string {
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalizeJsonValue(v)}`).join(",")}}`;
 }
 
-function normalizeBaseUrl(url: string): string {
+export function normalizeBaseUrl(url: string): string {
   let cleaned = url.trim().replace(/\/+$/, "");
-  for (const suffix of ["/chat/completions", "/models"]) {
+  for (const suffix of ["/chat/completions", "/models", "/audio/transcriptions", "/audio/speech"]) {
     if (cleaned.endsWith(suffix)) {
       cleaned = cleaned.slice(0, -suffix.length).replace(/\/+$/, "");
     }
@@ -199,7 +199,7 @@ function parseExtraBody(rawExtraBody: unknown): Record<string, unknown> | undefi
  * string `"false"`, which is truthy in JavaScript) falls back to `fallback`
  * and emits a configuration warning so a typo cannot silently flip behaviour.
  */
-function parseBooleanFlag(
+export function parseBooleanFlag(
   record: Record<string, unknown>,
   key: string,
   fallback: boolean,
@@ -534,7 +534,31 @@ const FORBIDDEN_EXTRA_HEADERS = new Set([
   "accept-encoding",
 ]);
 
-function parseHeaders(raw: unknown): Record<string, string> {
+/** An integer setting within bounds; the fallback when it is missing or not a number. */
+function parseBoundedInt(raw: unknown, fallback: number, min: number, max: number): number {
+  if (raw === undefined || raw === null || raw === "") return fallback;
+  const parsed = Number.parseInt(String(raw), 10);
+  return Number.isFinite(parsed) ? Math.max(min, Math.min(max, parsed)) : fallback;
+}
+
+export function parseTimeoutSeconds(raw: unknown): number {
+  return parseBoundedInt(raw, 120, 5, 600);
+}
+
+export function parseCooldownSeconds(raw: unknown): number {
+  return parseBoundedInt(raw, 60, 0, DEFAULT_MAX_COOLDOWN_SECONDS);
+}
+
+/** Speech settings that belonged to providers before they moved to the top-level `speech`. */
+const MOVED_SPEECH_FIELDS = [
+  "stt_model",
+  "tts_model",
+  "tts_voice",
+  "tts_language_format",
+  "tts_streaming",
+];
+
+export function parseHeaders(raw: unknown): Record<string, string> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return {};
   }
@@ -659,34 +683,13 @@ export function parseProviderEntries(
       }
     }
 
-    let timeoutSeconds = 120;
-    if (
-      entry.timeout_seconds !== undefined &&
-      entry.timeout_seconds !== null &&
-      entry.timeout_seconds !== ""
-    ) {
-      const parsedTimeout = Number.parseInt(String(entry.timeout_seconds), 10);
-      if (Number.isFinite(parsedTimeout)) {
-        timeoutSeconds = parsedTimeout;
-      }
+    const movedFields = MOVED_SPEECH_FIELDS.filter((field) => field in entry);
+    if (movedFields.length > 0) {
+      emitConfigWarn(
+        logger,
+        `Provider ${JSON.stringify(id)}: ignoring ${movedFields.map((field) => `"${field}"`).join(", ")}; speech is configured in the top-level "speech" object (see docs/providers.md).`,
+      );
     }
-    timeoutSeconds = Math.max(5, Math.min(600, timeoutSeconds));
-
-    let rateLimitCooldownSeconds = 60;
-    if (
-      entry.rate_limit_cooldown_seconds !== undefined &&
-      entry.rate_limit_cooldown_seconds !== null &&
-      entry.rate_limit_cooldown_seconds !== ""
-    ) {
-      const parsedCooldown = Number.parseInt(String(entry.rate_limit_cooldown_seconds), 10);
-      if (Number.isFinite(parsedCooldown)) {
-        rateLimitCooldownSeconds = parsedCooldown;
-      }
-    }
-    rateLimitCooldownSeconds = Math.max(
-      0,
-      Math.min(DEFAULT_MAX_COOLDOWN_SECONDS, rateLimitCooldownSeconds),
-    );
 
     seenIds.add(id);
     providers.push({
@@ -717,8 +720,8 @@ export function parseProviderEntries(
       temperature,
       maxTokens,
       qaMaxTokens,
-      timeoutSeconds,
-      rateLimitCooldownSeconds,
+      timeoutSeconds: parseTimeoutSeconds(entry.timeout_seconds),
+      rateLimitCooldownSeconds: parseCooldownSeconds(entry.rate_limit_cooldown_seconds),
       extraHeaders: parseHeaders(entry.extra_headers),
       isDefault: parseBooleanFlag(
         entry,

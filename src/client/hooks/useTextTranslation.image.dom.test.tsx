@@ -199,7 +199,7 @@ describe("useTextTranslation image transcription", () => {
   it("restores the previous source text without an error banner when aborted", async () => {
     const stream = heldStream();
     vi.mocked(api.streamImageTranscribe).mockImplementation(stream.request);
-    const { hook, sourceTextChanges } = renderTranslation("original");
+    const { hook, dispatch, sourceTextChanges } = renderTranslation("original");
 
     let pending!: Promise<void>;
     act(() => {
@@ -208,12 +208,67 @@ describe("useTextTranslation image transcription", () => {
       );
     });
     await vi.waitFor(() => expect(stream.request).toHaveBeenCalled());
+
+    // New, clear and opening a history record call this, then put their own text in place
+    act(() => hook.result.current.abortTranslation());
+    expect(stream.request.mock.calls[0]?.[2]?.aborted).toBe(true);
+    expect(sourceTextChanges().at(-1)).toBe("original");
+    expect(hook.result.current.isTranscribingImage).toBe(false);
+    expect(hook.result.current.imagePreviewUrl).toBeNull();
+
+    // So nothing may be written once the aborted request has wound down
+    const written = dispatch.mock.calls.length;
     await act(async () => {
-      hook.unmount();
+      stream.complete("too late");
       await pending;
     });
+    expect(dispatch.mock.calls).toHaveLength(written);
+    expect(hook.result.current.translateError).toBeNull();
+  });
 
-    expect(sourceTextChanges().at(-1)).toBe("original");
+  it("is busy from the start, so a second image cannot begin while the first is resized", async () => {
+    const stream = heldStream();
+    vi.mocked(api.streamImageTranscribe).mockImplementation(stream.request);
+    let finishResize: (value: unknown) => void = () => {};
+    resizeImageToDataUrl.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishResize = resolve;
+        }),
+    );
+    const { hook } = renderTranslation("");
+    const image = new File(["x"], "shot.png", { type: "image/png" });
+
+    act(() => {
+      void hook.result.current.transcribeImage(image);
+      void hook.result.current.transcribeImage(image);
+    });
+    expect(hook.result.current.isTranscribingImage).toBe(true);
+    expect(resizeImageToDataUrl).toHaveBeenCalledTimes(1);
+
+    // Cleared before the resized image is ready: it must not be sent
+    act(() => hook.result.current.abortTranslation());
+    await act(async () => finishResize({ dataUrl: "data:,", previewUrl: "blob:late" }));
+    expect(stream.request).not.toHaveBeenCalled();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:late");
+    expect(hook.result.current.isTranscribingImage).toBe(false);
+  });
+
+  it("can start again after an image that could not be read", async () => {
+    resizeImageToDataUrl.mockRejectedValueOnce(new Error("broken"));
+    const { hook, sourceTextChanges } = renderTranslation("keep me");
+    const image = new File(["x"], "shot.png", { type: "image/png" });
+    await act(async () => hook.result.current.transcribeImage(image));
+    expect(hook.result.current.translateError).toBeTruthy();
+    expect(hook.result.current.isTranscribingImage).toBe(false);
+    expect(sourceTextChanges()).toHaveLength(0);
+
+    const stream = heldStream();
+    vi.mocked(api.streamImageTranscribe).mockImplementation(stream.request);
+    act(() => {
+      void hook.result.current.transcribeImage(image);
+    });
+    await vi.waitFor(() => expect(stream.request).toHaveBeenCalled());
     expect(hook.result.current.translateError).toBeNull();
   });
 });

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useI18n } from "../i18n";
 import type { LanguageOption } from "../types";
 import { Dropdown } from "./Dropdown";
-import { SpeakButton, type SpeakButtonState } from "./SpeakButton";
+import { SpeakButton, type SpeakButtonState, type VoiceMenu } from "./SpeakButton";
 import { ThinkingDisclosure } from "./ThinkingDisclosure";
 import { buttonClass, iconButtonClass } from "./ui/styles";
 
@@ -17,6 +17,8 @@ export interface BackTranslationPanelProps {
   backTranslateError: string | null;
   ttsSupported: boolean;
   speakState: SpeakButtonState;
+  speakTitle: string;
+  voiceMenu?: VoiceMenu;
   onSpeak: () => void;
   onChangeLang: (lang: string) => void;
   onRun: () => void;
@@ -34,6 +36,8 @@ export function BackTranslationPanel({
   backTranslateError,
   ttsSupported,
   speakState,
+  speakTitle,
+  voiceMenu,
   onSpeak,
   onChangeLang,
   onRun,
@@ -86,8 +90,9 @@ export function BackTranslationPanel({
           {!isBackTranslating && ttsSupported && backTranslatedText && (
             <SpeakButton
               state={speakState}
-              idleTitle={w.speakBackTranslationTitle}
+              idleTitle={speakTitle}
               onClick={onSpeak}
+              voiceMenu={voiceMenu}
             />
           )}
         </div>

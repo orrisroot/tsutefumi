@@ -6,7 +6,7 @@
   </picture>
 </div>
 
-**TsuteFumi** is a web-based contextual translation workspace powered by **backend-managed LLM providers**. It offers bidirectional streaming translation, structured document translation (`.md`, `.txt`, `.docx`, `.pdf`, `.srt`, `.vtt`, `.pptx`, `.xlsx`, `.html`, `.po`, `.xliff`), auxiliary back-translation, tone and style customization, personalization with preference rules, glossaries, and profiles, Markdown saving and AI formatting, scoped follow-up Q&A with inline selection actions, browser text-to-speech, reasoning output separation, UI internationalization, Private Mode, and translation history saved in the browser with export support.
+**TsuteFumi** is a web-based contextual translation workspace powered by **backend-managed LLM providers**. It offers bidirectional streaming translation, structured document translation (`.md`, `.txt`, `.docx`, `.pdf`, `.srt`, `.vtt`, `.pptx`, `.xlsx`, `.html`, `.po`, `.xliff`), auxiliary back-translation, tone and style customization, personalization with preference rules, glossaries, and profiles, Markdown saving and AI formatting, scoped follow-up Q&A with inline selection actions, microphone speech-to-text and text-to-speech, reasoning output separation, UI internationalization, Private Mode, and translation history saved in the browser with export support.
 
 A single **Node.js 26 + Hono** server process serves the compiled frontend SPA at `/` and the backend API at `/api/*` on the same hostname and port. Production builds bundle both the frontend (`dist/client/`) and backend (`dist/server/index.mjs`), so deployments need only `dist/` and `providers.json`.
 
@@ -46,8 +46,9 @@ _Main workspace (shown in Japanese UI) featuring two-pane contextual translation
   - Sends only the matching rules (up to 20) and the glossary terms found in the source text (up to 50) with translation, document, and Q&A requests, inside nonced prompt sections.
   - Extracts preference and glossary candidates from a Q&A thread for review (`POST /api/preferences/extract/stream`), optionally offers extraction through an opt-in auto-suggest banner, and proposes AI merges of overlapping rules that are applied only after review (`POST /api/preferences/consolidate/stream`).
   - Exports and imports settings as JSON and glossaries as CSV/TSV (with spreadsheet formula neutralization on export).
-- **Browser Text-to-Speech (TTS)**
-  - Reads source text, translated output, and back-translations aloud via the browser Web Speech API (`speechSynthesis`) with BCP 47 language resolution, on-device voices only (online voices would receive the text), and sentence-boundary chunking.
+- **Speech-to-Text & Text-to-Speech (STT/TTS)**
+  - Live microphone input streams 16 kHz mono PCM16 audio from the browser over `GET /api/audio/realtime` (WebSocket) while speaking. The server detects speech/silence boundaries, requests partial transcripts for the active utterance, finalizes each utterance in order through the configured speech-to-text service (`/audio/transcriptions` with the selected source language), and updates the source pane as text arrives. Browsers without Web Audio/WebSocket support fall back to the recorded-clip `POST /api/audio/transcribe` endpoint (capped at 120 seconds and 16 MB).
+  - Reads source text, translated output, and back-translations aloud in a voice each user chooses, through the configured text-to-speech service via `POST /api/audio/speech` (OpenAI-compatible `/audio/speech`), split at sentences into parts of up to 300 characters, each requested while the one before it plays and, with `streaming`, played as it arrives; falling back to the browser Web Speech API (`speechSynthesis`) with BCP 47 language resolution, on-device voices only (online voices would receive the text), and sentence-boundary chunking when no backend TTS is configured.
 - **Reasoning Model Support**
   - Separates `reasoning_content` / `reasoning` deltas and `<think>...</think>` / `<thought>...</thought>` blocks (including templates emitting only a closing tag) into a collapsible disclosure panel.
   - Supports per-model and per-variant `reasoning_effort` and provider-specific `extra_body` fields in `providers.json`.
@@ -181,11 +182,12 @@ Configuration notes:
   ]
   ```
 - Set `"is_default": true` on a provider, model, or variant to choose the default. When omitted, the first enabled provider and the first configured (or discovered) model are used.
+- Voice input and read-aloud use their own services, independent of the LLM provider a user selects: set `speech.stt` and `speech.tts` next to `providers` (each with `name`, `base_url`, `api_key`, and `model`). Users choose the voice from `speech.tts.voices`. Without `speech.tts`, text is read by on-device browser voices. See [Speech services](./docs/providers.md#speech-services).
 - Upstream model IDs are exposed to clients as server-generated opaque IDs (`m_...`); models without a display `name` show their opaque ID.
 - `temperature` is clamped to `0.0`–`2.0` (default `0.3`); `timeout_seconds` is clamped to `5`–`600` (default `120`).
 - Set `"enabled": false` to exclude a provider entry.
 
-See [docs/providers.md](./docs/providers.md) for the full field reference, validation rules, request-setting precedence, and annotated examples. Override the config file path via `LLM_PROVIDERS_FILE` or pass a JSON array via `LLM_PROVIDERS_JSON`.
+See [docs/providers.md](./docs/providers.md) for the full field reference, validation rules, request-setting precedence, and annotated examples. Override the config file path via `LLM_PROVIDERS_FILE` or pass the same JSON via `LLM_PROVIDERS_JSON`.
 
 ## Environment Variables
 
@@ -198,7 +200,7 @@ Copy `.env.example` to `.env` if needed. The server loads `.env` at startup when
 | `BASE_PATH`                     | _(empty)_                  | Optional URL subpath prefix (e.g. `/translate`) when a reverse proxy preserves the prefix                          |
 | `ALLOWED_HOSTS`                 | _(loopback names)_         | Comma-separated allowed `Host` headers for DNS rebinding defense (`*` disables; loopback `/api/health` is exempt)  |
 | `LLM_PROVIDERS_FILE`            | `./providers.json`         | Path to the JSON provider configuration file (hot-reloaded on change)                                              |
-| `LLM_PROVIDERS_JSON`            | _(empty)_                  | Inline JSON array taking precedence over `LLM_PROVIDERS_FILE` (cached; prefer mounted files or secrets in prod)    |
+| `LLM_PROVIDERS_JSON`            | _(empty)_                  | Inline JSON taking precedence over `LLM_PROVIDERS_FILE` (cached; prefer mounted files or secrets in prod)          |
 | `MODEL_ID_SECRET`               | _(random per process)_     | Optional HMAC secret for stable opaque model IDs (`m_...`) across server restarts and multiple replicas            |
 | `STATIC_DIR`                    | `./dist/client`            | Path to the compiled frontend static assets directory                                                              |
 | `CORS_ALLOWED_ORIGINS`          | _(empty)_                  | Comma-separated allowed origins for `/api/*` when serving the frontend from a different origin                     |
@@ -210,8 +212,8 @@ Copy `.env.example` to `.env` if needed. The server loads `.env` at startup when
 | `TRUSTED_AUTH_REQUIRED`         | _(auto)_                   | `401` for `/api/*` without the identity header; `true` when `TRUSTED_AUTH_USER_HEADER` is set                      |
 | `RATE_LIMIT_WINDOW_SECONDS`     | `60`                       | Sliding window duration in seconds for API rate limiting (IPv6 clients are bucketed by `/64` prefix)               |
 | `RATE_LIMIT_MAX_REQUESTS`       | `60`                       | Maximum rate-limited `/api/*` requests per client key per window (`0` disables)                                    |
-| `MAX_CONCURRENT_STREAMS`        | `10`                       | Maximum active SSE streams across all clients (`0` disables)                                                       |
-| `MAX_CONCURRENT_STREAMS_PER_IP` | `3`                        | Maximum active SSE streams per client key (`0` disables)                                                           |
+| `MAX_CONCURRENT_STREAMS`        | `10`                       | Maximum active SSE streams across all clients; speech requests get the same limit separately (`0` disables)        |
+| `MAX_CONCURRENT_STREAMS_PER_IP` | `3`                        | Maximum active SSE streams per client key; speech requests get the same limit separately (`0` disables)            |
 | `LOG_LEVEL`                     | `info`                     | Structured log verbosity (`debug`, `info`, `warn`, `error`, `silent`)                                              |
 | `LOG_FORMAT`                    | `json`                     | Structured log output format (`json` NDJSON or human-readable `pretty`)                                            |
 | `METRICS_ENABLED`               | `false`                    | Set `true` to enable `GET /api/metrics` (JSON and Prometheus); requires `METRICS_AUTH_TOKEN`                       |
@@ -220,20 +222,24 @@ Copy `.env.example` to `.env` if needed. The server loads `.env` at startup when
 
 ## API Overview
 
-All API endpoints are mounted under `/api` (or `<BASE_PATH>/api`). Unmatched paths return JSON `404`, unsupported HTTP methods return JSON `405` with an `Allow` header, and error responses carry an English `detail` plus an optional machine-readable `code`. `POST` endpoints enforce `Content-Type: application/json`, same-origin / `Sec-Fetch-Site` verification (unless CORS is configured), a `512 KB` request body limit, per-client rate limiting, and concurrent stream caps; `GET /api/providers/:providerId/models` also enforces same-origin verification and rate limiting.
+All API endpoints are mounted under `/api` (or `<BASE_PATH>/api`). Unmatched paths return JSON `404`, unsupported HTTP methods return JSON `405` with an `Allow` header, and error responses carry an English `detail` plus an optional machine-readable `code`. `POST` endpoints enforce `Content-Type: application/json`, same-origin / `Sec-Fetch-Site` verification (unless CORS is configured), a `512 KB` request body limit (`24 MB` for audio transcription), per-client rate limiting, and concurrent stream caps (speech endpoints, including the live transcription WebSocket, have a separate allowance of the same size); `GET /api/providers/:providerId/models` also enforces same-origin verification and rate limiting.
 
-| Method & Path                              | Description                                                                                                                                   |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/health`                          | Health check (`{"status": "ok"}`, or `503` `{"status": "shutting_down"}` during shutdown draining)                                            |
-| `GET /api/metrics`                         | In-memory telemetry in JSON or Prometheus (`?format=prometheus`) format when `METRICS_ENABLED=true` and `METRICS_AUTH_TOKEN` is set           |
-| `GET /api/meta`                            | Supported languages, tone presets, and default English Q&A suggestions                                                                        |
-| `GET /api/providers`                       | Public provider metadata (display names and opaque model IDs)                                                                                 |
-| `GET /api/providers/:providerId/models`    | Configured and/or upstream-discovered models for a provider (discovery cached 5 min; `?refresh=1` refetches)                                  |
-| `POST /api/translate/stream`               | Server-Sent Events (`text/event-stream`) streaming translation endpoint                                                                       |
-| `POST /api/qa/stream`                      | Server-Sent Events (`text/event-stream`) scoped follow-up Q&A endpoint (accepts optional `ui_lang`)                                           |
-| `POST /api/format/stream`                  | Server-Sent Events (`text/event-stream`) AI Markdown formatting endpoint (`document`, `summary_bullets`, `bilingual`, `notes`, `ui_lang`)     |
-| `POST /api/preferences/extract/stream`     | Server-Sent Events (`text/event-stream`) extraction of preference-rule and glossary candidates from a Q&A thread (accepts optional `ui_lang`) |
-| `POST /api/preferences/consolidate/stream` | Server-Sent Events (`text/event-stream`) AI consolidation proposals for overlapping preference rules (accepts optional `ui_lang`)             |
+| Method & Path                              | Description                                                                                                                                                                                                                            |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/health`                          | Health check (`{"status": "ok"}`, or `503` `{"status": "shutting_down"}` during shutdown draining)                                                                                                                                     |
+| `GET /api/metrics`                         | In-memory telemetry in JSON or Prometheus (`?format=prometheus`) format when `METRICS_ENABLED=true` and `METRICS_AUTH_TOKEN` is set                                                                                                    |
+| `GET /api/meta`                            | Supported languages, tone presets, and default English Q&A suggestions                                                                                                                                                                 |
+| `GET /api/providers`                       | Public provider metadata (display names and opaque model IDs)                                                                                                                                                                          |
+| `GET /api/speech`                          | Names of the speech-to-text and text-to-speech services and the voices to choose from (`null` when not configured)                                                                                                                     |
+| `GET /api/providers/:providerId/models`    | Configured and/or upstream-discovered models for a provider (discovery cached 5 min; `?refresh=1` refetches)                                                                                                                           |
+| `POST /api/translate/stream`               | Server-Sent Events (`text/event-stream`) streaming translation endpoint                                                                                                                                                                |
+| `GET /api/audio/realtime`                  | WebSocket live transcription session (`source_lang`); streams PCM16 audio and returns `ready` / `partial` / `final` / `error` / `heartbeat` / `done` JSON events; closes after 30 seconds without audio and finalizes after 30 minutes |
+| `POST /api/audio/transcribe`               | Transcribe a recorded audio clip (`audio_data_url`, optional `source_lang`) with the speech-to-text service                                                                                                                            |
+| `POST /api/audio/speech`                   | Synthesize speech for `text` with the text-to-speech service (optional `language`, `voice`, and `stream`)                                                                                                                              |
+| `POST /api/qa/stream`                      | Server-Sent Events (`text/event-stream`) scoped follow-up Q&A endpoint (accepts optional `ui_lang`)                                                                                                                                    |
+| `POST /api/format/stream`                  | Server-Sent Events (`text/event-stream`) AI Markdown formatting endpoint (`document`, `summary_bullets`, `bilingual`, `notes`, `ui_lang`)                                                                                              |
+| `POST /api/preferences/extract/stream`     | Server-Sent Events (`text/event-stream`) extraction of preference-rule and glossary candidates from a Q&A thread (accepts optional `ui_lang`)                                                                                          |
+| `POST /api/preferences/consolidate/stream` | Server-Sent Events (`text/event-stream`) AI consolidation proposals for overlapping preference rules (accepts optional `ui_lang`)                                                                                                      |
 
 ## Local Development
 

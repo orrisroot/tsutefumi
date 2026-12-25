@@ -29,15 +29,18 @@ export interface CooldownBlock {
   readonly reason: string;
 }
 
+/** What a cooldown needs to know about an LLM provider or a speech service. */
+export type CooldownTarget = Pick<ProviderConfig, "id" | "baseUrl" | "rateLimitCooldownSeconds">;
+
 export interface CooldownStore {
-  check(provider: ProviderConfig, scope?: string): MaybePromise<CooldownBlock | null>;
+  check(provider: CooldownTarget, scope?: string): MaybePromise<CooldownBlock | null>;
   record(
-    provider: ProviderConfig,
+    provider: CooldownTarget,
     retryAfterSeconds?: number | null,
     reason?: string,
     scope?: string,
   ): MaybePromise<CooldownBlock | null>;
-  clear(provider: ProviderConfig, scope?: string): MaybePromise<void>;
+  clear(provider: CooldownTarget, scope?: string): MaybePromise<void>;
 }
 
 export interface AuthPrincipal {

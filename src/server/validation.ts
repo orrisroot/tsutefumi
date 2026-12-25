@@ -1,4 +1,5 @@
 import {
+  MAX_AUDIO_BYTES,
   MAX_CONSOLIDATE_INPUT_RULES,
   MAX_CONSOLIDATE_TOTAL_CHARS,
   MAX_CUSTOM_INSTRUCTION_CHARS,
@@ -21,6 +22,7 @@ import {
   MAX_QA_QUESTION_CHARS,
   MAX_RECORD_ID_CHARS,
   MAX_SOURCE_TEXT_CHARS,
+  MAX_SPEECH_TEXT_CHARS,
   MAX_TRANSLATED_TEXT_CHARS,
   MAX_USER_PREFERENCE_RULE_CHARS,
   MAX_USER_PREFERENCE_RULES,
@@ -38,6 +40,7 @@ import {
   normalizeRuleScope,
 } from "../shared/personalization.ts";
 import type {
+  AudioTranscribeRequest,
   ConsolidatePreferencesStreamRequest,
   ConsolidateRuleInput,
   ExtractPreferencesStreamRequest,
@@ -49,6 +52,7 @@ import type {
   PromptPreferenceRule,
   QAPastMessage,
   QAStreamRequest,
+  SpeechSynthesisRequest,
   TranslateStreamRequest,
 } from "../shared/types.ts";
 
@@ -65,6 +69,8 @@ export type ValidatedFormatRequest = Validated<FormatStreamRequest>;
 export type ValidatedExtractPreferencesRequest = Validated<ExtractPreferencesStreamRequest>;
 export type ValidatedConsolidatePreferencesRequest = Validated<ConsolidatePreferencesStreamRequest>;
 export type ValidatedImageTranscribeRequest = Validated<ImageTranscribeStreamRequest>;
+export type ValidatedAudioTranscribeRequest = Validated<AudioTranscribeRequest>;
+export type ValidatedSpeechSynthesisRequest = Validated<SpeechSynthesisRequest>;
 
 export type ValidationResult<T> =
   { ok: true; data: T } | { ok: false; errors: Record<string, string[]> };
@@ -598,6 +604,133 @@ export function validateImageTranscribeRequest(
       provider_id,
       model,
       image_data_url: imageDataUrl,
+    },
+  };
+}
+
+const AUDIO_DATA_URL_RE =
+  /^data:(audio\/(?:webm|ogg|mpeg|mp3|mp4|m4a|x-m4a|wav|x-wav|flac));base64,([A-Za-z0-9+/]+={0,2})$/;
+
+/** Decode a validated audio data URL into its MIME type and raw bytes. */
+export function parseAudioDataUrl(dataUrl: string): { mimeType: string; data: Uint8Array } | null {
+  const match = AUDIO_DATA_URL_RE.exec(dataUrl);
+  if (!match?.[1] || !match[2]) return null;
+  const decoded = Buffer.from(match[2], "base64");
+  if (decoded.byteLength === 0) return null;
+  return {
+    mimeType: match[1].toLowerCase(),
+    data: new Uint8Array(decoded.buffer, decoded.byteOffset, decoded.byteLength),
+  };
+}
+
+export function validateAudioTranscribeRequest(
+  raw: unknown,
+): ValidationResult<ValidatedAudioTranscribeRequest> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, errors: { detail: ["Request body must be a JSON object."] } };
+  }
+  const record = raw as Record<string, unknown>;
+  const errors: Record<string, string[]> = {};
+
+  const source_lang = asOptionalString(
+    record,
+    "source_lang",
+    { defaultValue: "auto", maxLength: MAX_SHORT_TOKEN_CHARS, forbidControlChars: true },
+    errors,
+  );
+  if (!errors.source_lang && !VALID_SOURCE_LANGS.has(source_lang)) {
+    addError(errors, "source_lang", "Unsupported source language.");
+  }
+
+  const audioDataUrl = asRequiredNonBlankString(
+    record,
+    "audio_data_url",
+    MAX_AUDIO_BYTES * 2,
+    "Recorded audio is required.",
+    errors,
+  );
+  if (audioDataUrl && !errors.audio_data_url) {
+    const match = AUDIO_DATA_URL_RE.exec(audioDataUrl);
+    if (!match) {
+      addError(
+        errors,
+        "audio_data_url",
+        "Audio must be a base64 data URL (audio/webm, audio/ogg, audio/mpeg, audio/mp4, audio/wav, or audio/flac).",
+      );
+    } else {
+      const base64 = match[2] ?? "";
+      const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
+      const decodedBytes = Math.floor((base64.length * 3) / 4) - padding;
+      if (decodedBytes <= 0 || decodedBytes > MAX_AUDIO_BYTES) {
+        addError(errors, "audio_data_url", `Audio must be at most ${MAX_AUDIO_BYTES} bytes.`);
+      }
+    }
+  }
+
+  if (Object.keys(errors).length > 0) {
+    return { ok: false, errors };
+  }
+
+  return {
+    ok: true,
+    data: {
+      source_lang,
+      audio_data_url: audioDataUrl,
+    },
+  };
+}
+
+export function validateSpeechSynthesisRequest(
+  raw: unknown,
+): ValidationResult<ValidatedSpeechSynthesisRequest> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, errors: { detail: ["Request body must be a JSON object."] } };
+  }
+  const record = raw as Record<string, unknown>;
+  const errors: Record<string, string[]> = {};
+
+  const voice = asOptionalString(
+    record,
+    "voice",
+    { defaultValue: "", maxLength: MAX_MODEL_NAME_CHARS, forbidControlChars: true },
+    errors,
+  );
+  const language = asOptionalString(
+    record,
+    "language",
+    { defaultValue: "auto", maxLength: MAX_SHORT_TOKEN_CHARS, forbidControlChars: true },
+    errors,
+  );
+  if (!errors.language && !VALID_SOURCE_LANGS.has(language)) {
+    addError(errors, "language", "Unsupported language.");
+  }
+  const text = asRequiredNonBlankString(
+    record,
+    "text",
+    MAX_SPEECH_TEXT_CHARS,
+    "Please enter text to read aloud.",
+    errors,
+  );
+  let stream = false;
+  if (record.stream !== undefined) {
+    if (typeof record.stream !== "boolean") {
+      addError(errors, "stream", "stream must be a boolean.");
+    } else {
+      stream = record.stream;
+    }
+  }
+
+  if (Object.keys(errors).length > 0) {
+    return { ok: false, errors };
+  }
+
+  return {
+    ok: true,
+    data: {
+      text: text.trim(),
+      language,
+      voice,
+      stream,
     },
   };
 }

@@ -28,6 +28,7 @@ export const STORAGE_KEYS = {
   customInstruction: "tsutefumi_custom_instruction",
   privateMode: "tsutefumi_private_mode",
   personalizationEnabled: "tsutefumi_personalization_enabled",
+  speechVoice: "tsutefumi_speech_voice",
 } as const;
 
 const DESKTOP_SIDEBAR_BREAKPOINT_PX = 1024;
@@ -145,6 +146,15 @@ export function savePrivateModePreference(enabled: boolean): void {
     return;
   }
   safeSetStorageItem(STORAGE_KEYS.privateMode, "true");
+}
+
+/** The ID of the voice chosen for reading aloud; it may no longer be configured. */
+export function loadSpeechVoicePreference(): string {
+  return safeGetStorageItem(STORAGE_KEYS.speechVoice) || "";
+}
+
+export function saveSpeechVoicePreference(voiceId: string): void {
+  safeSetStorageItem(STORAGE_KEYS.speechVoice, voiceId);
 }
 
 export function loadPersonalizationEnabledPreference(): boolean {

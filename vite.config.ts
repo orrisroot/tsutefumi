@@ -73,7 +73,9 @@ export default defineConfig(({ command, mode }) => {
       proxy: {
         [apiProxyPrefix]: {
           target: backendOrigin,
-          changeOrigin: true,
+          // Preserve the browser's Host so same-origin WebSocket upgrades pass the API check.
+          changeOrigin: false,
+          ws: true,
         },
       },
     },
