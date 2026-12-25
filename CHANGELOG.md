@@ -4,7 +4,7 @@ All notable changes to **TsuteFumi** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-25
 
 ### Added
 
@@ -15,6 +15,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Voice Selection**: Choose the reading voice from the administrator's list with a menu beside the Listen buttons. The choice applies to all reading aloud and is remembered in the browser.
 - **Streaming Text-to-Speech**: Add the `streaming` setting and streamed raw PCM (`audio/pcm`) responses from `POST /api/audio/speech` with `stream: true`, proxying the LiteLLM `/vllm/audio/speech` SSE endpoint (`speech.audio.delta`, `stream_format: "sse"`). The text is read in parts of up to 300 characters split at sentences, each requested while the one before it plays, and the client plays the PCM16 with Web Audio as it arrives, joining samples split between network reads.
 - **Speech Service Configuration**: Set up one speech-to-text and one text-to-speech service in a top-level `speech` object of `providers.json`, independent of the LLM provider a user selects. The file may now be an object with `providers` and `speech`; a plain array of providers still works. Connection details and model IDs remain backend-only, `GET /api/speech` exposes the service names and voices, and CSP/Permissions-Policy allow microphone recording, blob audio playback, and WebSockets to the app's own host.
+- **Prompt Caching**: Keep repeated prompt prefixes identical so that provider prompt caches can reuse them: delimiter tags are derived from each block's content with the server secret instead of being random per request, and stable context comes before per-turn content. Providers receive a per-history `prompt_cache_key` and `stream_options.include_usage` by default (set either to `false` on a provider to opt out), and cached prompt tokens are reported in logs and `/api/metrics`.
+
+### Changed
+
+- **Dependency Updates**: Renovate raises the version ranges in `package.json` along with each update.
+- **Dependencies**: Upgrade `hono` to `5.0.5`, `@hono/node-server` to `2.2.0`, `lucide-react` to `1.96.0`, `vite` to `8.4.6`, `@vitejs/plugin-react` to `6.4.0`, `typescript` to `7.1.2`, and `@biomejs/biome` to `2.6.12`. Add `ws` for the live transcription WebSocket.
 
 ### Fixed
 
@@ -194,6 +200,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Prevented empty responses with reasoning models by leaving completion token caps unset unless explicitly configured and handling prefilled reasoning blocks cleanly.
 
+[0.6.0]: https://github.com/orrisroot/tsutefumi/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/orrisroot/tsutefumi/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/orrisroot/tsutefumi/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/orrisroot/tsutefumi/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/orrisroot/tsutefumi/compare/v0.2.0...v0.3.0
