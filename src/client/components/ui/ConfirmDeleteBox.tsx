@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useEffect, useRef } from "react";
+import { isImeKeyEvent } from "../../utils/ime";
 import { buttonClass, DANGER_BOX_CLASS } from "./styles";
 
 export interface ConfirmDeleteBoxProps {
@@ -41,7 +42,7 @@ export function ConfirmDeleteBox({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+    if (event.key !== "Escape" || isImeKeyEvent(event.nativeEvent)) return;
     event.preventDefault();
     cancel();
   };

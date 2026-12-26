@@ -1,4 +1,5 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
+import { isImeKeyEvent } from "../../utils/ime";
 
 /** Elements that can take keyboard focus with Tab. */
 const FOCUSABLE_SELECTOR = [
@@ -81,7 +82,7 @@ export function useModalDialog(
       if (event.defaultPrevented) return;
       if (event.key === "Escape") {
         // Escape during IME composition only cancels the conversion
-        if (!event.isComposing) onCloseRef.current();
+        if (!isImeKeyEvent(event)) onCloseRef.current();
         return;
       }
       if (event.key !== "Tab") return;

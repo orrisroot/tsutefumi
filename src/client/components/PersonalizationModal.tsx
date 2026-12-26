@@ -27,7 +27,7 @@ import type {
   RuleProfileRecord,
   TonePreset,
 } from "../types";
-import type { StatusNotice } from "../utils/personalizationUi";
+import { getProfileName, type StatusNotice } from "../utils/personalizationUi";
 import { type GlossaryEntryPrefill, GlossaryTab } from "./personalization/GlossaryTab";
 import type { PreferenceRulePrefill } from "./personalization/PreferenceRuleForm";
 import { PreferenceRulesTab } from "./personalization/PreferenceRulesTab";
@@ -385,8 +385,7 @@ export function PersonalizationModal({
                 {profiles.map((prof) => {
                   const active = activeProfileIds.includes(prof.id);
                   const lastActive = active && activeProfileIds.length <= 1;
-                  const name =
-                    prof.is_default && prof.name === "Default" ? p.defaultProfileName : prof.name;
+                  const name = getProfileName(prof, p);
                   return (
                     <button
                       key={prof.id}
@@ -525,7 +524,7 @@ export function PersonalizationModal({
               <option value="all">{p.profileFilterAll}</option>
               {profiles.map((prof) => (
                 <option key={prof.id} value={prof.id}>
-                  {prof.is_default && prof.name === "Default" ? p.defaultProfileName : prof.name}
+                  {getProfileName(prof, p)}
                 </option>
               ))}
             </select>

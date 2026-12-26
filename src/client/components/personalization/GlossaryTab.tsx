@@ -19,6 +19,7 @@ import type {
 import {
   formatRuleScopeBadge,
   getPreferenceOriginLabel,
+  getProfileName,
   getSpecificLanguages,
   type StatusNotice,
 } from "../../utils/personalizationUi";
@@ -544,7 +545,7 @@ export function GlossaryTab({
                 >
                   {writableProfiles.map((prof) => (
                     <option key={prof.id} value={prof.id}>
-                      {prof.is_default ? p.defaultProfileName : prof.name}
+                      {getProfileName(prof, p)}
                     </option>
                   ))}
                 </select>
@@ -668,9 +669,7 @@ export function GlossaryTab({
 
                     <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
                       {profiles.length > 1 && profile && (
-                        <span className={badgeClass("indigo")}>
-                          {profile.is_default ? p.defaultProfileName : profile.name}
-                        </span>
+                        <span className={badgeClass("indigo")}>{getProfileName(profile, p)}</span>
                       )}
                       <span className={badgeClass("neutral")}>
                         {formatRuleScopeBadge(entry.scope, specificLanguages, p)}

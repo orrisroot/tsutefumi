@@ -14,6 +14,7 @@ import { useDocumentTranslation } from "./hooks/useDocumentTranslation";
 import { useHistoryManager } from "./hooks/useHistoryManager";
 import { usePersonalization } from "./hooks/usePersonalization";
 import { usePersonalizationModalState } from "./hooks/usePersonalizationModalState";
+import { usePreventFileDrop } from "./hooks/usePreventFileDrop";
 import { usePrivateMode } from "./hooks/usePrivateMode";
 import { usePromptPersonalization } from "./hooks/usePromptPersonalization";
 import { useProviders } from "./hooks/useProviders";
@@ -52,6 +53,7 @@ export function App() {
   const [darkMode, setDarkMode] = useState<boolean>(() => loadThemePreference());
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => loadSidebarOpenPreference());
   const { privateMode, isPrivateNow, togglePrivateMode } = usePrivateMode();
+  usePreventFileDrop();
 
   // Providers & backend metadata
   const {

@@ -324,7 +324,7 @@ export const HistorySidebar = memo(function HistorySidebar({
                           className={`${iconButtonClass("ghostDanger", "xs")} ${
                             confirmDeleteId === item.id
                               ? ""
-                              : "opacity-0 group-hover:opacity-100 focus:opacity-100"
+                              : "opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100"
                           }`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />

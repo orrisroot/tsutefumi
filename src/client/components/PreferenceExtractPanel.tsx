@@ -33,6 +33,7 @@ import type {
 } from "../types";
 import {
   getPreferenceCategoryLabel,
+  getProfileName,
   getSpecificLanguages,
   resolveAppliesToForCategoryChange,
   toggleRuleApplyTarget,
@@ -613,9 +614,7 @@ export function PreferenceExtractPanel({
                 >
                   {writableProfiles.map((prof) => (
                     <option key={prof.id} value={prof.id}>
-                      {prof.is_default && prof.name === "Default"
-                        ? p.defaultProfileName
-                        : prof.name}
+                      {getProfileName(prof, p)}
                     </option>
                   ))}
                 </select>

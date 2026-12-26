@@ -15,6 +15,7 @@ import {
   formatRuleScopeBadge,
   getPreferenceCategoryLabel,
   getPreferenceOriginLabel,
+  getProfileName,
   getSpecificLanguages,
   type StatusNotice,
 } from "../../utils/personalizationUi";
@@ -291,9 +292,7 @@ export function PreferenceRulesTab({
                     </p>
                     <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
                       {profiles.length > 1 && profile && (
-                        <span className={badgeClass("indigo")}>
-                          {profile.is_default ? p.defaultProfileName : profile.name}
-                        </span>
+                        <span className={badgeClass("indigo")}>{getProfileName(profile, p)}</span>
                       )}
                       <span className={badgeClass("emerald")}>
                         {getPreferenceCategoryLabel(rule.category, p)}
