@@ -3,6 +3,7 @@ import {
   DEFAULT_BATCH_MAX_SEGMENTS,
   groupSegmentsIntoBatches,
 } from "./chunking";
+import { applyTextEdits, type TextEdit } from "./textEdits";
 import {
   buildTranslatedFilename,
   type DocumentTranslationChunk,
@@ -155,7 +156,8 @@ export function extractHtmlTextUnits(html: string): {
   preservedBlocks: number;
 } {
   const units: HtmlTextUnit[] = [];
-  const lower = html.toLowerCase();
+  // ASCII only: "İ".toLowerCase() is longer than "İ", which would shift every later position
+  const lower = html.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
   let preservedBlocks = 0;
   let pos = 0;
 
@@ -271,12 +273,7 @@ export function parseHtmlDocument(
         }
       }
 
-      interface Edit {
-        start: number;
-        end: number;
-        replacement: string;
-      }
-      const edits: Edit[] = units.map((unit, idx) => {
+      const edits: TextEdit[] = units.map((unit, idx) => {
         const translated = flatTranslated[idx] ?? unit.text;
         return {
           start: unit.start,
@@ -286,16 +283,7 @@ export function parseHtmlDocument(
             : escapeHtmlText(translated),
         };
       });
-      // Single-pass assembly avoids copying the whole document per edit.
-      edits.sort((a, b) => a.start - b.start);
-      const parts: string[] = [];
-      let cursor = 0;
-      for (const edit of edits) {
-        parts.push(html.slice(cursor, edit.start), edit.replacement);
-        cursor = edit.end;
-      }
-      parts.push(html.slice(cursor));
-      const output = parts.join("");
+      const output = applyTextEdits(html, edits);
 
       return {
         filename: buildTranslatedFilename(filename, targetLang, ".html"),

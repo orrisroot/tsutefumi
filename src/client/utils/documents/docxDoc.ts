@@ -3,82 +3,20 @@ import {
   DEFAULT_BATCH_MAX_SEGMENTS,
   groupSegmentsIntoBatches,
 } from "./chunking";
+import { applyRunReplacements, scanTextTokens, type TextRunSpan } from "./ooxmlText";
 import {
   buildTranslatedFilename,
   type DocumentTranslationChunk,
   type ParsedDocument,
 } from "./types";
+import { decodeXmlEntities } from "./xmlText";
 import { readZipEntries, writeZipEntries, type ZipEntry } from "./zip";
-
-export interface DocxTextRunSpan {
-  start: number;
-  end: number;
-  openTag: string;
-  text: string;
-}
 
 export interface DocxParagraphUnit {
   xmlPartName: string;
-  runs: DocxTextRunSpan[];
+  runs: TextRunSpan[];
   text: string;
   headingLevel: number | null;
-}
-
-const XML_ENTITY_MAP: Record<string, string> = {
-  "&amp;": "&",
-  "&lt;": "<",
-  "&gt;": ">",
-  "&quot;": '"',
-  "&apos;": "'",
-};
-
-export function decodeXmlEntities(text: string): string {
-  return text.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);/g, (match) => {
-    if (match in XML_ENTITY_MAP) {
-      return XML_ENTITY_MAP[match] ?? match;
-    }
-    if (match.startsWith("&#x")) {
-      const code = Number.parseInt(match.slice(3, -1), 16);
-      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
-        ? String.fromCodePoint(code)
-        : match;
-    }
-    if (match.startsWith("&#")) {
-      const code = Number.parseInt(match.slice(2, -1), 10);
-      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
-        ? String.fromCodePoint(code)
-        : match;
-    }
-    return match;
-  });
-}
-
-function stripIllegalXmlChars(text: string): string {
-  let out = "";
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    // Keep valid XML 1.0 chars: TAB (0x09), LF (0x0A), CR (0x0D), and >= 0x20 excluding DEL (0x7F)
-    if (code === 0x09 || code === 0x0a || code === 0x0d || (code >= 0x20 && code !== 0x7f)) {
-      out += text[i];
-    }
-  }
-  return out;
-}
-
-export function escapeXmlText(text: string): string {
-  return stripIllegalXmlChars(text)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
-}
-
-function ensurePreserveSpaceTag(openTag: string): string {
-  if (/xml:space\s*=/.test(openTag)) {
-    return openTag;
-  }
-  return openTag.replace(/>$/, ' xml:space="preserve">');
 }
 
 function detectHeadingLevel(paragraphXml: string): number | null {
@@ -94,56 +32,8 @@ function detectHeadingLevel(paragraphXml: string): number | null {
   return null;
 }
 
-const WHITESPACE_CHAR_RE = /\s/;
-const TEXT_CLOSE_TAG = "</w:t>";
-
-/** Whether `xml` has `name` at `at`, followed by `>` or whitespace (so `<w:p` is not `<w:pPr`). */
-function startsElement(xml: string, at: number, name: string): boolean {
-  if (!xml.startsWith(name, at)) return false;
-  const next = xml.charAt(at + name.length);
-  return next === ">" || (next !== "" && WHITESPACE_CHAR_RE.test(next));
-}
-
-/**
- * The `<w:p …>`, `</w:p>` and `<w:t …>…</w:t>` tokens of `xml`, in order. Each `>` and `</w:t>`
- * search starts where the last one ended, so the scan is linear even when a crafted .docx leaves
- * many `<w:t>` tags unclosed.
- */
-function* scanDocxTokens(xml: string): Generator<{ token: string; start: number }> {
-  let pos = 0;
-  // Next ">" at or after the current "<" (-1: none left, so no further tag can complete)
-  let nextGt = -2;
-  // Next "</w:t>" after the current <w:t> open tag (-1: none left)
-  let nextTextClose = -2;
-  while (pos < xml.length) {
-    const lt = xml.indexOf("<", pos);
-    if (lt === -1) return;
-    pos = lt + 1;
-
-    const isParagraph = startsElement(xml, lt, "<w:p") || startsElement(xml, lt, "</w:p");
-    const isText = !isParagraph && startsElement(xml, lt, "<w:t");
-    if (!isParagraph && !isText) continue;
-
-    if (nextGt !== -1 && nextGt <= lt) nextGt = xml.indexOf(">", lt + 1);
-    if (nextGt === -1) return;
-    const gt = nextGt;
-
-    if (isParagraph) {
-      yield { token: xml.slice(lt, gt + 1), start: lt };
-      pos = gt + 1;
-      continue;
-    }
-
-    if (nextTextClose !== -1 && nextTextClose <= gt) {
-      nextTextClose = xml.indexOf(TEXT_CLOSE_TAG, gt + 1);
-    }
-    // An unclosed <w:t> is skipped; the scan keeps looking for paragraph tags
-    if (nextTextClose === -1) continue;
-    const end = nextTextClose + TEXT_CLOSE_TAG.length;
-    yield { token: xml.slice(lt, end), start: lt };
-    pos = end;
-  }
-}
+/** How far into a paragraph its style is looked for: it comes first, in `<w:pPr>`. */
+const PARAGRAPH_STYLE_SEARCH_CHARS = 2048;
 
 /**
  * Extract translatable `<w:p>` paragraph units from an OOXML part (e.g.
@@ -153,13 +43,13 @@ function* scanDocxTokens(xml: string): Generator<{ token: string; start: number 
 export function extractDocxParagraphs(xml: string, xmlPartName: string): DocxParagraphUnit[] {
   interface OpenParagraph {
     start: number;
-    runs: DocxTextRunSpan[];
+    runs: TextRunSpan[];
   }
 
   const stack: OpenParagraph[] = [];
   const paragraphs: DocxParagraphUnit[] = [];
 
-  for (const { token, start } of scanDocxTokens(xml)) {
+  for (const { token, start } of scanTextTokens(xml, "w:p", "w:t")) {
     if (token.startsWith("<w:t")) {
       const top = stack[stack.length - 1];
       if (!top) continue;
@@ -179,7 +69,10 @@ export function extractDocxParagraphs(xml: string, xmlPartName: string): DocxPar
       if (!closed || closed.runs.length === 0) continue;
       const combined = closed.runs.map((r) => r.text).join("");
       if (!combined.trim()) continue;
-      const paragraphXml = xml.slice(closed.start, start + token.length);
+      const paragraphXml = xml.slice(
+        closed.start,
+        Math.min(start + token.length, closed.start + PARAGRAPH_STYLE_SEARCH_CHARS),
+      );
       paragraphs.push({
         xmlPartName,
         runs: closed.runs,
@@ -202,44 +95,9 @@ export function extractDocxParagraphs(xml: string, xmlPartName: string): DocxPar
  */
 export function applyTranslatedParagraphsToXml(
   xml: string,
-  replacements: ReadonlyArray<{ runs: readonly DocxTextRunSpan[]; translatedText: string }>,
+  replacements: ReadonlyArray<{ runs: readonly TextRunSpan[]; translatedText: string }>,
 ): string {
-  interface Edit {
-    start: number;
-    end: number;
-    replacement: string;
-  }
-
-  const edits: Edit[] = [];
-
-  for (const item of replacements) {
-    const [firstRun, ...restRuns] = item.runs;
-    if (!firstRun) continue;
-
-    const escaped = escapeXmlText(item.translatedText);
-    const firstTag = ensurePreserveSpaceTag(firstRun.openTag);
-    edits.push({
-      start: firstRun.start,
-      end: firstRun.end,
-      replacement: `${firstTag}${escaped}</w:t>`,
-    });
-
-    for (const run of restRuns) {
-      edits.push({
-        start: run.start,
-        end: run.end,
-        replacement: `${run.openTag}</w:t>`,
-      });
-    }
-  }
-
-  // Apply edits from end to start so byte/character offsets remain valid
-  edits.sort((a, b) => b.start - a.start);
-  let updated = xml;
-  for (const edit of edits) {
-    updated = `${updated.slice(0, edit.start)}${edit.replacement}${updated.slice(edit.end)}`;
-  }
-  return updated;
+  return applyRunReplacements(xml, replacements, "w:t");
 }
 
 function buildDocxPreview(
@@ -341,7 +199,7 @@ export async function parseDocxDocument(
 
       const byPart = new Map<
         string,
-        Array<{ runs: readonly DocxTextRunSpan[]; translatedText: string }>
+        Array<{ runs: readonly TextRunSpan[]; translatedText: string }>
       >();
       const previewUnits: Array<{ text: string; headingLevel: number | null }> = [];
 

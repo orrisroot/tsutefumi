@@ -3,12 +3,13 @@ import {
   DEFAULT_BATCH_MAX_SEGMENTS,
   groupSegmentsIntoBatches,
 } from "./chunking";
-import { decodeXmlEntities, escapeXmlText } from "./docxDoc";
+import { applyTextEdits, type TextEdit } from "./textEdits";
 import {
   buildTranslatedFilename,
   type DocumentTranslationChunk,
   type ParsedDocument,
 } from "./types";
+import { decodeXmlEntities, escapeXmlText } from "./xmlText";
 
 interface XmlTagInfo {
   /** Full qualified name, e.g. `source` or `xlf:source`. */
@@ -38,11 +39,12 @@ function findTagEnd(xml: string, lt: number): number {
   return -1;
 }
 
-function parseTagAt(xml: string, lt: number): XmlTagInfo | null {
+/** The tag at `lt`, null when it is not one, or "unterminated" when it never ends. */
+function parseTagAt(xml: string, lt: number): XmlTagInfo | "unterminated" | null {
   const match = TAG_NAME_RE.exec(xml.slice(lt, lt + 128));
   if (!match) return null;
   const end = findTagEnd(xml, lt);
-  if (end === -1) return null;
+  if (end === -1) return "unterminated";
   const fullName = match[2] ?? "";
   const localName = fullName.includes(":")
     ? (fullName.split(":")[1] ?? fullName).toLowerCase()
@@ -143,7 +145,7 @@ interface XliffSourceUnit {
   /** Replacement for the target element (or an insertion point after `</source>`). */
   editStart: number;
   editEnd: number;
-  /** For a self-closing `<target/>`, the opening tag to build `<target>…</target>` from. */
+  /** For an empty `<target/>` or `<target></target>`, the opening tag to build `<target>…</target>` from. */
   targetOpenTag: string | null;
   targetFullName: string;
 }
@@ -169,6 +171,17 @@ export function extractXliffSourceUnits(xml: string): {
   let altTransDepth = 0;
   let pos = 0;
 
+  // The next close tag of each name. Searches only move forward, so one that is still ahead (or
+  // missing) holds for later units too; without this, unclosed tags make the scan quadratic.
+  const nextClose = new Map<string, { start: number; end: number } | null>();
+  const closeTagAfter = (fullName: string, from: number) => {
+    const known = nextClose.get(fullName);
+    if (known === null || (known && known.start >= from)) return known;
+    const found = findCloseTag(xml, fullName, from);
+    nextClose.set(fullName, found);
+    return found;
+  };
+
   while (pos < xml.length) {
     const lt = xml.indexOf("<", pos);
     if (lt === -1) break;
@@ -190,6 +203,8 @@ export function extractXliffSourceUnits(xml: string): {
     }
 
     const tag = parseTagAt(xml, lt);
+    // Trying again at every later "<" would read the rest of the file each time
+    if (tag === "unterminated") break;
     if (!tag) {
       pos = lt + 1;
       continue;
@@ -223,7 +238,7 @@ export function extractXliffSourceUnits(xml: string): {
       continue;
     }
 
-    const close = findCloseTag(xml, tag.fullName, tag.end + 1);
+    const close = closeTagAfter(tag.fullName, tag.end + 1);
     if (!close) break;
     const innerStart = tag.end + 1;
     const originalInner = xml.slice(innerStart, close.start);
@@ -245,7 +260,9 @@ export function extractXliffSourceUnits(xml: string): {
     let editEnd = afterSource;
     let targetOpenTag: string | null = null;
     let probe = afterSource;
-    // Skip whitespace, comments, and processing instructions before <target>.
+    // Skip whitespace, comments, processing instructions and the segmented copy of the source
+    // (<seg-source>) before <target>. A new <target> goes after <seg-source>, as XLIFF 1.2 orders.
+    let nextTag: XmlTagInfo | null = null;
     for (;;) {
       while (probe < xml.length && /\s/.test(xml[probe] ?? "")) probe += 1;
       if (xml.startsWith("<!--", probe)) {
@@ -260,9 +277,17 @@ export function extractXliffSourceUnits(xml: string): {
         probe = piEnd + 2;
         continue;
       }
-      break;
+      const sibling = xml[probe] === "<" ? parseTagAt(xml, probe) : null;
+      nextTag = sibling === "unterminated" ? null : sibling;
+      if (nextTag?.localName !== "seg-source" || nextTag.closing) break;
+      const segSourceEnd = nextTag.selfClosing
+        ? nextTag.end
+        : closeTagAfter(nextTag.fullName, nextTag.end + 1)?.end;
+      if (segSourceEnd === undefined) break;
+      probe = segSourceEnd + 1;
+      editStart = probe;
+      editEnd = probe;
     }
-    const nextTag = probe < xml.length && xml[probe] === "<" ? parseTagAt(xml, probe) : null;
 
     if (nextTag && nextTag.localName === "target" && !nextTag.closing) {
       if (nextTag.selfClosing) {
@@ -270,13 +295,15 @@ export function extractXliffSourceUnits(xml: string): {
         editEnd = nextTag.end + 1;
         targetOpenTag = xml.slice(probe, nextTag.end + 1).replace(/\s*\/\s*>$/, ">");
       } else {
-        const targetClose = findCloseTag(xml, nextTag.fullName, nextTag.end + 1);
-        if (targetClose) {
+        const targetClose = closeTagAfter(nextTag.fullName, nextTag.end + 1);
+        if (targetClose && targetClose.start === nextTag.end + 1) {
+          // Empty: replaced whole, since an edit of no length means there is no target yet
+          editStart = probe;
+          editEnd = targetClose.end + 1;
+          targetOpenTag = xml.slice(probe, nextTag.end + 1);
+        } else if (targetClose) {
           editStart = nextTag.end + 1;
           editEnd = targetClose.start;
-        } else {
-          editStart = afterSource;
-          editEnd = afterSource;
         }
       }
     }
@@ -369,12 +396,7 @@ export function parseXliffDocument(
         }
       }
 
-      interface Edit {
-        start: number;
-        end: number;
-        replacement: string;
-      }
-      const edits: Edit[] = [];
+      const edits: TextEdit[] = [];
       const previewParts: string[] = [];
 
       units.forEach((unit, idx) => {
@@ -401,16 +423,7 @@ export function parseXliffDocument(
         }
       });
 
-      // Single-pass assembly avoids copying the whole document per edit.
-      edits.sort((a, b) => a.start - b.start);
-      const parts: string[] = [];
-      let cursor = 0;
-      for (const edit of edits) {
-        parts.push(xml.slice(cursor, edit.start), edit.replacement);
-        cursor = edit.end;
-      }
-      parts.push(xml.slice(cursor));
-      const output = updateTargetLanguageAttributes(parts.join(""), targetLang);
+      const output = updateTargetLanguageAttributes(applyTextEdits(xml, edits), targetLang);
 
       return {
         filename: buildTranslatedFilename(filename, targetLang, outputExtension),

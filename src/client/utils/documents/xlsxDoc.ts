@@ -3,34 +3,19 @@ import {
   DEFAULT_BATCH_MAX_SEGMENTS,
   groupSegmentsIntoBatches,
 } from "./chunking";
-import { decodeXmlEntities, escapeXmlText } from "./docxDoc";
+import { applyRunReplacements, startsElement, type TextRunSpan } from "./ooxmlText";
 import {
   buildTranslatedFilename,
   type DocumentTranslationChunk,
   type ParsedDocument,
 } from "./types";
+import { decodeXmlEntities } from "./xmlText";
 import { readZipEntries, writeZipEntries, type ZipEntry } from "./zip";
-
-export interface XlsxTextRunSpan {
-  start: number;
-  end: number;
-  openTag: string;
-  text: string;
-}
 
 export interface XlsxTextUnit {
   xmlPartName: string;
-  runs: XlsxTextRunSpan[];
+  runs: TextRunSpan[];
   text: string;
-}
-
-const WHITESPACE_CHAR_RE = /\s/;
-
-/** Whether `xml` has `name` at `at`, followed by `>` or whitespace. */
-function startsElement(xml: string, at: number, name: string): boolean {
-  if (!xml.startsWith(name, at)) return false;
-  const next = xml.charAt(at + name.length);
-  return next === ">" || (next !== "" && WHITESPACE_CHAR_RE.test(next));
 }
 
 /**
@@ -38,40 +23,45 @@ function startsElement(xml: string, at: number, name: string): boolean {
  * string) container spanning `xml[innerStart..innerEnd]`. Phonetic runs
  * (`<rPh>`) are skipped so their guide text is never translated or cleared.
  */
-function extractContainerRuns(
-  xml: string,
-  innerStart: number,
-  innerEnd: number,
-): XlsxTextRunSpan[] {
-  const runs: XlsxTextRunSpan[] = [];
-  let pos = innerStart;
-  while (pos < innerEnd) {
-    const lt = xml.indexOf("<", pos);
-    if (lt === -1 || lt >= innerEnd) break;
+function extractContainerRuns(xml: string, innerStart: number, innerEnd: number): TextRunSpan[] {
+  // Searching a copy of the container keeps a missing close tag from scanning the whole sheet
+  const inner = xml.slice(innerStart, innerEnd);
+  const runs: TextRunSpan[] = [];
+  let pos = 0;
+  while (pos < inner.length) {
+    const lt = inner.indexOf("<", pos);
+    if (lt === -1) break;
 
-    if (startsElement(xml, lt, "<rPh")) {
-      const close = xml.indexOf("</rPh>", lt);
-      pos = close === -1 || close > innerEnd ? innerEnd : close + "</rPh>".length;
+    if (startsElement(inner, lt, "<rPh")) {
+      const close = inner.indexOf("</rPh>", lt);
+      if (close === -1) break;
+      pos = close + "</rPh>".length;
       continue;
     }
 
-    if (!startsElement(xml, lt, "<t")) {
+    if (!startsElement(inner, lt, "<t")) {
       pos = lt + 1;
       continue;
     }
 
-    const openEnd = xml.indexOf(">", lt);
-    if (openEnd === -1 || openEnd >= innerEnd) break;
-    const closeStart = xml.indexOf("</t>", openEnd + 1);
-    if (closeStart === -1 || closeStart >= innerEnd) break;
+    const openEnd = inner.indexOf(">", lt);
+    if (openEnd === -1) break;
+    // An empty `<t …/>` has no close tag; the next one belongs to another run
+    if (inner.charAt(openEnd - 1) === "/") {
+      pos = openEnd + 1;
+      continue;
+    }
+    const closeStart = inner.indexOf("</t>", openEnd + 1);
+    if (closeStart === -1) break;
 
+    const end = closeStart + "</t>".length;
     runs.push({
-      start: lt,
-      end: closeStart + "</t>".length,
-      openTag: xml.slice(lt, openEnd + 1),
-      text: decodeXmlEntities(xml.slice(openEnd + 1, closeStart)),
+      start: innerStart + lt,
+      end: innerStart + end,
+      openTag: inner.slice(lt, openEnd + 1),
+      text: decodeXmlEntities(inner.slice(openEnd + 1, closeStart)),
     });
-    pos = closeStart + "</t>".length;
+    pos = end;
   }
   return runs;
 }
@@ -121,13 +111,6 @@ export function extractXlsxTextUnits(
   return units;
 }
 
-function ensurePreserveSpaceTag(openTag: string): string {
-  if (/xml:space\s*=/.test(openTag)) {
-    return openTag;
-  }
-  return openTag.replace(/>$/, ' xml:space="preserve">');
-}
-
 /**
  * Replace unit text in an XML part while preserving rich-text run formatting
  * (`<rPr>`), phonetic runs (`<rPh>`), and all other cell markup. The first
@@ -135,41 +118,9 @@ function ensurePreserveSpaceTag(openTag: string): string {
  */
 export function applyTranslatedXlsxUnits(
   xml: string,
-  replacements: ReadonlyArray<{ runs: readonly XlsxTextRunSpan[]; translatedText: string }>,
+  replacements: ReadonlyArray<{ runs: readonly TextRunSpan[]; translatedText: string }>,
 ): string {
-  interface Edit {
-    start: number;
-    end: number;
-    replacement: string;
-  }
-
-  const edits: Edit[] = [];
-
-  for (const item of replacements) {
-    const [firstRun, ...restRuns] = item.runs;
-    if (!firstRun) continue;
-
-    edits.push({
-      start: firstRun.start,
-      end: firstRun.end,
-      replacement: `${ensurePreserveSpaceTag(firstRun.openTag)}${escapeXmlText(item.translatedText)}</t>`,
-    });
-
-    for (const run of restRuns) {
-      edits.push({
-        start: run.start,
-        end: run.end,
-        replacement: `${run.openTag}</t>`,
-      });
-    }
-  }
-
-  edits.sort((a, b) => b.start - a.start);
-  let updated = xml;
-  for (const edit of edits) {
-    updated = `${updated.slice(0, edit.start)}${edit.replacement}${updated.slice(edit.end)}`;
-  }
-  return updated;
+  return applyRunReplacements(xml, replacements, "t");
 }
 
 const SHARED_STRINGS_PART = "xl/sharedStrings.xml";
@@ -289,7 +240,7 @@ export async function parseXlsxDocument(
 
       const byPart = new Map<
         string,
-        Array<{ runs: readonly XlsxTextRunSpan[]; translatedText: string }>
+        Array<{ runs: readonly TextRunSpan[]; translatedText: string }>
       >();
       const textsByPart = new Map<string, string[]>();
 

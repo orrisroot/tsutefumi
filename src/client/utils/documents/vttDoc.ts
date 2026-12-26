@@ -3,6 +3,7 @@ import {
   DEFAULT_BATCH_MAX_SEGMENTS,
   groupSegmentsIntoBatches,
 } from "./chunking";
+import { toCueText } from "./srtDoc";
 import {
   buildTranslatedFilename,
   type DocumentTranslationChunk,
@@ -170,7 +171,8 @@ export function parseVttDocument(
         const targetBlock = rebuiltBlocks[blockIdx];
         const translatedText = flatTranslated[i];
         if (targetBlock?.kind === "cue" && translatedText !== undefined) {
-          targetBlock.cue.text = translatedText;
+          // WebVTT does not allow "-->" in cue text
+          targetBlock.cue.text = toCueText(translatedText).replaceAll("-->", "--&gt;");
         }
       });
 

@@ -3,73 +3,22 @@ import {
   DEFAULT_BATCH_MAX_SEGMENTS,
   groupSegmentsIntoBatches,
 } from "./chunking";
-import { decodeXmlEntities, escapeXmlText } from "./docxDoc";
+import { applyRunReplacements, scanTextTokens, type TextRunSpan } from "./ooxmlText";
 import {
   buildTranslatedFilename,
   type DocumentTranslationChunk,
   type ParsedDocument,
 } from "./types";
+import { decodeXmlEntities } from "./xmlText";
 import { readZipEntries, writeZipEntries, type ZipEntry } from "./zip";
-
-export interface PptxTextRunSpan {
-  start: number;
-  end: number;
-  openTag: string;
-  text: string;
-}
 
 export interface PptxParagraphUnit {
   xmlPartName: string;
-  runs: PptxTextRunSpan[];
+  runs: TextRunSpan[];
   text: string;
 }
 
-const WHITESPACE_CHAR_RE = /\s/;
 const TEXT_CLOSE_TAG = "</a:t>";
-
-/** Whether `xml` has `name` at `at`, followed by `>` or whitespace (so `<a:p` is not `<a:pPr`). */
-function startsElement(xml: string, at: number, name: string): boolean {
-  if (!xml.startsWith(name, at)) return false;
-  const next = xml.charAt(at + name.length);
-  return next === ">" || (next !== "" && WHITESPACE_CHAR_RE.test(next));
-}
-
-/**
- * The `<a:p …>`, `</a:p>` and `<a:t …>…</a:t>` tokens of `xml`, in order, scanned in
- * a single linear pass.
- */
-function* scanPptxTokens(xml: string): Generator<{ token: string; start: number }> {
-  let pos = 0;
-  let nextGt = -2;
-  let nextTextClose = -2;
-  while (pos < xml.length) {
-    const lt = xml.indexOf("<", pos);
-    if (lt === -1) return;
-    pos = lt + 1;
-
-    const isParagraph = startsElement(xml, lt, "<a:p") || startsElement(xml, lt, "</a:p");
-    const isText = !isParagraph && startsElement(xml, lt, "<a:t");
-    if (!isParagraph && !isText) continue;
-
-    if (nextGt !== -1 && nextGt <= lt) nextGt = xml.indexOf(">", lt + 1);
-    if (nextGt === -1) return;
-    const gt = nextGt;
-
-    if (isParagraph) {
-      yield { token: xml.slice(lt, gt + 1), start: lt };
-      pos = gt + 1;
-      continue;
-    }
-
-    if (nextTextClose !== -1 && nextTextClose <= gt) {
-      nextTextClose = xml.indexOf(TEXT_CLOSE_TAG, gt + 1);
-    }
-    if (nextTextClose === -1) continue;
-    const end = nextTextClose + TEXT_CLOSE_TAG.length;
-    yield { token: xml.slice(lt, end), start: lt };
-    pos = end;
-  }
-}
 
 /**
  * Extract translatable `<a:p>` paragraph units from a slide or notes-slide XML
@@ -78,13 +27,13 @@ function* scanPptxTokens(xml: string): Generator<{ token: string; start: number 
  */
 export function extractPptxParagraphs(xml: string, xmlPartName: string): PptxParagraphUnit[] {
   interface OpenParagraph {
-    runs: PptxTextRunSpan[];
+    runs: TextRunSpan[];
   }
 
   const stack: OpenParagraph[] = [];
   const paragraphs: PptxParagraphUnit[] = [];
 
-  for (const { token, start } of scanPptxTokens(xml)) {
+  for (const { token, start } of scanTextTokens(xml, "a:p", "a:t")) {
     if (token.startsWith("<a:t")) {
       const top = stack[stack.length - 1];
       if (!top) continue;
@@ -111,13 +60,6 @@ export function extractPptxParagraphs(xml: string, xmlPartName: string): PptxPar
   return paragraphs;
 }
 
-function ensurePreserveSpaceTag(openTag: string): string {
-  if (/xml:space\s*=/.test(openTag)) {
-    return openTag;
-  }
-  return openTag.replace(/>$/, ' xml:space="preserve">');
-}
-
 /**
  * Replace paragraph text in a slide XML string while preserving all paragraph
  * properties, run formatting (`<a:rPr>`), shape structure, and tables.
@@ -125,42 +67,9 @@ function ensurePreserveSpaceTag(openTag: string): string {
  */
 export function applyTranslatedPptxParagraphs(
   xml: string,
-  replacements: ReadonlyArray<{ runs: readonly PptxTextRunSpan[]; translatedText: string }>,
+  replacements: ReadonlyArray<{ runs: readonly TextRunSpan[]; translatedText: string }>,
 ): string {
-  interface Edit {
-    start: number;
-    end: number;
-    replacement: string;
-  }
-
-  const edits: Edit[] = [];
-
-  for (const item of replacements) {
-    const [firstRun, ...restRuns] = item.runs;
-    if (!firstRun) continue;
-
-    const escaped = escapeXmlText(item.translatedText);
-    edits.push({
-      start: firstRun.start,
-      end: firstRun.end,
-      replacement: `${ensurePreserveSpaceTag(firstRun.openTag)}${escaped}</a:t>`,
-    });
-
-    for (const run of restRuns) {
-      edits.push({
-        start: run.start,
-        end: run.end,
-        replacement: `${run.openTag}</a:t>`,
-      });
-    }
-  }
-
-  edits.sort((a, b) => b.start - a.start);
-  let updated = xml;
-  for (const edit of edits) {
-    updated = `${updated.slice(0, edit.start)}${edit.replacement}${updated.slice(edit.end)}`;
-  }
-  return updated;
+  return applyRunReplacements(xml, replacements, "a:t");
 }
 
 const SLIDE_PART_RE = /^ppt\/slides\/slide(\d+)\.xml$/i;
@@ -282,7 +191,7 @@ export async function parsePptxDocument(
 
       const byPart = new Map<
         string,
-        Array<{ runs: readonly PptxTextRunSpan[]; translatedText: string }>
+        Array<{ runs: readonly TextRunSpan[]; translatedText: string }>
       >();
       const textsByPart = new Map<string, string[]>();
 

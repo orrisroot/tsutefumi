@@ -102,8 +102,10 @@ function decodePoStringLiteral(line: string): string {
       case "U": {
         const hex = line.slice(i + 2, i + 10);
         const code = /^[0-9a-fA-F]{8}$/.test(hex) ? Number.parseInt(hex, 16) : Number.NaN;
-        out += Number.isFinite(code) ? String.fromCodePoint(code) : "U";
-        i += 2 + (Number.isFinite(code) ? 8 : 0);
+        // Past the last Unicode code point, String.fromCodePoint throws
+        const valid = code <= 0x10ffff;
+        out += valid ? String.fromCodePoint(code) : "U";
+        i += 2 + (valid ? 8 : 0);
         break;
       }
       default: {
