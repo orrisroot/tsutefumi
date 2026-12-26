@@ -6,7 +6,6 @@ import type { WorkspaceAction, WorkspaceState } from "../state/workspaceState";
 import { documentCheckpointStore } from "../storage/documentCheckpointStore";
 import { historyStore, isPrivateHistoryId } from "../storage/historyStore";
 import { historyWriterFor } from "../storage/historyWriter";
-import { personalizationStore } from "../storage/personalizationStore";
 import type { HistorySummaryRecord, LLMProvider } from "../types";
 import type { DocumentTranslationOutput, ParsedDocument } from "../utils/documents";
 import {
@@ -14,15 +13,6 @@ import {
   type TranslationSettingsSnapshot,
 } from "../utils/translationSettings";
 import type { ExecuteTranslationOptions } from "./useTextTranslation";
-
-/**
- * Rules and glossary entries keep only their own text once the history they were taken from is
- * deleted: the excerpt and ids pointing at it go too. Failure leaves them as they were.
- */
-function forgetDeletedHistories(historyIds: readonly string[]): void {
-  if (historyIds.length === 0) return;
-  void personalizationStore.forgetHistories(historyIds).catch(() => {});
-}
 
 export interface UseWorkspaceActionsParams {
   workspace: WorkspaceState;
@@ -315,7 +305,6 @@ export function useWorkspaceActions({
     async (id: string) => {
       try {
         await historyStore.delete(id);
-        forgetDeletedHistories([id]);
         if (currentHistory?.id === id) {
           handleNewTranslation();
         }
@@ -330,8 +319,7 @@ export function useWorkspaceActions({
   const handleClearHistories = useCallback(
     async (keepFavorites: boolean) => {
       try {
-        const { deletedIds } = await historyStore.clear(keepFavorites);
-        forgetDeletedHistories(deletedIds);
+        await historyStore.clear(keepFavorites);
         // Saved progress of unfinished document translations holds document text too
         documentCheckpointStore.clearAll();
         if (

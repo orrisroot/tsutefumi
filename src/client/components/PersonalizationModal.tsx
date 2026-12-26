@@ -138,9 +138,19 @@ export function PersonalizationModal({
   const [rulePrefillState, setRulePrefillState] = useState<PreferenceRulePrefill | null>(
     initialRulePrefill,
   );
+  const [glossaryPrefillState, setGlossaryPrefillState] = useState<GlossaryEntryPrefill | null>(
+    initialGlossaryPrefill,
+  );
   const [openAddFormForTab, setOpenAddFormForTab] = useState<PersonalizationModalTab | null>(
     initialOpenAddForm ? initialTab : null,
   );
+
+  // Once saved or cancelled, the form the modal opened with stays closed when its tab is shown again
+  const handleInitialFormDone = () => {
+    setOpenAddFormForTab(null);
+    setRulePrefillState(null);
+    setGlossaryPrefillState(null);
+  };
 
   const [importMode, setImportMode] = useState<"merge" | "replace">("merge");
   const [pendingReplaceImport, setPendingReplaceImport] = useState<{
@@ -546,6 +556,7 @@ export function PersonalizationModal({
             defaultTargetLang={defaultTargetLang}
             initialOpenAddForm={openAddFormForTab === "rules"}
             initialPrefill={rulePrefillState}
+            onInitialFormDone={handleInitialFormDone}
             actions={actions.rules}
             consolidation={consolidation}
             onStatusNotice={setStatusNotice}
@@ -564,7 +575,8 @@ export function PersonalizationModal({
             tones={tones}
             defaultTargetLang={defaultTargetLang}
             initialOpenAddForm={openAddFormForTab === "glossary"}
-            initialPrefill={initialGlossaryPrefill}
+            initialPrefill={glossaryPrefillState}
+            onInitialFormDone={handleInitialFormDone}
             actions={actions.glossary}
             onSwitchToRuleFromSelection={handleSwitchToRuleFromSelection}
             onStatusNotice={setStatusNotice}

@@ -285,7 +285,8 @@ export const HistorySidebar = memo(function HistorySidebar({
                           {item.qa_count > 0 && (
                             <span className={badgeClass("teal")}>
                               <MessageSquare className="h-2.5 w-2.5" />
-                              {item.qa_count}
+                              {/* Counts messages; shown as exchanges, like the Q&A panel */}
+                              {Math.ceil(item.qa_count / 2)}
                             </span>
                           )}
                         </div>

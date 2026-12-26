@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { createHistoryStore, type UpsertTranslationParams } from "./historyStore";
+import { describe, expect, it, vi } from "vitest";
+import { createHistoryStore, historyStore, type UpsertTranslationParams } from "./historyStore";
+import { personalizationStore } from "./personalizationStore";
 import { createTsutefumiDbOpener, type TsutefumiDbOpener } from "./tsutefumiDb";
 
 /**
@@ -385,12 +386,14 @@ describe.each([
   });
 
   it("prunes oldest non-favorite records when maxNonFavoriteRecords is exceeded while preserving favorites", async () => {
+    const deleted: string[][] = [];
     const store = createHistoryStore({
       dbName: "test_db_prune",
       idbFactory: factoryBuilder(),
       now: makeClock(),
       generateId: makeIdGenerator(),
       maxNonFavoriteRecords: 2,
+      onDeleted: (ids) => deleted.push([...ids]),
     });
 
     const fav = await store.upsertTranslation({
@@ -448,6 +451,11 @@ describe.each([
     expect(list.total).toBe(3);
     expect(list.results.map((r) => r.id)).toEqual([n3.id, n2.id, fav.id]);
     expect(await store.get(n1.id)).toBeNull();
+    expect(deleted).toEqual([[n1.id]]);
+
+    await store.delete(n2.id);
+    await store.clear(true);
+    expect(deleted).toEqual([[n1.id], [n2.id], [n3.id]]);
   });
 
   it("projects lightweight summaries via listSummaries while preserving full-text search", async () => {
@@ -723,6 +731,35 @@ describe("historyStore summary cache (IndexedDB)", () => {
       expect(await listedOnChange).toEqual(["Theirs", "Mine"]);
     } finally {
       unsubscribe();
+    }
+  });
+
+  it("makes rules and terms forget histories the app's store deletes over its limit", async () => {
+    const forget = vi.spyOn(personalizationStore, "forgetHistories").mockResolvedValue(0);
+    try {
+      const ids: string[] = [];
+      for (let i = 0; i <= 500; i += 1) {
+        const record = await historyStore.upsertTranslation({
+          provider_id: "local-lm",
+          provider_name: "Local LM",
+          model_name: "qwen3",
+          source_lang: "en",
+          target_lang: "ja",
+          source_text: `Text ${i}`,
+          translated_text: "訳文",
+          reasoning_text: "",
+          tone: "standard",
+          custom_instruction: "",
+        });
+        ids.push(record.id);
+      }
+      const kept = new Set((await historyStore.list()).results.map((record) => record.id));
+      const pruned = ids.filter((id) => !kept.has(id));
+      expect(pruned).toHaveLength(1);
+      expect(forget.mock.calls).toEqual([[pruned]]);
+    } finally {
+      forget.mockRestore();
+      await historyStore.clear(false);
     }
   });
 });

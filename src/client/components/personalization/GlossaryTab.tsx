@@ -74,6 +74,8 @@ export interface GlossaryTabProps {
   defaultTargetLang: string;
   initialOpenAddForm?: boolean;
   initialPrefill?: GlossaryEntryPrefill | null;
+  /** The form was saved or cancelled, so it must not open again with the tab. */
+  onInitialFormDone?: () => void;
   actions: GlossaryActions;
   onSwitchToRuleFromSelection?: (excerpt: string) => void;
   onStatusNotice: (notice: StatusNotice) => void;
@@ -116,6 +118,7 @@ export function GlossaryTab({
   defaultTargetLang,
   initialOpenAddForm = false,
   initialPrefill = null,
+  onInitialFormDone,
   actions,
   onSwitchToRuleFromSelection,
   onStatusNotice,
@@ -187,6 +190,13 @@ export function GlossaryTab({
       ? selectedProfileFilter
       : defaultWritableProfileId;
 
+  const closeForm = () => {
+    setFormOpen(false);
+    setFormError(null);
+    setForm(makeEmptyGlossaryForm(defaultTargetLang, targetWriteProfileId));
+    onInitialFormDone?.();
+  };
+
   const openAddForm = () => {
     setForm(makeEmptyGlossaryForm(defaultTargetLang, targetWriteProfileId));
     setFormError(null);
@@ -245,8 +255,7 @@ export function GlossaryTab({
           ...(form.provenance ? { provenance: form.provenance } : {}),
         });
       }
-      setFormOpen(false);
-      setForm(makeEmptyGlossaryForm(defaultTargetLang, targetWriteProfileId));
+      closeForm();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : p.saveErrorFallback);
     } finally {
@@ -270,8 +279,7 @@ export function GlossaryTab({
     try {
       await onDeleteEntry(id);
       if (formOpen && form.id === id) {
-        setFormOpen(false);
-        setForm(makeEmptyGlossaryForm(defaultTargetLang, targetWriteProfileId));
+        closeForm();
       }
     } catch (err) {
       onStatusNotice({
@@ -284,8 +292,7 @@ export function GlossaryTab({
   const handleConfirmClearAll = async () => {
     try {
       await onClearEntries(clearableEntryIds);
-      setFormOpen(false);
-      setForm(makeEmptyGlossaryForm(defaultTargetLang, targetWriteProfileId));
+      closeForm();
     } catch (err) {
       onStatusNotice({
         kind: "error",
@@ -595,8 +602,7 @@ export function GlossaryTab({
             <button
               type="button"
               onClick={() => {
-                setFormOpen(false);
-                setFormError(null);
+                closeForm();
               }}
               className={buttonClass("secondary", "md")}
             >

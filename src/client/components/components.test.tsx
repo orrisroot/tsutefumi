@@ -13,7 +13,8 @@ import { HistorySidebar } from "./HistorySidebar";
 import { LazyMarkdownPreview } from "./LazyMarkdownPreview";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { ModelPicker } from "./ModelPicker";
-import { PersonalizationModal, type PersonalizationModalProps } from "./PersonalizationModal";
+import { PersonalizationModal } from "./PersonalizationModal";
+import { makePersonalizationModalProps } from "./personalizationModal.testProps";
 import { QAPanel } from "./QAPanel";
 
 const SAMPLE_LANGUAGES: LanguageOption[] = [
@@ -29,82 +30,6 @@ const SAMPLE_TONES: TonePreset[] = [
 
 function renderWithI18n(node: React.ReactNode): string {
   return renderToStaticMarkup(<I18nProvider>{node}</I18nProvider>);
-}
-
-/** Inert PersonalizationModal props; tests override only the groups they exercise. */
-function makePersonalizationModalProps(
-  overrides: {
-    data?: Partial<PersonalizationModalProps["data"]>;
-    status?: Partial<PersonalizationModalProps["status"]>;
-    initialView?: PersonalizationModalProps["initialView"];
-  } = {},
-): PersonalizationModalProps {
-  return {
-    data: {
-      profiles: [],
-      activeProfileIds: ["default"],
-      rules: [],
-      glossaryEntries: [],
-      ...overrides.data,
-    },
-    status: {
-      personalizationEnabled: true,
-      autoSuggestEnabled: false,
-      privateMode: false,
-      usingMemoryFallback: false,
-      hasProvider: false,
-      ...overrides.status,
-    },
-    display: { languages: SAMPLE_LANGUAGES, tones: SAMPLE_TONES, defaultTargetLang: "ja" },
-    initialView: overrides.initialView,
-    actions: {
-      toggleEnabled: () => {},
-      toggleAutoSuggest: async () => {},
-      profiles: {
-        add: async () => null,
-        update: async () => null,
-        remove: async () => false,
-        toggleActive: async () => {},
-      },
-      rules: {
-        add: async () => null,
-        update: async () => null,
-        toggle: async () => {},
-        remove: async () => {},
-        clear: async () => {},
-      },
-      glossary: {
-        add: async () => null,
-        update: async () => null,
-        toggle: async () => {},
-        remove: async () => {},
-        clear: async () => {},
-        exportCsv: async () => {},
-        importCsv: async () => ({ imported: 0, skipped: 0, invalidLanguage: 0 }),
-      },
-      backup: {
-        exportJson: async () => {},
-        importJson: async () => ({
-          profilesImported: 0,
-          preferenceRulesImported: 0,
-          glossaryEntriesImported: 0,
-          skipped: 0,
-        }),
-      },
-    },
-    consolidation: {
-      isRunning: false,
-      reasoning: "",
-      groups: [],
-      error: null,
-      completed: false,
-      run: () => {},
-      stop: () => {},
-      clear: () => {},
-      apply: async () => ({ created: [], removedIds: [], skippedGroups: 0 }),
-    },
-    onClose: () => {},
-  };
 }
 
 describe("React component rendering & security invariants", () => {
@@ -351,7 +276,9 @@ describe("React component rendering & security invariants", () => {
     expect(html).toContain("I am writing regarding the quotation.");
     expect(html).toContain("Private Mode is active");
     expect(html).toContain("Browser storage is unavailable");
-    expect(html).toContain(">4<");
+    // Four messages are two exchanges, the unit the Q&A panel counts in
+    expect(html).toContain(">2<");
+    expect(html).not.toContain(">4<");
 
     const closedHtml = renderWithI18n(
       <HistorySidebar

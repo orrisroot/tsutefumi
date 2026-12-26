@@ -45,6 +45,8 @@ export interface PreferenceRulesTabProps {
   defaultTargetLang: string;
   initialOpenAddForm?: boolean;
   initialPrefill?: PreferenceRulePrefill | null;
+  /** The form was saved or cancelled, so it must not open again with the tab. */
+  onInitialFormDone?: () => void;
   actions: PreferenceRuleActions;
   consolidation: ConsolidationController;
   onStatusNotice: (notice: StatusNotice) => void;
@@ -63,6 +65,7 @@ export function PreferenceRulesTab({
   defaultTargetLang,
   initialOpenAddForm = false,
   initialPrefill = null,
+  onInitialFormDone,
   actions,
   consolidation,
   onStatusNotice,
@@ -94,7 +97,10 @@ export function PreferenceRulesTab({
     formKeyRef.current += 1;
     setEditing({ key: formKeyRef.current, initial });
   };
-  const closeForm = () => setEditing(null);
+  const closeForm = () => {
+    setEditing(null);
+    onInitialFormDone?.();
+  };
   const [confirmingClear, setConfirmingClear] = useState(false);
   /** The rule whose delete button was pressed: deleting it waits for a confirmation. */
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
