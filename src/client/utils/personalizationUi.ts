@@ -6,6 +6,7 @@ import type {
   PreferenceRuleCategory,
   RuleApplyTarget,
   RuleOrigin,
+  RuleProfileRecord,
   RuleScope,
 } from "../types";
 
@@ -121,6 +122,16 @@ export function resolveAppliesToForCategoryChange(
     return ["translate", "qa"];
   }
   return [...currentAppliesTo];
+}
+
+/** A profile's name; the default profile's is translated until the user renames it. */
+export function getProfileName(
+  profile: Pick<RuleProfileRecord, "is_default" | "name">,
+  labels: { defaultProfileName: string },
+): string {
+  return profile.is_default && profile.name === "Default"
+    ? labels.defaultProfileName
+    : profile.name;
 }
 
 export function getSpecificLanguages(languages: readonly LanguageOption[]): LanguageOption[] {

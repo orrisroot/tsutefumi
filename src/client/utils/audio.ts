@@ -193,6 +193,7 @@ export function isLiveAudioRecordingSupported(): boolean {
     typeof window !== "undefined" &&
     typeof window.WebSocket !== "undefined" &&
     typeof getAudioContextConstructor() === "function" &&
+    typeof AudioWorkletNode !== "undefined" &&
     typeof navigator !== "undefined" &&
     typeof navigator.mediaDevices?.getUserMedia === "function"
   );
@@ -297,49 +298,6 @@ export function createPcm16Resampler(
       view.setInt16(i * 2, Math.round(sample < 0 ? sample * 0x8000 : sample * 0x7fff), true);
     });
     return bytes;
-  };
-}
-
-export interface PcmCapture {
-  stop(): void;
-}
-
-/** Capture microphone audio from a Web Audio context as 16 kHz PCM16 chunks. */
-export function startPcmCapture(
-  audioContext: AudioContext,
-  stream: MediaStream,
-  onChunk: (chunk: Uint8Array<ArrayBuffer>) => void,
-): PcmCapture {
-  const source = audioContext.createMediaStreamSource(stream);
-  const processor = audioContext.createScriptProcessor(4096, 1, 1);
-  const sink = audioContext.createGain();
-  sink.gain.value = 0;
-  source.connect(processor);
-  processor.connect(sink);
-  sink.connect(audioContext.destination);
-  const toPcm16 = createPcm16Resampler(audioContext.sampleRate);
-  let stopped = false;
-  processor.onaudioprocess = (event) => {
-    if (stopped) return;
-    const pcm = toPcm16(event.inputBuffer.getChannelData(0));
-    if (pcm.byteLength > 0) {
-      onChunk(pcm);
-    }
-  };
-  void audioContext.resume().catch(() => {});
-  return {
-    stop() {
-      if (stopped) return;
-      stopped = true;
-      processor.onaudioprocess = null;
-      try {
-        source.disconnect();
-        processor.disconnect();
-        sink.disconnect();
-      } catch {
-        // Ignore disconnect errors during cleanup
-      }
-    },
   };
 }
 

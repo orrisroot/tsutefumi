@@ -15,6 +15,7 @@ import {
   formatRuleScopeBadge,
   getPreferenceCategoryLabel,
   getPreferenceOriginLabel,
+  getProfileName,
   getSpecificLanguages,
   type StatusNotice,
 } from "../../utils/personalizationUi";
@@ -44,6 +45,8 @@ export interface PreferenceRulesTabProps {
   defaultTargetLang: string;
   initialOpenAddForm?: boolean;
   initialPrefill?: PreferenceRulePrefill | null;
+  /** The form was saved or cancelled, so it must not open again with the tab. */
+  onInitialFormDone?: () => void;
   actions: PreferenceRuleActions;
   consolidation: ConsolidationController;
   onStatusNotice: (notice: StatusNotice) => void;
@@ -62,6 +65,7 @@ export function PreferenceRulesTab({
   defaultTargetLang,
   initialOpenAddForm = false,
   initialPrefill = null,
+  onInitialFormDone,
   actions,
   consolidation,
   onStatusNotice,
@@ -93,7 +97,10 @@ export function PreferenceRulesTab({
     formKeyRef.current += 1;
     setEditing({ key: formKeyRef.current, initial });
   };
-  const closeForm = () => setEditing(null);
+  const closeForm = () => {
+    setEditing(null);
+    onInitialFormDone?.();
+  };
   const [confirmingClear, setConfirmingClear] = useState(false);
   /** The rule whose delete button was pressed: deleting it waits for a confirmation. */
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -291,9 +298,7 @@ export function PreferenceRulesTab({
                     </p>
                     <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
                       {profiles.length > 1 && profile && (
-                        <span className={badgeClass("indigo")}>
-                          {profile.is_default ? p.defaultProfileName : profile.name}
-                        </span>
+                        <span className={badgeClass("indigo")}>{getProfileName(profile, p)}</span>
                       )}
                       <span className={badgeClass("emerald")}>
                         {getPreferenceCategoryLabel(rule.category, p)}

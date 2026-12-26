@@ -8,8 +8,6 @@ import {
 import { decodeSegmentBatch, encodeSegmentBatch, SEGMENT_BATCH_INSTRUCTION } from "./chunking";
 import {
   applyTranslatedParagraphsToXml,
-  decodeXmlEntities,
-  escapeXmlText,
   extractDocxParagraphs,
   parseDocxDocument,
 } from "./docxDoc";
@@ -19,6 +17,7 @@ import { pdfPagesToMarkdown, reconstructPdfPageLines } from "./pdfDoc";
 import { parsePlainTextDocument } from "./plainTextDoc";
 import { parseSrtDocument } from "./srtDoc";
 import { buildTranslatedFilename, detectDocumentFormat, formatFileSize } from "./types";
+import { decodeXmlEntities, escapeXmlText } from "./xmlText";
 import { readZipEntries, writeZipEntries } from "./zip";
 
 describe("document helpers", () => {

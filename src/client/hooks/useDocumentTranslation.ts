@@ -152,6 +152,7 @@ export function useDocumentTranslation({
   const [docAppliedSettings, setDocAppliedSettings] = useState<TranslationSettingsSnapshot | null>(
     null,
   );
+  const [docOutputIsPrivate, setDocOutputIsPrivate] = useState(false);
   const [docError, setDocError] = useState<string | null>(null);
   const [resumableCheckpoint, setResumableCheckpoint] = useState<DocumentCheckpoint | null>(null);
   /** The document a fresh start was asked for while its progress is saved, until confirmed. */
@@ -426,6 +427,7 @@ export function useDocumentTranslation({
           documentCheckpointStore.clear(activeFingerprint);
           setResumableCheckpoint(null);
           setDocOutput(result);
+          setDocOutputIsPrivate(keepPrivate());
           setDocAppliedSettings({
             ...requestedSnapshot,
             modelName: resolvedModelName || requestedSnapshot.modelName,
@@ -508,6 +510,8 @@ export function useDocumentTranslation({
     docProgress,
     docOutput,
     docAppliedSettings,
+    /** The output was made in Private Mode, so it stays out of the history even afterwards. */
+    docOutputIsPrivate,
     docError,
     /** Personalization signature for the current document and settings ("" without a document). */
     personalizationSignature: currentPersonalizationSignature,

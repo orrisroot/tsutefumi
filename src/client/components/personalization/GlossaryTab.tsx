@@ -19,6 +19,7 @@ import type {
 import {
   formatRuleScopeBadge,
   getPreferenceOriginLabel,
+  getProfileName,
   getSpecificLanguages,
   type StatusNotice,
 } from "../../utils/personalizationUi";
@@ -73,6 +74,8 @@ export interface GlossaryTabProps {
   defaultTargetLang: string;
   initialOpenAddForm?: boolean;
   initialPrefill?: GlossaryEntryPrefill | null;
+  /** The form was saved or cancelled, so it must not open again with the tab. */
+  onInitialFormDone?: () => void;
   actions: GlossaryActions;
   onSwitchToRuleFromSelection?: (excerpt: string) => void;
   onStatusNotice: (notice: StatusNotice) => void;
@@ -115,6 +118,7 @@ export function GlossaryTab({
   defaultTargetLang,
   initialOpenAddForm = false,
   initialPrefill = null,
+  onInitialFormDone,
   actions,
   onSwitchToRuleFromSelection,
   onStatusNotice,
@@ -186,6 +190,13 @@ export function GlossaryTab({
       ? selectedProfileFilter
       : defaultWritableProfileId;
 
+  const closeForm = () => {
+    setFormOpen(false);
+    setFormError(null);
+    setForm(makeEmptyGlossaryForm(defaultTargetLang, targetWriteProfileId));
+    onInitialFormDone?.();
+  };
+
   const openAddForm = () => {
     setForm(makeEmptyGlossaryForm(defaultTargetLang, targetWriteProfileId));
     setFormError(null);
@@ -244,8 +255,7 @@ export function GlossaryTab({
           ...(form.provenance ? { provenance: form.provenance } : {}),
         });
       }
-      setFormOpen(false);
-      setForm(makeEmptyGlossaryForm(defaultTargetLang, targetWriteProfileId));
+      closeForm();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : p.saveErrorFallback);
     } finally {
@@ -269,8 +279,7 @@ export function GlossaryTab({
     try {
       await onDeleteEntry(id);
       if (formOpen && form.id === id) {
-        setFormOpen(false);
-        setForm(makeEmptyGlossaryForm(defaultTargetLang, targetWriteProfileId));
+        closeForm();
       }
     } catch (err) {
       onStatusNotice({
@@ -283,8 +292,7 @@ export function GlossaryTab({
   const handleConfirmClearAll = async () => {
     try {
       await onClearEntries(clearableEntryIds);
-      setFormOpen(false);
-      setForm(makeEmptyGlossaryForm(defaultTargetLang, targetWriteProfileId));
+      closeForm();
     } catch (err) {
       onStatusNotice({
         kind: "error",
@@ -544,7 +552,7 @@ export function GlossaryTab({
                 >
                   {writableProfiles.map((prof) => (
                     <option key={prof.id} value={prof.id}>
-                      {prof.is_default ? p.defaultProfileName : prof.name}
+                      {getProfileName(prof, p)}
                     </option>
                   ))}
                 </select>
@@ -594,8 +602,7 @@ export function GlossaryTab({
             <button
               type="button"
               onClick={() => {
-                setFormOpen(false);
-                setFormError(null);
+                closeForm();
               }}
               className={buttonClass("secondary", "md")}
             >
@@ -668,9 +675,7 @@ export function GlossaryTab({
 
                     <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
                       {profiles.length > 1 && profile && (
-                        <span className={badgeClass("indigo")}>
-                          {profile.is_default ? p.defaultProfileName : profile.name}
-                        </span>
+                        <span className={badgeClass("indigo")}>{getProfileName(profile, p)}</span>
                       )}
                       <span className={badgeClass("neutral")}>
                         {formatRuleScopeBadge(entry.scope, specificLanguages, p)}

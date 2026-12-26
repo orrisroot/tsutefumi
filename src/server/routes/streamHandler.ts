@@ -19,6 +19,7 @@ import { LLMClientError } from "../services/llmErrors.ts";
 import type { LogFields, StructuredLogger } from "../services/logger.ts";
 import {
   buildRateLimitMessage,
+  MODELS_DISCOVERY_RATE_LIMIT_SCOPE,
   type ModelDiscoveryCache,
   redactProviderModelIds,
   redactRealModelId,
@@ -273,6 +274,16 @@ async function resolveStreamTarget(
       candidate.modelVariants.some((variant) => variant.publicModelId === trimmedModel);
 
     if (!cached && !shouldSkipDiscovery) {
+      // A provider that asked us to wait is not asked again for every unknown model ID.
+      const blocked = await deps.rateLimitGuard.check(candidate, MODELS_DISCOVERY_RATE_LIMIT_SCOPE);
+      if (blocked) {
+        throw new LLMClientError(
+          buildRateLimitMessage(candidate, blocked),
+          429,
+          "upstream_http",
+          blocked.retryAfterSeconds,
+        );
+      }
       try {
         const discovered = await deps.discoveryCache.discover(candidate, 15);
         cached =
@@ -898,31 +909,33 @@ export function createLlmStreamHandler<TData, TEvent extends AnyStreamEvent>(
       return admitted;
     }
     const { data, target, releaseSlot } = admitted;
-    const { provider } = target;
-    const requestId = c.get("requestId") ?? "";
-    const messages = spec.buildMessages(data);
-    const temperature = spec.getTemperature(provider);
-    const maxTokens = spec.getMaxTokens(provider);
-    // The prompt cache key is sent by default; a provider opts out with
-    // `prompt_cache_key: false` in providers.json (no automatic retry without
-    // it — strict providers need the explicit opt-out). The client identity
-    // is mixed in (inside the HMAC) so one client's histories do not share a
-    // routing/accounting bucket with another's.
-    const cacheKeyMaterial = provider.promptCacheKey
-      ? spec.getPromptCacheKeyMaterial?.(data)
-      : undefined;
-    const promptCacheKey = cacheKeyMaterial
-      ? derivePromptCacheKey(
-          resolveModelIdSecret(provider.modelIdSecret),
-          `${deps.getClientKey(c)}\0${cacheKeyMaterial}`,
-        ) || null
-      : null;
-
-    c.header("X-Accel-Buffering", "no");
-    c.header("Cache-Control", "no-cache");
-
-    const releaseActiveStream = deps.telemetry.recordStreamStart();
+    let releaseActiveStream: () => void = () => {};
+    // From here on every exit frees the slot, including a failure while the prompt is built.
     try {
+      const { provider } = target;
+      const requestId = c.get("requestId") ?? "";
+      const messages = spec.buildMessages(data);
+      const temperature = spec.getTemperature(provider);
+      const maxTokens = spec.getMaxTokens(provider);
+      // The prompt cache key is sent by default; a provider opts out with
+      // `prompt_cache_key: false` in providers.json (no automatic retry without
+      // it — strict providers need the explicit opt-out). The client identity
+      // is mixed in (inside the HMAC) so one client's histories do not share a
+      // routing/accounting bucket with another's.
+      const cacheKeyMaterial = provider.promptCacheKey
+        ? spec.getPromptCacheKeyMaterial?.(data)
+        : undefined;
+      const promptCacheKey = cacheKeyMaterial
+        ? derivePromptCacheKey(
+            resolveModelIdSecret(provider.modelIdSecret),
+            `${deps.getClientKey(c)}\0${cacheKeyMaterial}`,
+          ) || null
+        : null;
+
+      c.header("X-Accel-Buffering", "no");
+      c.header("Cache-Control", "no-cache");
+
+      releaseActiveStream = deps.telemetry.recordStreamStart();
       return streamSSE(c, async (stream) => {
         const run: StreamRun<TData, TEvent> = {
           deps,

@@ -34,6 +34,12 @@ const DEFAULT_MIN_SPEECH_MS = 200;
 /** Utterances that may wait for a final transcript before newer ones are skipped. */
 const DEFAULT_MAX_PENDING_FINALS = 20;
 
+/**
+ * Shorter pieces are joined before they are analyzed. Each kept chunk has a fixed cost, so
+ * single-sample messages would otherwise grow one utterance to over 100 MB.
+ */
+const MIN_CHUNK_MS = 20;
+
 /** The speech-to-text provider is too slow for the incoming audio, so speech was skipped. */
 export class RealtimeBacklogError extends Error {
   constructor() {
@@ -111,6 +117,9 @@ export class RealtimeTranscriptionSession {
   private readonly maxPendingFinals: number;
   private readonly sampleRate: number;
 
+  /** Audio too short to analyze yet; `carryBytes` of it are filled. */
+  private readonly carry: Uint8Array;
+  private carryBytes = 0;
   private active = false;
   private utteranceId = 0;
   private utteranceParts: UtteranceChunk[] = [];
@@ -144,13 +153,26 @@ export class RealtimeTranscriptionSession {
     this.minSpeechMs = options.minSpeechMs ?? DEFAULT_MIN_SPEECH_MS;
     this.maxPendingFinals = options.maxPendingFinals ?? DEFAULT_MAX_PENDING_FINALS;
     this.sampleRate = options.sampleRate ?? REALTIME_SAMPLE_RATE;
+    const minChunkSamples = Math.max(1, Math.ceil((this.sampleRate * MIN_CHUNK_MS) / 1000));
+    this.carry = new Uint8Array(minChunkSamples * REALTIME_BYTES_PER_SAMPLE);
   }
 
   appendPcm(rawChunk: Uint8Array): void {
     if (this.finished || this.closed) return;
     const byteLength = rawChunk.byteLength - (rawChunk.byteLength % REALTIME_BYTES_PER_SAMPLE);
     if (byteLength <= 0) return;
-    const chunk = rawChunk.slice(0, byteLength);
+    const incoming = rawChunk.subarray(0, byteLength);
+    if (this.carryBytes + byteLength < this.carry.byteLength) {
+      this.carry.set(incoming, this.carryBytes);
+      this.carryBytes += byteLength;
+      return;
+    }
+    const chunk = concatPcm([this.carry.subarray(0, this.carryBytes), incoming]);
+    this.carryBytes = 0;
+    this.processChunk(chunk);
+  }
+
+  private processChunk(chunk: Uint8Array): void {
     const durationMs = (chunk.byteLength / REALTIME_BYTES_PER_SAMPLE / this.sampleRate) * 1000;
     const voiced = computePcm16Rms(chunk) >= this.vadThreshold;
 
@@ -306,6 +328,10 @@ export class RealtimeTranscriptionSession {
   finish(): Promise<void> {
     if (this.finishPromise) return this.finishPromise;
     this.finished = true;
+    if (this.carryBytes > 0) {
+      this.processChunk(this.carry.slice(0, this.carryBytes));
+      this.carryBytes = 0;
+    }
     if (this.active) {
       this.finalizeUtterance();
     }

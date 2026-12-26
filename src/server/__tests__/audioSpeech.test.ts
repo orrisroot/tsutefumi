@@ -5,7 +5,7 @@ import {
   synthesizeSpeech,
   type TranscribeAudioParams,
   transcribeAudio,
-} from "../services/llmClient.ts";
+} from "../services/speechClient.ts";
 import { formatTtsLanguage } from "../services/speechLanguage.ts";
 import {
   parseAudioDataUrl,

@@ -4,7 +4,7 @@ import { MAX_PROFILE_DESC_CHARS, MAX_PROFILE_NAME_CHARS } from "../../../shared/
 import type { ProfileActions } from "../../hooks/usePersonalization";
 import { interpolate, useI18n } from "../../i18n";
 import type { GlossaryEntryRecord, PreferenceRuleRecord, RuleProfileRecord } from "../../types";
-import type { StatusNotice } from "../../utils/personalizationUi";
+import { getProfileName, type StatusNotice } from "../../utils/personalizationUi";
 import { ConfirmDeleteBox } from "../ui/ConfirmDeleteBox";
 import { Switch } from "../ui/Switch";
 import {
@@ -75,7 +75,7 @@ export function ProfilesTab({
     if (profile.read_only) return;
     setForm({
       id: profile.id,
-      name: profile.is_default && profile.name === "Default" ? p.defaultProfileName : profile.name,
+      name: getProfileName(profile, p),
       description: profile.description,
     });
     setFormError(null);
@@ -209,8 +209,7 @@ export function ProfilesTab({
           const isLastActive = isActive && activeProfileIds.length <= 1;
           const ruleCount = rules.filter((r) => r.profile_id === profile.id).length;
           const glossaryCount = glossaryEntries.filter((g) => g.profile_id === profile.id).length;
-          const displayName =
-            profile.is_default && profile.name === "Default" ? p.defaultProfileName : profile.name;
+          const displayName = getProfileName(profile, p);
 
           return (
             <li key={profile.id} className={listItemClass(isActive)}>

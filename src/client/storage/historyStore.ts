@@ -1,4 +1,5 @@
 import type { HistorySummaryRecord, QAMessage, TranslationHistoryRecord } from "../types";
+import { personalizationStore } from "./personalizationStore";
 import {
   createTabSyncChannel,
   createTsutefumiDbOpener,
@@ -89,6 +90,8 @@ export interface CreateHistoryStoreOptions {
   now?: () => string;
   generateId?: () => string;
   maxNonFavoriteRecords?: number;
+  /** Called with the ids of deleted records, whether the user or the size limit deleted them. */
+  onDeleted?: (ids: readonly string[]) => void;
 }
 
 export const generateHistoryId = generateClientId;
@@ -283,6 +286,10 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
   const tabSync = createTabSyncChannel(`${SYNC_CHANNEL_NAME}:${dbOpener.dbName}`);
   const notifyOtherTabs = () => tabSync.notify();
 
+  const reportDeleted = (ids: readonly string[]) => {
+    if (ids.length > 0) options?.onDeleted?.(ids);
+  };
+
   const openDb = () => dbOpener.openDb();
 
   // Summaries of every stored record, kept in step with this tab's writes, so refreshing the
@@ -319,6 +326,7 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
       for (const record of saved) summaryCache.set(record.id, toHistorySummary(record));
     }
     notifyOtherTabs();
+    reportDeleted(removedIds);
   };
 
   /** Reads every record and returns the summaries of those `keep` accepts, unsorted. */
@@ -518,9 +526,9 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
           const nonFavorites = Array.from(memoryFallback.values())
             .filter((item) => !item.is_favorite)
             .sort(compareRecordsDesc);
-          for (const stale of nonFavorites.slice(maxNonFavoriteRecords)) {
-            memoryFallback.delete(stale.id);
-          }
+          const staleIds = nonFavorites.slice(maxNonFavoriteRecords).map((item) => item.id);
+          for (const id of staleIds) memoryFallback.delete(id);
+          reportDeleted(staleIds);
         }
         notifyOtherTabs();
         return cloneRecord(record);
@@ -680,6 +688,7 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
       if (!db) {
         memoryFallback.delete(id);
         notifyOtherTabs();
+        reportDeleted([id]);
         return;
       }
 
@@ -703,6 +712,7 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
           }
         }
         notifyOtherTabs();
+        reportDeleted(deletedIds);
         return { deleted: deletedIds.length, deletedIds };
       }
 
@@ -735,4 +745,10 @@ export function createHistoryStore(options?: CreateHistoryStoreOptions): History
   };
 }
 
-export const historyStore = createHistoryStore();
+export const historyStore = createHistoryStore({
+  // Rules and glossary entries keep only their own text once the history they were taken from is
+  // deleted: the excerpt and ids pointing at it go too. Failure leaves them as they were.
+  onDeleted: (ids) => {
+    void personalizationStore.forgetHistories(ids).catch(() => {});
+  },
+});

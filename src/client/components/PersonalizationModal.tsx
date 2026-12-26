@@ -27,7 +27,7 @@ import type {
   RuleProfileRecord,
   TonePreset,
 } from "../types";
-import type { StatusNotice } from "../utils/personalizationUi";
+import { getProfileName, type StatusNotice } from "../utils/personalizationUi";
 import { type GlossaryEntryPrefill, GlossaryTab } from "./personalization/GlossaryTab";
 import type { PreferenceRulePrefill } from "./personalization/PreferenceRuleForm";
 import { PreferenceRulesTab } from "./personalization/PreferenceRulesTab";
@@ -138,9 +138,19 @@ export function PersonalizationModal({
   const [rulePrefillState, setRulePrefillState] = useState<PreferenceRulePrefill | null>(
     initialRulePrefill,
   );
+  const [glossaryPrefillState, setGlossaryPrefillState] = useState<GlossaryEntryPrefill | null>(
+    initialGlossaryPrefill,
+  );
   const [openAddFormForTab, setOpenAddFormForTab] = useState<PersonalizationModalTab | null>(
     initialOpenAddForm ? initialTab : null,
   );
+
+  // Once saved or cancelled, the form the modal opened with stays closed when its tab is shown again
+  const handleInitialFormDone = () => {
+    setOpenAddFormForTab(null);
+    setRulePrefillState(null);
+    setGlossaryPrefillState(null);
+  };
 
   const [importMode, setImportMode] = useState<"merge" | "replace">("merge");
   const [pendingReplaceImport, setPendingReplaceImport] = useState<{
@@ -385,8 +395,7 @@ export function PersonalizationModal({
                 {profiles.map((prof) => {
                   const active = activeProfileIds.includes(prof.id);
                   const lastActive = active && activeProfileIds.length <= 1;
-                  const name =
-                    prof.is_default && prof.name === "Default" ? p.defaultProfileName : prof.name;
+                  const name = getProfileName(prof, p);
                   return (
                     <button
                       key={prof.id}
@@ -525,7 +534,7 @@ export function PersonalizationModal({
               <option value="all">{p.profileFilterAll}</option>
               {profiles.map((prof) => (
                 <option key={prof.id} value={prof.id}>
-                  {prof.is_default && prof.name === "Default" ? p.defaultProfileName : prof.name}
+                  {getProfileName(prof, p)}
                 </option>
               ))}
             </select>
@@ -547,6 +556,7 @@ export function PersonalizationModal({
             defaultTargetLang={defaultTargetLang}
             initialOpenAddForm={openAddFormForTab === "rules"}
             initialPrefill={rulePrefillState}
+            onInitialFormDone={handleInitialFormDone}
             actions={actions.rules}
             consolidation={consolidation}
             onStatusNotice={setStatusNotice}
@@ -565,7 +575,8 @@ export function PersonalizationModal({
             tones={tones}
             defaultTargetLang={defaultTargetLang}
             initialOpenAddForm={openAddFormForTab === "glossary"}
-            initialPrefill={initialGlossaryPrefill}
+            initialPrefill={glossaryPrefillState}
+            onInitialFormDone={handleInitialFormDone}
             actions={actions.glossary}
             onSwitchToRuleFromSelection={handleSwitchToRuleFromSelection}
             onStatusNotice={setStatusNotice}

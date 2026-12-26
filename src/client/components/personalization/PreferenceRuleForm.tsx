@@ -18,6 +18,7 @@ import type {
 } from "../../types";
 import {
   getPreferenceCategoryLabel,
+  getProfileName,
   resolveAppliesToForCategoryChange,
   toggleRuleApplyTarget,
 } from "../../utils/personalizationUi";
@@ -228,7 +229,7 @@ export function PreferenceRuleForm({
             >
               {writableProfiles.map((prof) => (
                 <option key={prof.id} value={prof.id}>
-                  {prof.is_default ? p.defaultProfileName : prof.name}
+                  {getProfileName(prof, p)}
                 </option>
               ))}
             </select>

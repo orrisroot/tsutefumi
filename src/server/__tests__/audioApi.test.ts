@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../app.ts";
+import { LLMClientError } from "../services/llmErrors.ts";
 import type {
   SynthesizedSpeech,
   SynthesizedSpeechStream,
@@ -7,8 +8,7 @@ import type {
   SynthesizeSpeechStreamParams,
   TranscribeAudioParams,
   TranscribeAudioResult,
-} from "../services/llmClient.ts";
-import { LLMClientError } from "../services/llmErrors.ts";
+} from "../services/speechClient.ts";
 
 const PROVIDERS = [
   {

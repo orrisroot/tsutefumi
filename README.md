@@ -212,8 +212,8 @@ Copy `.env.example` to `.env` if needed. The server loads `.env` at startup when
 | `TRUSTED_AUTH_REQUIRED`         | _(auto)_                   | `401` for `/api/*` without the identity header; `true` when `TRUSTED_AUTH_USER_HEADER` is set                      |
 | `RATE_LIMIT_WINDOW_SECONDS`     | `60`                       | Sliding window duration in seconds for API rate limiting (IPv6 clients are bucketed by `/64` prefix)               |
 | `RATE_LIMIT_MAX_REQUESTS`       | `60`                       | Maximum rate-limited `/api/*` requests per client key per window (`0` disables)                                    |
-| `MAX_CONCURRENT_STREAMS`        | `10`                       | Maximum active SSE streams across all clients; speech requests get the same limit separately (`0` disables)        |
-| `MAX_CONCURRENT_STREAMS_PER_IP` | `3`                        | Maximum active SSE streams per client key; speech requests get the same limit separately (`0` disables)            |
+| `MAX_CONCURRENT_STREAMS`        | `10`                       | Maximum active SSE streams across all clients; speech and uploads have the same limit separately (`0` disables)    |
+| `MAX_CONCURRENT_STREAMS_PER_IP` | `3`                        | Maximum active SSE streams per client key; speech and uploads have the same limit separately (`0` disables)        |
 | `LOG_LEVEL`                     | `info`                     | Structured log verbosity (`debug`, `info`, `warn`, `error`, `silent`)                                              |
 | `LOG_FORMAT`                    | `json`                     | Structured log output format (`json` NDJSON or human-readable `pretty`)                                            |
 | `METRICS_ENABLED`               | `false`                    | Set `true` to enable `GET /api/metrics` (JSON and Prometheus); requires `METRICS_AUTH_TOKEN`                       |

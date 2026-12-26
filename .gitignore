@@ -4,7 +4,8 @@ dist/
 
 # Local secrets & environment
 .env
-.env.local
+.env.*
+!.env.example
 providers.json
 
 # OS / Editor

@@ -2,6 +2,7 @@ import { Sparkles, X } from "lucide-react";
 import { MAX_CUSTOM_INSTRUCTION_CHARS } from "../../shared/constants.ts";
 import { useI18n } from "../i18n";
 import type { TonePreset } from "../types";
+import { isImeKeyEvent } from "../utils/ime";
 import { chipClass, fieldClass } from "./ui/styles";
 
 interface ToneBarProps {
@@ -67,7 +68,7 @@ export function ToneBar({
                 onCustomInstructionChange(e.target.value.slice(0, MAX_CUSTOM_INSTRUCTION_CHARS))
               }
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                if (e.key === "Enter" && !isImeKeyEvent(e.nativeEvent)) {
                   e.preventDefault();
                   onSubmitCustomInstruction();
                 }
@@ -76,7 +77,7 @@ export function ToneBar({
               placeholder={tb.customPlaceholder}
               className={`${fieldClass("sm", { trailingButton: true })} w-full`}
             />
-            {customInstruction && (
+            {customInstruction && !disabled && (
               <button
                 type="button"
                 onClick={() => onCustomInstructionChange("")}

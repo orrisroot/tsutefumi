@@ -32,6 +32,7 @@ import { api } from "../api/client";
 import { releaseAbortController, replaceAbortController, runLlmStream } from "../api/llmStream";
 import { interpolate, useI18n } from "../i18n";
 import type { FormatStreamResult, MarkdownFormatTemplate } from "../types";
+import { isImeKeyEvent } from "../utils/ime";
 import { neutralizeRemoteImages } from "../utils/markdownImages";
 import {
   buildDirectMarkdown,
@@ -100,7 +101,6 @@ export function SaveMarkdownModal({
   const [tab, setTab] = useState<SaveModalTab>(hasProvider ? "ai" : "direct");
   const [template, setTemplate] = useState<MarkdownFormatTemplate>("document");
   const [customInstruction, setCustomInstruction] = useState("");
-  const [isComposingInstruction, setIsComposingInstruction] = useState(false);
 
   const [aiMarkdown, setAiMarkdown] = useState("");
   const [aiReasoning, setAiReasoning] = useState("");
@@ -393,10 +393,8 @@ export function SaveMarkdownModal({
                 type="text"
                 value={customInstruction}
                 onChange={(e) => setCustomInstruction(e.target.value)}
-                onCompositionStart={() => setIsComposingInstruction(true)}
-                onCompositionEnd={() => setIsComposingInstruction(false)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !isComposingInstruction && !isFormatting) {
+                  if (e.key === "Enter" && !isImeKeyEvent(e.nativeEvent) && !isFormatting) {
                     e.preventDefault();
                     void handleRunFormat();
                   }

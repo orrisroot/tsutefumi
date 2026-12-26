@@ -56,6 +56,14 @@ export function parseSrtCues(rawText: string): SrtCue[] {
   return cues;
 }
 
+/** A translation as cue text: a blank line in it would end the cue and lose what follows. */
+export function toCueText(translated: string): string {
+  return translated
+    .split(/\r?\n/)
+    .filter((line) => line.trim())
+    .join("\n");
+}
+
 export function serializeSrtCues(cues: readonly SrtCue[]): string {
   return `${cues.map((cue) => `${cue.index}\n${cue.timecode}\n${cue.text}`).join("\n\n")}\n`;
 }
@@ -122,7 +130,7 @@ export function parseSrtDocument(
         const targetCue = rebuiltCues[cueIdx];
         const translatedText = flatTranslated[i];
         if (targetCue && translatedText !== undefined) {
-          targetCue.text = translatedText;
+          targetCue.text = toCueText(translatedText);
         }
       });
 

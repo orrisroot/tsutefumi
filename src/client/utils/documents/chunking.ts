@@ -68,7 +68,9 @@ export function splitTextIntoChunks(text: string, maxChars = DEFAULT_TEXT_CHUNK_
       }
 
       if (splitAt === -1) {
-        splitAt = maxChars;
+        // Never between the two halves of an emoji or a rare kanji
+        const splitsPair = maxChars > 1 && (rest.codePointAt(maxChars - 1) ?? 0) > 0xffff;
+        splitAt = splitsPair ? maxChars - 1 : maxChars;
       }
 
       chunks.push(rest.slice(0, splitAt).trimEnd());

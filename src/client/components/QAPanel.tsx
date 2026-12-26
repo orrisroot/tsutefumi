@@ -12,7 +12,7 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
-import { memo, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { MAX_QA_QUESTION_CHARS } from "../../shared/constants.ts";
 import { interpolate, useI18n } from "../i18n";
 import type {
@@ -22,6 +22,7 @@ import type {
   RuleProfileRecord,
   TonePreset,
 } from "../types";
+import { isImeKeyEvent } from "../utils/ime";
 import {
   downloadMarkdownFile,
   suggestMarkdownFilename,
@@ -41,6 +42,9 @@ export interface QAPanelHandle {
   focusInput: () => void;
   scrollIntoView: () => void;
 }
+
+/** How far below the visible area the end of an answer may be and still be followed. */
+const FOLLOW_MARGIN_PX = 24;
 
 type PendingPanelAction = {
   id: number;
@@ -115,6 +119,7 @@ export const QAPanel = memo(function QAPanel({
   const [confirmingClear, setConfirmingClear] = useState(false);
   const sectionRef = useRef<HTMLElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const logRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const extractPanelRef = useRef<HTMLElement | null>(null);
   const lastDraftIdRef = useRef<number | null>(null);
@@ -162,11 +167,42 @@ export const QAPanel = memo(function QAPanel({
     setPendingAction({ id: ++nextActionIdRef.current, type: "focus-end" });
   }, [draftQuestion]);
 
+  // The page follows an answer while its end is in view; scrolling away to read something else
+  // stops that, and scrolling back resumes it.
+  const followAnswerRef = useRef(false);
+  const wasStreamingRef = useRef(isStreaming);
   useEffect(() => {
-    if (messages.length > 0 || streamingAnswer.length > 0 || isStreaming) {
-      bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    if (!isStreaming) return;
+    const updateFollowing = () => {
+      const log = logRef.current?.getBoundingClientRect();
+      const end = bottomRef.current?.getBoundingClientRect();
+      if (!log || !end) return;
+      followAnswerRef.current =
+        end.top <= Math.min(log.bottom, window.innerHeight) + FOLLOW_MARGIN_PX &&
+        end.bottom >= Math.max(log.top, 0);
+    };
+    // Capturing, so that scrolling inside the log counts too
+    document.addEventListener("scroll", updateFollowing, true);
+    return () => document.removeEventListener("scroll", updateFollowing, true);
+  }, [isStreaming]);
+
+  // A layout effect, so no scroll event sees the longer answer before the page has followed it
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each of these can make the log longer
+  useLayoutEffect(() => {
+    const wasStreaming = wasStreamingRef.current;
+    wasStreamingRef.current = isStreaming;
+    if (isStreaming && !wasStreaming) followAnswerRef.current = true;
+    if ((isStreaming || wasStreaming) && followAnswerRef.current) {
+      bottomRef.current?.scrollIntoView({ block: "nearest" });
     }
-  }, [messages.length, streamingAnswer.length, isStreaming]);
+  }, [isStreaming, streamingAnswer, messages.length, expanded]);
+
+  // A record opens at its latest exchange, without moving the page away from the translation
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when another record is shown
+  useLayoutEffect(() => {
+    const log = logRef.current;
+    if (log) log.scrollTop = log.scrollHeight;
+  }, [historyId]);
 
   // The candidates panel renders below the chat log, often off-screen, so bring it into
   // view when an extraction starts. Only the false -> true transition counts, so mounting
@@ -391,7 +427,10 @@ export const QAPanel = memo(function QAPanel({
 
               {/* Messages */}
               {(messages.length > 0 || isStreaming) && (
-                <div className="max-h-[460px] space-y-3 overflow-y-auto rounded-xl bg-slate-50/45 p-3.5 dark:bg-slate-950/30">
+                <div
+                  ref={logRef}
+                  className="max-h-[460px] space-y-3 overflow-y-auto rounded-xl bg-slate-50/45 p-3.5 dark:bg-slate-950/30"
+                >
                   {messages.map((msg) =>
                     msg.role === "user" ? (
                       <div key={msg.id} className="flex justify-end">
@@ -542,7 +581,7 @@ export const QAPanel = memo(function QAPanel({
                     value={question}
                     onChange={(e) => setQuestion(e.target.value.slice(0, MAX_QA_QUESTION_CHARS))}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      if (e.key === "Enter" && !e.shiftKey && !isImeKeyEvent(e.nativeEvent)) {
                         e.preventDefault();
                         handleSubmit();
                       }

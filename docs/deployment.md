@@ -88,12 +88,12 @@ The multi-stage `Dockerfile` builds on `node:26-slim` (pinned by image digest), 
 
 Multi-architecture images (`linux/amd64` and `linux/arm64`) are published automatically to **GitHub Container Registry** (`ghcr.io/orrisroot/tsutefumi`) via [`.github/workflows/container-release.yml`](../.github/workflows/container-release.yml) whenever a SemVer release tag (`v*.*.*`) is pushed:
 
-| Tag pattern               | Example                              | Behavior                                                           |
-| ------------------------- | ------------------------------------ | ------------------------------------------------------------------ |
-| `latest`                  | `ghcr.io/orrisroot/tsutefumi:latest` | Latest stable release (not updated by prereleases)                 |
-| `<major>.<minor>.<patch>` | `ghcr.io/orrisroot/tsutefumi:0.6.0`  | Exact release version (including prereleases such as `1.0.0-rc.1`) |
-| `<major>.<minor>`         | `ghcr.io/orrisroot/tsutefumi:0.3`    | Latest patch within a minor release line (stable releases only)    |
-| `<major>`                 | `ghcr.io/orrisroot/tsutefumi:1`      | Latest minor within a stable major release line (`>= 1.0.0` only)  |
+| Tag pattern               | Example                              | Behavior                                                                                               |
+| ------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `latest`                  | `ghcr.io/orrisroot/tsutefumi:latest` | Latest stable release, or a newer build of `main` after a security update (not updated by prereleases) |
+| `<major>.<minor>.<patch>` | `ghcr.io/orrisroot/tsutefumi:0.6.0`  | Exact release version (including prereleases such as `1.0.0-rc.1`)                                     |
+| `<major>.<minor>`         | `ghcr.io/orrisroot/tsutefumi:0.3`    | Latest patch within a minor release line (stable releases only)                                        |
+| `<major>`                 | `ghcr.io/orrisroot/tsutefumi:1`      | Latest minor within a stable major release line (`>= 1.0.0` only)                                      |
 
 1. Place `providers.json` inside a dedicated `./config/` directory so mounting `./config:/app/config:ro` preserves hot-reloading across atomic editor saves:
 
@@ -137,7 +137,7 @@ docker run -d \
   --security-opt no-new-privileges:true \
   --tmpfs /tmp:size=16m,noexec,nosuid,nodev \
   --pids-limit 128 \
-  --memory 512m \
+  --memory 2g \
   -p 127.0.0.1:8000:8000 \
   -e LLM_PROVIDERS_FILE=/app/config/providers.json \
   -v "$(pwd)/config:/app/config:ro" \
@@ -168,12 +168,14 @@ TSUTEFUMI_IMAGE=tsutefumi:local podman compose up -d
 
 - **On tagged releases (`v*.*.*`)**: Verifies that the tag is valid SemVer and matches `package.json` `"version"`, runs Biome checks, TypeScript typecheck, and Vitest tests, builds and smoke-tests the hardened container image (`read_only`, `cap_drop: ALL`, non-root `node` user, `/api/health`, `/`, `/api/providers`), publishes the multi-architecture (`linux/amd64`, `linux/arm64`) image to `ghcr.io/<owner>/<repo>`, attaches GitHub Artifact Attestations on public repositories, and verifies both architectures in the published manifest.
 - **On pull requests & manual dispatch (`workflow_dispatch`)**: Runs code verification, the hardened container smoke test, and a multi-architecture dry-run build without pushing. Passing `push=true` to `workflow_dispatch` on a SemVer tag explicitly publishes that tag to GHCR.
-- **Security Updates to Published Images**: When a security-only change lands on `main` — a `Dockerfile` change that only updates base-image digests (the image tags stay the same), or an npm change limited to `package.json`/`package-lock.json` whose direct dependency ranges move at most at patch level (which is what Renovate's automerge produces) — the workflow rebuilds the multi-architecture image (after the same verification and smoke test) and republishes only the floating tags (`latest` and `<major>.<minor>`). The exact `<major>.<minor>.<patch>` tag of the current release is never overwritten, so its attestation stays valid; pull the floating tags (the `compose.yml` default is `latest`) to receive base-image and dependency security patches between releases, and the next release tag folds them into a new exact version. Tag changes, non-digest `Dockerfile` edits, and minor/major dependency bumps ship with the next release instead.
-- **Package Cleanup**: GHCR does not garbage-collect old images automatically, so a monthly [`container-cleanup.yml`](../.github/workflows/container-cleanup.yml) workflow deletes package versions older than 30 days that are neither tagged nor referenced by a tagged multi-architecture index (superseded floating-tag digests, their unreferenced child manifests, and their attestations), while exact release tags, the child manifests they reference, and attestations for kept digests are always preserved. Dispatch it manually with `dry_run` to preview the candidates in the run summary before anything is deleted.
-- **Pinned dependencies**: Every action is pinned to a full commit SHA (with its version in a comment), `actions/checkout` does not keep the token in the checkout (`persist-credentials: false`), and the `Dockerfile` base image is pinned by digest, so a moved tag cannot change what runs. [`renovate.json`](../renovate.json) drives the Mend Renovate GitHub App, which opens pull requests as updates are detected (tracked in the Dependency Dashboard issue) for the `Dockerfile` base image, the pinned actions, and the npm dependencies; the published app image referenced by `compose.yml` stays out of scope by design. Same-tag base-image digest updates (for example a new `node:26-slim` patch) and npm patch/lockfile-only updates automerge once the required `Verify code & release metadata` and `Build & smoke-test container` checks pass on `main` — branch protection requires those checks, repository auto-merge is enabled, and merged head branches are deleted automatically — while tag changes (for example a `node` major upgrade), minor/major npm updates, the initial pinning of the Dockerfile syntax image, and action updates remain manual merges so a human reviews them first. npm updates additionally wait at least three days after release (`minimumReleaseAge`) to avoid freshly published or soon-to-be-yanked releases, and vulnerability fixes are raised from GitHub vulnerability alerts with a `security` label.
+- **Security Updates to Published Images**: When a security-only change lands on `main` — a `Dockerfile` change that only updates base-image digests (the image tags stay the same), or an npm change limited to `package.json`/`package-lock.json` whose direct dependency ranges move at most at patch level (which is what Renovate's automerge produces) — the workflow rebuilds the multi-architecture image (after the same verification and smoke test) and republishes only `latest`. That image is built from `main`, so it can also contain changes that are not released yet. Version tags (`<major>.<minor>.<patch>`, `<major>.<minor>`, and `<major>`) only move with a release: pull `latest` (the `compose.yml` default) to receive base-image and dependency security patches between releases, or pin a version tag to run released code only and receive them with the next release. Tag changes, non-digest `Dockerfile` edits, and minor/major dependency bumps ship with the next release instead.
+- **Package Cleanup**: GHCR does not garbage-collect old images automatically, so a monthly [`container-cleanup.yml`](../.github/workflows/container-cleanup.yml) workflow deletes package versions older than 30 days that are neither tagged nor referenced by a tagged multi-architecture index (superseded digests of moved tags, their unreferenced child manifests, and their attestations), while exact release tags, the child manifests they reference, and attestations for kept digests are always preserved. Dispatch it manually with `dry_run` to preview the candidates in the run summary before anything is deleted.
+- **Pinned dependencies**: Every action is pinned to a full commit SHA (with its version in a comment), `actions/checkout` does not keep the token in the checkout (`persist-credentials: false`), and the `Dockerfile` base image is pinned by digest, so a moved tag cannot change what runs. [`renovate.json`](../renovate.json) drives the Mend Renovate GitHub App, which opens pull requests as updates are detected (tracked in the Dependency Dashboard issue) for the `Dockerfile` base image, the pinned actions, and the npm dependencies; the published app image referenced by `compose.yml` stays out of scope by design. Same-tag base-image digest updates (for example a new `node:26-slim` patch) and npm patch updates automerge once the required `Verify code & release metadata` and `Build & smoke-test container` checks pass on `main` — branch protection requires those checks, repository auto-merge is enabled, and merged head branches are deleted automatically — while tag changes (for example a `node` major upgrade), minor/major npm updates, the initial pinning of the Dockerfile syntax image, and action updates remain manual merges so a human reviews them first. npm updates additionally wait at least seven days after release (`minimumReleaseAge`) to avoid freshly published malicious or soon-to-be-yanked releases, and lockfile-only updates are disabled because that check cannot apply to them. Vulnerability fixes are raised from GitHub vulnerability alerts with a `security` label, without the wait.
+- **Release age in npm**: [`.npmrc`](../.npmrc) sets `min-release-age=7` (npm 11.10 or later), so npm itself refuses versions younger than seven days whenever it resolves dependencies, indirect ones included. `npm ci` installs what `package-lock.json` lists without checking the age. To take an urgent security fix earlier, review the release and run `npm install <package>@<version> --min-release-age=0`, then commit both `package.json` and `package-lock.json`; a Renovate pull request for such a fix cannot update the lockfile until the version is old enough.
 
 Container configuration notes:
 
+- **Memory Limit**: The 2 GB limit covers the default `MAX_CONCURRENT_STREAMS=10` even when 10 image and 10 audio uploads of the largest size arrive together, which peaks at about 1.5 GB. Raise it along with `MAX_CONCURRENT_STREAMS`; on a smaller host, lower both.
 - **Bind Address & Port**: By default `compose.yml` binds `127.0.0.1:${PORT:-8000}:8000` so the service listens on loopback only (Docker bypasses host UFW rules when binding `0.0.0.0`). Set `PORT=8080` or `BIND_HOST=0.0.0.0` in `.env`, the latter only on a trusted private network.
 - **Allowed Host Headers**: Without `ALLOWED_HOSTS`, only `localhost`, `127.0.0.1`, and `[::1]` are accepted as the `Host` header (DNS rebinding defense), whatever the bind address. When clients reach the service by another name, such as a LAN address with `BIND_HOST=0.0.0.0` or a reverse proxy host name, set `ALLOWED_HOSTS` to those names; other requests get `403 Host header is not allowed`.
 - **SELinux Hosts (Podman)**: Append `,Z` to the read-only directory mount in `compose.yml`:
@@ -221,6 +223,8 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+        # Image and recorded-audio uploads (Nginx allows only 1 MB by default)
+        client_max_body_size 24m;
         proxy_buffering off;
         proxy_cache off;
         proxy_read_timeout 600s;
@@ -310,6 +314,7 @@ location /translate/ {
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
+    client_max_body_size 24m;
     proxy_buffering off;
     proxy_cache off;
     proxy_read_timeout 600s;

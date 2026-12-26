@@ -1,13 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  MAX_AUDIO_BYTES,
-  MAX_RECORDING_SECONDS,
-  MAX_SOURCE_TEXT_CHARS,
-} from "../../shared/constants.ts";
-import { api, resolveAudioRealtimeUrl } from "../api/client";
+import { MAX_SOURCE_TEXT_CHARS } from "../../shared/constants.ts";
+import { api } from "../api/client";
 import { releaseAbortController, replaceAbortController, runLlmStream } from "../api/llmStream";
 import { useI18n } from "../i18n";
-import { localizeApiError, localizeApiMessage } from "../i18n/apiErrors";
 import type { WorkspaceAction, WorkspaceState } from "../state/workspaceState";
 import { historyWriterFor } from "../storage/historyWriter";
 import type {
@@ -17,17 +12,7 @@ import type {
   PromptPreferenceRule,
   TranslateStreamResult,
 } from "../types";
-import {
-  appendTranscriptToSource,
-  blobToAudioDataUrl,
-  getAudioContextConstructor,
-  isAudioRecordingSupported,
-  isLiveAudioRecordingSupported,
-  joinSpeechText,
-  type PcmCapture,
-  pickAudioRecorderMimeType,
-  startPcmCapture,
-} from "../utils/audio";
+import { isAudioRecordingSupported } from "../utils/audio";
 import {
   AUTO_TRANSLATE_DEBOUNCE_MS,
   buildAutoTranslateSignature,
@@ -39,12 +24,7 @@ import { ImageProcessingError, resizeImageToDataUrl } from "../utils/image";
 import { buildPersonalizationSignature } from "../utils/personalizationPrompt";
 import { normalizeTonePreset } from "../utils/translationSettings";
 import { usePrivateModeTracker } from "./usePrivateModeTracker";
-
-/**
- * How long to wait after Stop without hearing from the server. It sends a heartbeat every 15
- * seconds while it still transcribes, however long that takes, so this means it is gone.
- */
-const LIVE_FINISH_TIMEOUT_MS = 45_000;
+import { useVoiceInput } from "./useVoiceInput";
 
 export interface UseTextTranslationParams {
   workspace: WorkspaceState;
@@ -112,43 +92,12 @@ export function useTextTranslation({
   const [isAutoTranslatePending, setIsAutoTranslatePending] = useState(false);
   const [isTranscribingImage, setIsTranscribingImage] = useState(false);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
-  const [isStartingAudio, setIsStartingAudio] = useState(false);
-  const [isRecordingAudio, setIsRecordingAudio] = useState(false);
-  const [isTranscribingAudio, setIsTranscribingAudio] = useState(false);
-  const audioRecordingSupported = isAudioRecordingSupported();
-
   const translateAbortRef = useRef<AbortController | null>(null);
   /** The image transcription in progress, from choosing the file until its text is in place. */
   const imageJobRef = useRef<{ controller: AbortController; previousSourceText: string } | null>(
     null,
   );
   const imagePreviewUrlRef = useRef<string | null>(null);
-  const sourceTextRef = useRef(sourceText);
-  sourceTextRef.current = sourceText;
-  const sourceLangRef = useRef(sourceLang);
-  sourceLangRef.current = sourceLang;
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const recordedChunksRef = useRef<Blob[]>([]);
-  const recordingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const audioTranscribeAbortRef = useRef<AbortController | null>(null);
-  const recordingGenerationRef = useRef(0);
-  const audioStartPendingRef = useRef(false);
-  const liveWsRef = useRef<WebSocket | null>(null);
-  const livePendingWsRef = useRef<WebSocket | null>(null);
-  const liveConnectCancelRef = useRef<(() => void) | null>(null);
-  const liveCaptureRef = useRef<PcmCapture | null>(null);
-  const liveAudioContextRef = useRef<AudioContext | null>(null);
-  const liveStreamRef = useRef<MediaStream | null>(null);
-  const liveBaseTextRef = useRef("");
-  const liveCommittedTextRef = useRef("");
-  const livePartialTextRef = useRef("");
-  const liveLastFinalUtteranceIdRef = useRef(0);
-  const livePartialUtteranceIdRef = useRef(0);
-  const liveStoppingRef = useRef(false);
-  const liveServerErrorShownRef = useRef(false);
-  const liveSessionIdRef = useRef(0);
-  const liveStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAutoTranslatedSigRef = useRef("");
   const { startPrivateWork } = usePrivateModeTracker(privateMode);
   // The translation and history change on every streamed frame. Reading them through refs keeps
@@ -179,124 +128,24 @@ export function useTextTranslation({
     setImagePreviewUrl(null);
   }, []);
 
-  const setAudioStarting = useCallback((starting: boolean) => {
-    audioStartPendingRef.current = starting;
-    setIsStartingAudio(starting);
-  }, []);
-
-  const updateLiveSourceText = useCallback(() => {
-    const transcript = joinSpeechText(liveCommittedTextRef.current, livePartialTextRef.current);
-    const next = transcript
-      ? appendTranscriptToSource(liveBaseTextRef.current, transcript)
-      : liveBaseTextRef.current;
-    dispatch({ type: "sourceTextChanged", text: next });
-  }, [dispatch]);
-
-  /** Keeps the tentative text of an utterance whose final transcript will not arrive. */
-  const commitLivePartial = useCallback(() => {
-    liveCommittedTextRef.current = joinSpeechText(
-      liveCommittedTextRef.current,
-      livePartialTextRef.current,
-    );
-    livePartialTextRef.current = "";
-    livePartialUtteranceIdRef.current = 0;
-    updateLiveSourceText();
-  }, [updateLiveSourceText]);
-
-  const stopLiveCapture = useCallback(() => {
-    liveCaptureRef.current?.stop();
-    liveCaptureRef.current = null;
-    const stream = liveStreamRef.current;
-    liveStreamRef.current = null;
-    stream?.getTracks().forEach((track) => {
-      track.stop();
-    });
-    const context = liveAudioContextRef.current;
-    liveAudioContextRef.current = null;
-    if (context) {
-      void context.close().catch(() => {});
-    }
-  }, []);
-
-  const releaseLiveMedia = useCallback(() => {
-    if (liveStopTimerRef.current !== null) {
-      clearTimeout(liveStopTimerRef.current);
-      liveStopTimerRef.current = null;
-    }
-    liveConnectCancelRef.current?.();
-    liveConnectCancelRef.current = null;
-    const pendingSocket = livePendingWsRef.current;
-    livePendingWsRef.current = null;
-    const activeSocket = liveWsRef.current;
-    liveWsRef.current = null;
-    for (const socket of [pendingSocket, activeSocket]) {
-      if (!socket) continue;
-      socket.onopen = null;
-      socket.onmessage = null;
-      socket.onerror = null;
-      socket.onclose = null;
-      try {
-        socket.close();
-      } catch {
-        // Ignore socket close errors during cleanup
-      }
-    }
-    stopLiveCapture();
-  }, [stopLiveCapture]);
-
-  const cleanupLiveSession = useCallback(
-    (sessionId: number) => {
-      if (liveSessionIdRef.current !== sessionId) return;
-      releaseLiveMedia();
-      liveStoppingRef.current = false;
-      setIsRecordingAudio(false);
-      setIsTranscribingAudio(false);
-    },
-    [releaseLiveMedia],
+  const changeSourceText = useCallback(
+    (text: string) => dispatch({ type: "sourceTextChanged", text }),
+    [dispatch],
   );
-
-  /**
-   * Drop any voice input, whether starting, recording or being transcribed, and release the
-   * microphone. Nothing more of it reaches the source text.
-   */
-  const cancelAudioInput = useCallback(() => {
-    liveSessionIdRef.current += 1;
-    releaseLiveMedia();
-    liveStoppingRef.current = false;
-
-    recordingGenerationRef.current += 1;
-    if (recordingTimerRef.current !== null) {
-      clearTimeout(recordingTimerRef.current);
-      recordingTimerRef.current = null;
-    }
-    const recorder = mediaRecorderRef.current;
-    mediaRecorderRef.current = null;
-    if (recorder) {
-      recorder.ondataavailable = null;
-      recorder.onerror = null;
-      recorder.onstop = null;
-      if (recorder.state !== "inactive") {
-        try {
-          recorder.stop();
-        } catch {
-          // Ignore cleanup errors from an already stopped recorder
-        }
-      }
-    }
-    mediaStreamRef.current?.getTracks().forEach((track) => {
-      track.stop();
-    });
-    mediaStreamRef.current = null;
-    recordedChunksRef.current = [];
-    audioTranscribeAbortRef.current?.abort();
-    audioTranscribeAbortRef.current = null;
-
-    setAudioStarting(false);
-    setIsRecordingAudio(false);
-    setIsTranscribingAudio(false);
-  }, [releaseLiveMedia, setAudioStarting]);
-
-  useEffect(() => cancelAudioInput, [cancelAudioInput]);
+  const {
+    phase: voiceInputPhase,
+    toggleVoiceInput,
+    cancelVoiceInput,
+  } = useVoiceInput({
+    enabled: speechToTextEnabled,
+    blocked: isTranslating || isTranscribingImage,
+    messages,
+    sourceText,
+    sourceLang,
+    onSourceText: changeSourceText,
+    onError: setTranslateError,
+  });
+  const isVoiceInputActive = voiceInputPhase !== "idle";
 
   /**
    * Stop transcribing an image and put back the text it was replacing. This happens right away,
@@ -319,8 +168,8 @@ export function useTextTranslation({
     setIsTranslating(false);
     setIsAutoTranslatePending(false);
     cancelImageTranscription();
-    cancelAudioInput();
-  }, [cancelAudioInput, cancelImageTranscription]);
+    cancelVoiceInput();
+  }, [cancelImageTranscription, cancelVoiceInput]);
 
   /**
    * Transcribe an image (paste/drop/file) with the selected vision-capable model and stream the
@@ -331,7 +180,7 @@ export function useTextTranslation({
     async (file: File) => {
       if (isTranslating || imageJobRef.current) return;
       // Voice input writes to the source text too
-      if (isStartingAudio || isRecordingAudio || isTranscribingAudio) return;
+      if (isVoiceInputActive) return;
       if (!activeProvider) {
         setTranslateError(messagesRef.current.app.noProvidersTranslateError);
         return;
@@ -414,10 +263,8 @@ export function useTextTranslation({
       activeProvider,
       clearImagePreview,
       dispatch,
-      isRecordingAudio,
-      isStartingAudio,
-      isTranscribingAudio,
       isTranslating,
+      isVoiceInputActive,
       selectedModel,
       sourceText,
     ],
@@ -427,504 +274,6 @@ export function useTextTranslation({
   const notifyImageUnsupported = useCallback(() => {
     setTranslateError(messagesRef.current.workspace.imageUnsupportedModel);
   }, []);
-
-  const transcribeRecordedAudio = useCallback(
-    async (blob: Blob) => {
-      const workspaceMessages = messagesRef.current.workspace;
-      if (blob.size === 0) {
-        setTranslateError(workspaceMessages.audioRecordingFailed);
-        return;
-      }
-      if (blob.size > MAX_AUDIO_BYTES) {
-        setTranslateError(workspaceMessages.audioTooLarge);
-        return;
-      }
-
-      const controller = replaceAbortController(audioTranscribeAbortRef);
-      setIsTranscribingAudio(true);
-      try {
-        let audioDataUrl: string;
-        try {
-          audioDataUrl = await blobToAudioDataUrl(blob);
-        } catch {
-          if (controller.signal.aborted) return;
-          setTranslateError(workspaceMessages.audioTranscribeErrorFallback);
-          return;
-        }
-        if (controller.signal.aborted) return;
-        const result = await api.transcribeAudio(
-          {
-            audio_data_url: audioDataUrl,
-            source_lang: sourceLangRef.current,
-          },
-          controller.signal,
-        );
-        if (controller.signal.aborted) return;
-        const transcript = result.transcribed_text.trim();
-        if (!transcript) {
-          setTranslateError(messagesRef.current.apiErrors.emptyResponse);
-          return;
-        }
-        dispatch({
-          type: "sourceTextChanged",
-          text: appendTranscriptToSource(sourceTextRef.current, transcript),
-        });
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        const fallback = new Error(messagesRef.current.workspace.audioTranscribeErrorFallback);
-        const error = err instanceof Error ? err : fallback;
-        setTranslateError(localizeApiError(error, messagesRef.current.apiErrors).message);
-      } finally {
-        if (releaseAbortController(audioTranscribeAbortRef, controller)) {
-          setIsTranscribingAudio(false);
-        }
-      }
-    },
-    [dispatch],
-  );
-
-  const restartLiveFinishTimer = useCallback(
-    (sessionId: number) => {
-      if (liveStopTimerRef.current !== null) clearTimeout(liveStopTimerRef.current);
-      liveStopTimerRef.current = setTimeout(() => {
-        liveStopTimerRef.current = null;
-        if (liveSessionIdRef.current !== sessionId) return;
-        commitLivePartial();
-        setTranslateError(messagesRef.current.workspace.audioRealtimeErrorFallback);
-        cleanupLiveSession(sessionId);
-      }, LIVE_FINISH_TIMEOUT_MS);
-    },
-    [cleanupLiveSession, commitLivePartial],
-  );
-
-  const stopLiveAudioRecording = useCallback(() => {
-    const ws = liveWsRef.current;
-    const sessionId = liveSessionIdRef.current;
-    liveStoppingRef.current = true;
-    stopLiveCapture();
-    setIsRecordingAudio(false);
-    if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
-      commitLivePartial();
-      cleanupLiveSession(sessionId);
-      return;
-    }
-    setIsTranscribingAudio(true);
-    try {
-      ws.send(JSON.stringify({ type: "stop" }));
-    } catch {
-      commitLivePartial();
-      setTranslateError(messagesRef.current.workspace.audioRealtimeErrorFallback);
-      cleanupLiveSession(sessionId);
-      return;
-    }
-    restartLiveFinishTimer(sessionId);
-  }, [cleanupLiveSession, commitLivePartial, restartLiveFinishTimer, stopLiveCapture]);
-
-  const startLiveAudioRecording = useCallback(async () => {
-    const workspaceMessages = messagesRef.current.workspace;
-    const AudioContextCtor = getAudioContextConstructor();
-    if (!AudioContextCtor || typeof WebSocket === "undefined") {
-      setTranslateError(workspaceMessages.audioRecordingUnsupported);
-      return;
-    }
-
-    setTranslateError(null);
-    setAudioStarting(true);
-    const sessionId = ++liveSessionIdRef.current;
-
-    // When the session is cancelled meanwhile, cancelAudioInput has released what the refs hold;
-    // the refs may belong to a newer session by then, so only local resources are released here.
-    let audioContext: AudioContext;
-    let stream: MediaStream;
-    try {
-      audioContext = new AudioContextCtor();
-      liveAudioContextRef.current = audioContext;
-      try {
-        await audioContext.resume();
-      } catch {
-        // The context may still be resumed by the capture setup
-      }
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
-      });
-    } catch {
-      if (liveSessionIdRef.current !== sessionId) return;
-      setAudioStarting(false);
-      releaseLiveMedia();
-      setTranslateError(messagesRef.current.workspace.audioMicrophoneError);
-      return;
-    }
-    if (liveSessionIdRef.current !== sessionId) {
-      stream.getTracks().forEach((track) => {
-        track.stop();
-      });
-      return;
-    }
-    liveStreamRef.current = stream;
-
-    try {
-      const ws = new WebSocket(
-        resolveAudioRealtimeUrl({
-          sourceLang: sourceLangRef.current,
-        }),
-      );
-      ws.binaryType = "arraybuffer";
-      livePendingWsRef.current = ws;
-
-      await new Promise<void>((resolve, reject) => {
-        let settled = false;
-        let timer: ReturnType<typeof setTimeout> | null = null;
-        const clearWaiter = () => {
-          if (timer !== null) {
-            clearTimeout(timer);
-            timer = null;
-          }
-          liveConnectCancelRef.current = null;
-        };
-        const finish = (error?: Error) => {
-          if (settled) return;
-          settled = true;
-          clearWaiter();
-          if (!error) {
-            resolve();
-            return;
-          }
-          ws.onopen = null;
-          ws.onmessage = null;
-          ws.onerror = null;
-          ws.onclose = null;
-          reject(error);
-        };
-        timer = setTimeout(() => finish(new Error("realtime_connect_timeout")), 8000);
-        liveConnectCancelRef.current = () => finish(new Error("realtime_connect_cancelled"));
-        ws.onopen = () => {
-          // Wait for the server's ready event before streaming audio
-        };
-        ws.onmessage = (event) => {
-          if (typeof event.data !== "string") return;
-          let message: unknown;
-          try {
-            message = JSON.parse(event.data);
-          } catch {
-            return;
-          }
-          if (!message || typeof message !== "object") return;
-          const record = message as Record<string, unknown>;
-          if (record.type === "ready") {
-            finish();
-          } else if (record.type === "error") {
-            const localized = localizeApiMessage(
-              {
-                message: typeof record.message === "string" ? record.message : "",
-                code: typeof record.code === "string" ? record.code : undefined,
-                retryAfterSeconds:
-                  typeof record.retry_after_seconds === "number"
-                    ? record.retry_after_seconds
-                    : undefined,
-              },
-              messagesRef.current.apiErrors,
-            );
-            finish(
-              new Error(localized || messagesRef.current.workspace.audioRealtimeErrorFallback),
-            );
-          }
-        };
-        ws.onerror = () => finish(new Error("realtime_connect_error"));
-        ws.onclose = () => finish(new Error("realtime_connect_closed"));
-      });
-
-      if (liveSessionIdRef.current !== sessionId) return;
-      livePendingWsRef.current = null;
-      liveWsRef.current = ws;
-      liveBaseTextRef.current = sourceTextRef.current;
-      liveCommittedTextRef.current = "";
-      livePartialTextRef.current = "";
-      liveLastFinalUtteranceIdRef.current = 0;
-      livePartialUtteranceIdRef.current = 0;
-      liveStoppingRef.current = false;
-      liveServerErrorShownRef.current = false;
-
-      const handleMessage = (event: MessageEvent) => {
-        if (liveSessionIdRef.current !== sessionId) return;
-        // Any message, heartbeats included, shows the server is still working on the transcript
-        if (liveStoppingRef.current) restartLiveFinishTimer(sessionId);
-        if (typeof event.data !== "string") return;
-        let message: unknown;
-        try {
-          message = JSON.parse(event.data);
-        } catch {
-          return;
-        }
-        if (!message || typeof message !== "object") return;
-        const record = message as Record<string, unknown>;
-        const utteranceId =
-          typeof record.utterance_id === "number" && Number.isFinite(record.utterance_id)
-            ? record.utterance_id
-            : undefined;
-        if (record.type === "partial" && typeof record.text === "string") {
-          if (
-            utteranceId !== undefined &&
-            (utteranceId <= liveLastFinalUtteranceIdRef.current ||
-              utteranceId < livePartialUtteranceIdRef.current)
-          ) {
-            return;
-          }
-          if (utteranceId !== undefined) {
-            livePartialUtteranceIdRef.current = utteranceId;
-          }
-          livePartialTextRef.current = record.text;
-          updateLiveSourceText();
-        } else if (record.type === "final" && typeof record.text === "string") {
-          if (utteranceId !== undefined && utteranceId <= liveLastFinalUtteranceIdRef.current) {
-            return;
-          }
-          const text = record.text.trim();
-          if (text) {
-            liveCommittedTextRef.current = joinSpeechText(liveCommittedTextRef.current, text);
-          }
-          if (utteranceId !== undefined && livePartialUtteranceIdRef.current > utteranceId) {
-            // Keep a newer utterance's partial visible until its own final arrives.
-          } else {
-            livePartialTextRef.current = "";
-            livePartialUtteranceIdRef.current = 0;
-          }
-          if (utteranceId !== undefined) {
-            liveLastFinalUtteranceIdRef.current = utteranceId;
-          }
-          updateLiveSourceText();
-        } else if (record.type === "error") {
-          liveServerErrorShownRef.current = true;
-          if (utteranceId !== undefined && utteranceId === livePartialUtteranceIdRef.current) {
-            liveLastFinalUtteranceIdRef.current = utteranceId;
-            commitLivePartial();
-          }
-          const localized = localizeApiMessage(
-            {
-              message: typeof record.message === "string" ? record.message : "",
-              code: typeof record.code === "string" ? record.code : undefined,
-              retryAfterSeconds:
-                typeof record.retry_after_seconds === "number"
-                  ? record.retry_after_seconds
-                  : undefined,
-            },
-            messagesRef.current.apiErrors,
-          );
-          setTranslateError(localized || messagesRef.current.workspace.audioRealtimeErrorFallback);
-        } else if (record.type === "done") {
-          livePartialTextRef.current = "";
-          updateLiveSourceText();
-          cleanupLiveSession(sessionId);
-        }
-      };
-
-      ws.onmessage = handleMessage;
-      ws.onerror = () => {
-        // The close handler reports the failure
-      };
-      ws.onclose = () => {
-        if (liveSessionIdRef.current !== sessionId) return;
-        commitLivePartial();
-        if (!liveServerErrorShownRef.current) {
-          setTranslateError(messagesRef.current.workspace.audioRealtimeErrorFallback);
-        }
-        cleanupLiveSession(sessionId);
-      };
-
-      liveCaptureRef.current = startPcmCapture(audioContext, stream, (pcm) => {
-        if (ws.readyState === WebSocket.OPEN && !liveStoppingRef.current) {
-          try {
-            ws.send(pcm);
-          } catch {
-            // The close handler reports the failure
-          }
-        }
-      });
-      for (const track of stream.getTracks()) {
-        // The microphone was unplugged or its permission withdrawn; stopping it ourselves does
-        // not fire this event.
-        track.onended = () => {
-          if (liveSessionIdRef.current === sessionId && !liveStoppingRef.current) {
-            stopLiveAudioRecording();
-          }
-        };
-      }
-      setAudioStarting(false);
-      setIsRecordingAudio(true);
-      setIsTranscribingAudio(false);
-    } catch (err) {
-      if (liveSessionIdRef.current !== sessionId) return;
-      setAudioStarting(false);
-      releaseLiveMedia();
-      const rawMessage = err instanceof Error ? err.message : "";
-      const connectionFailure =
-        rawMessage.startsWith("realtime_connect_") || !rawMessage
-          ? workspaceMessages.audioRealtimeErrorFallback
-          : rawMessage;
-      setTranslateError(connectionFailure);
-    }
-  }, [
-    cleanupLiveSession,
-    commitLivePartial,
-    releaseLiveMedia,
-    restartLiveFinishTimer,
-    setAudioStarting,
-    stopLiveAudioRecording,
-    updateLiveSourceText,
-  ]);
-
-  const startAudioRecording = useCallback(async () => {
-    if (
-      audioStartPendingRef.current ||
-      mediaRecorderRef.current ||
-      isRecordingAudio ||
-      isTranscribingAudio ||
-      isTranslating ||
-      isTranscribingImage
-    ) {
-      return;
-    }
-    const workspaceMessages = messagesRef.current.workspace;
-    if (!speechToTextEnabled) {
-      setTranslateError(workspaceMessages.audioButtonUnsupportedTitle);
-      return;
-    }
-    if (!isAudioRecordingSupported()) {
-      setTranslateError(workspaceMessages.audioRecordingUnsupported);
-      return;
-    }
-    if (isLiveAudioRecordingSupported()) {
-      await startLiveAudioRecording();
-      return;
-    }
-
-    setTranslateError(null);
-    setAudioStarting(true);
-    const generation = ++recordingGenerationRef.current;
-    let stream: MediaStream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch {
-      if (generation !== recordingGenerationRef.current) return;
-      setAudioStarting(false);
-      setTranslateError(messagesRef.current.workspace.audioMicrophoneError);
-      return;
-    }
-    if (generation !== recordingGenerationRef.current) {
-      stream.getTracks().forEach((track) => {
-        track.stop();
-      });
-      return;
-    }
-    setAudioStarting(false);
-    mediaStreamRef.current = stream;
-
-    let recorder: MediaRecorder;
-    try {
-      const mimeType = pickAudioRecorderMimeType();
-      recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-    } catch {
-      stream.getTracks().forEach((track) => {
-        track.stop();
-      });
-      mediaStreamRef.current = null;
-      setTranslateError(messagesRef.current.workspace.audioRecordingFailed);
-      return;
-    }
-
-    mediaRecorderRef.current = recorder;
-    recordedChunksRef.current = [];
-    const clearResources = () => {
-      if (recordingTimerRef.current !== null) {
-        clearTimeout(recordingTimerRef.current);
-        recordingTimerRef.current = null;
-      }
-      mediaStreamRef.current?.getTracks().forEach((track) => {
-        track.stop();
-      });
-      mediaStreamRef.current = null;
-      if (mediaRecorderRef.current === recorder) {
-        mediaRecorderRef.current = null;
-      }
-    };
-    const finishRecording = () => {
-      clearResources();
-      if (generation !== recordingGenerationRef.current) return;
-      setIsRecordingAudio(false);
-      const chunks = recordedChunksRef.current;
-      recordedChunksRef.current = [];
-      const type = recorder.mimeType || chunks[0]?.type || "audio/webm";
-      const blob = new Blob(chunks, { type });
-      if (blob.size === 0) {
-        setTranslateError(messagesRef.current.workspace.audioRecordingFailed);
-        return;
-      }
-      void transcribeRecordedAudio(blob);
-    };
-    recorder.ondataavailable = (event) => {
-      if (event.data && event.data.size > 0) {
-        recordedChunksRef.current.push(event.data);
-      }
-    };
-    recorder.onerror = () => {
-      recordingGenerationRef.current += 1;
-      clearResources();
-      setIsRecordingAudio(false);
-      setTranslateError(messagesRef.current.workspace.audioRecordingFailed);
-    };
-    recorder.onstop = finishRecording;
-
-    try {
-      recorder.start();
-    } catch {
-      clearResources();
-      setTranslateError(messagesRef.current.workspace.audioRecordingFailed);
-      return;
-    }
-    setIsRecordingAudio(true);
-    recordingTimerRef.current = setTimeout(() => {
-      recordingTimerRef.current = null;
-      if (recordingGenerationRef.current === generation && recorder.state !== "inactive") {
-        try {
-          recorder.stop();
-        } catch {
-          finishRecording();
-        }
-      }
-    }, MAX_RECORDING_SECONDS * 1000);
-  }, [
-    isRecordingAudio,
-    isTranscribingAudio,
-    isTranslating,
-    isTranscribingImage,
-    transcribeRecordedAudio,
-    startLiveAudioRecording,
-    setAudioStarting,
-    speechToTextEnabled,
-  ]);
-
-  const stopAudioRecording = useCallback(() => {
-    const recorder = mediaRecorderRef.current;
-    if (!recorder) return;
-    if (recorder.state !== "inactive") {
-      try {
-        recorder.stop();
-      } catch {
-        // The recorder's error/stop handler reports the failure
-      }
-    }
-  }, []);
-
-  const toggleAudioRecording = useCallback(() => {
-    if (audioStartPendingRef.current) {
-      cancelAudioInput();
-    } else if (liveWsRef.current) {
-      stopLiveAudioRecording();
-    } else if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-      stopAudioRecording();
-    } else {
-      void startAudioRecording();
-    }
-  }, [cancelAudioInput, startAudioRecording, stopAudioRecording, stopLiveAudioRecording]);
 
   const markAutoTranslated = useCallback(
     (params?: { sourceLang: string; targetLang: string; sourceText: string }) => {
@@ -1134,12 +483,7 @@ export function useTextTranslation({
     if (
       !shouldScheduleAutoTranslate({
         enabled:
-          autoTranslate &&
-          !isTranscribingImage &&
-          !isStartingAudio &&
-          !isRecordingAudio &&
-          !isTranscribingAudio &&
-          workspaceMode === "text",
+          autoTranslate && !isTranscribingImage && !isVoiceInputActive && workspaceMode === "text",
         isComposing: isSourceComposing,
         hasProvider: Boolean(activeProvider),
         sourceLang,
@@ -1164,9 +508,7 @@ export function useTextTranslation({
   }, [
     autoTranslate,
     isTranscribingImage,
-    isStartingAudio,
-    isRecordingAudio,
-    isTranscribingAudio,
+    isVoiceInputActive,
     workspaceMode,
     isSourceComposing,
     activeProvider,
@@ -1183,11 +525,11 @@ export function useTextTranslation({
     imagePreviewUrl,
     transcribeImage,
     notifyImageUnsupported,
-    isStartingAudio,
-    isRecordingAudio,
-    isTranscribingAudio,
-    audioRecordingSupported,
-    toggleAudioRecording,
+    isStartingAudio: voiceInputPhase === "starting",
+    isRecordingAudio: voiceInputPhase === "recording",
+    isTranscribingAudio: voiceInputPhase === "transcribing",
+    audioRecordingSupported: isAudioRecordingSupported(),
+    toggleAudioRecording: toggleVoiceInput,
     autoTranslate,
     isAutoTranslatePending,
     setIsSourceComposing,

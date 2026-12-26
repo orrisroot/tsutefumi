@@ -98,25 +98,25 @@ function renderTranslation(sourceText: string) {
 let getTracks: ReturnType<typeof vi.fn>;
 let getUserMedia: ReturnType<typeof vi.fn>;
 
-class FakeProcessor {
-  onaudioprocess:
-    | ((event: { inputBuffer: { getChannelData(channel: number): Float32Array } }) => void)
-    | null = null;
+class FakeAudioWorkletNode {
+  port: { onmessage: ((event: { data: Float32Array }) => void) | null } = { onmessage: null };
   connect = vi.fn();
   disconnect = vi.fn();
+
+  constructor() {
+    lastCaptureNode = this;
+  }
 }
 
-let lastProcessor: FakeProcessor | null = null;
+let lastCaptureNode: FakeAudioWorkletNode | null = null;
+let addModule: ReturnType<typeof vi.fn>;
 
 class FakeAudioContext {
   sampleRate = 16000;
   destination = {};
   state = "running";
   createMediaStreamSource = vi.fn(() => ({ connect: vi.fn(), disconnect: vi.fn() }));
-  createScriptProcessor = vi.fn(() => {
-    lastProcessor = new FakeProcessor();
-    return lastProcessor;
-  });
+  audioWorklet = { addModule };
   createGain = vi.fn(() => ({ gain: { value: 0 }, connect: vi.fn(), disconnect: vi.fn() }));
   resume = vi.fn(async () => {});
   close = vi.fn(async () => {});
@@ -166,7 +166,8 @@ let originalAudioContext: PropertyDescriptor | undefined;
 
 beforeEach(() => {
   lastRecorder = null;
-  lastProcessor = null;
+  lastCaptureNode = null;
+  addModule = vi.fn(async () => {});
   fakeSockets.length = 0;
   getTracks = vi.fn(() => [{ stop: vi.fn() }]);
   getUserMedia = vi.fn(async () => ({ getTracks }) as unknown as MediaStream);
@@ -250,6 +251,7 @@ describe("useTextTranslation voice input", () => {
 
   it("streams microphone PCM over WebSocket and updates the source from live events", async () => {
     vi.stubGlobal("AudioContext", FakeAudioContext);
+    vi.stubGlobal("AudioWorkletNode", FakeAudioWorkletNode);
     vi.stubGlobal("WebSocket", FakeWebSocket);
     const { hook, sourceTextChanges } = renderTranslation("既存");
 
@@ -268,9 +270,7 @@ describe("useTextTranslation voice input", () => {
     await vi.waitFor(() => expect(hook.result.current.isRecordingAudio).toBe(true));
 
     act(() => {
-      lastProcessor?.onaudioprocess?.({
-        inputBuffer: { getChannelData: () => new Float32Array(1600).fill(0.5) },
-      });
+      lastCaptureNode?.port.onmessage?.({ data: new Float32Array(1600).fill(0.5) });
     });
     expect(socket.sent.some((item) => item instanceof Uint8Array)).toBe(true);
 
@@ -310,6 +310,7 @@ describe("useTextTranslation voice input", () => {
   /** Starts live voice input and returns its socket once the microphone is on. */
   async function startLive(sourceText: string) {
     vi.stubGlobal("AudioContext", FakeAudioContext);
+    vi.stubGlobal("AudioWorkletNode", FakeAudioWorkletNode);
     vi.stubGlobal("WebSocket", FakeWebSocket);
     const rendered = renderTranslation(sourceText);
     const { hook } = rendered;
@@ -371,6 +372,7 @@ describe("useTextTranslation voice input", () => {
 
   it("cancels a start that still waits for the microphone without hurting the next one", async () => {
     vi.stubGlobal("AudioContext", FakeAudioContext);
+    vi.stubGlobal("AudioWorkletNode", FakeAudioWorkletNode);
     vi.stubGlobal("WebSocket", FakeWebSocket);
     const grants: Array<(stream: MediaStream) => void> = [];
     getUserMedia.mockImplementation(
@@ -451,5 +453,31 @@ describe("useTextTranslation voice input", () => {
     act(() => track.onended?.());
     expect(hook.result.current.isRecordingAudio).toBe(false);
     expect(socket.sent).toContain(JSON.stringify({ type: "stop" }));
+  });
+
+  it("releases the microphone and reports it when the capture code cannot be loaded", async () => {
+    const stop = vi.fn();
+    getTracks = vi.fn(() => [{ stop }]);
+    addModule.mockRejectedValue(new Error("blocked"));
+    vi.stubGlobal("AudioContext", FakeAudioContext);
+    vi.stubGlobal("AudioWorkletNode", FakeAudioWorkletNode);
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    const { hook } = renderTranslation("ABC");
+    act(() => hook.result.current.toggleAudioRecording());
+    await vi.waitFor(() => expect(hook.result.current.translateError).toBeTruthy());
+    expect(hook.result.current.isStartingAudio).toBe(false);
+    expect(stop).toHaveBeenCalled();
+    expect(fakeSockets).toHaveLength(0);
+  });
+
+  it("records a clip instead where the browser has no AudioWorklet", async () => {
+    vi.stubGlobal("AudioContext", FakeAudioContext);
+    vi.stubGlobal("AudioWorkletNode", undefined);
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    const { hook } = renderTranslation("");
+    act(() => hook.result.current.toggleAudioRecording());
+    await vi.waitFor(() => expect(hook.result.current.isRecordingAudio).toBe(true));
+    expect(lastRecorder).not.toBeNull();
+    expect(fakeSockets).toHaveLength(0);
   });
 });
