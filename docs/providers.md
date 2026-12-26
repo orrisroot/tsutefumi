@@ -2,9 +2,7 @@
 
 TsuteFumi connects to LLM servers and speech services through a single
 backend-only JSON configuration file. This document describes every field, default value, and
-validation rule. For a quick start, see
-[Backend Provider Configuration](../README.md#backend-provider-configuration) in
-`README.md`.
+validation rule.
 
 - **Default file**: `./providers.json` (git-ignored), created from
   [`providers.example.json`](../providers.example.json).
