@@ -47,7 +47,7 @@ _Main workspace (shown in Japanese UI) featuring two-pane contextual translation
   - Extracts preference and glossary candidates from a Q&A thread for review (`POST /api/preferences/extract/stream`), optionally offers extraction through an opt-in auto-suggest banner, and proposes AI merges of overlapping rules that are applied only after review (`POST /api/preferences/consolidate/stream`).
   - Exports and imports settings as JSON and glossaries as CSV/TSV (with spreadsheet formula neutralization on export).
 - **Speech-to-Text & Text-to-Speech (STT/TTS)**
-  - Live microphone input streams 16 kHz mono PCM16 audio from the browser over `GET /api/audio/realtime` (WebSocket) while speaking. The server detects speech/silence boundaries, requests partial transcripts for the active utterance, finalizes each utterance in order through the configured speech-to-text service (`/audio/transcriptions` with the selected source language), and updates the source pane as text arrives. Browsers without Web Audio/WebSocket support fall back to the recorded-clip `POST /api/audio/transcribe` endpoint (capped at 120 seconds and 16 MB).
+  - Live microphone input streams 16 kHz mono PCM16 audio from the browser over `GET /api/audio/realtime` (WebSocket) while speaking. The server detects speech/silence boundaries, requests partial transcripts for the active utterance, finalizes each utterance in order through the configured speech-to-text service (`/audio/transcriptions` with the selected source language), and updates the source pane as text arrives. Browsers without `AudioWorklet` or WebSocket support fall back to the recorded-clip `POST /api/audio/transcribe` endpoint (capped at 120 seconds and 16 MB).
   - Reads source text, translated output, and back-translations aloud in a voice each user chooses, through the configured text-to-speech service via `POST /api/audio/speech` (OpenAI-compatible `/audio/speech`), split at sentences into parts of up to 300 characters, each requested while the one before it plays and, with `streaming`, played as it arrives; falling back to the browser Web Speech API (`speechSynthesis`) with BCP 47 language resolution, on-device voices only (online voices would receive the text), and sentence-boundary chunking when no backend TTS is configured.
 - **Reasoning Model Support**
   - Separates `reasoning_content` / `reasoning` deltas and `<think>...</think>` / `<thought>...</thought>` blocks (including templates emitting only a closing tag) into a collapsible disclosure panel.
@@ -298,6 +298,7 @@ npm run build
 - [docs/deployment.md](./docs/deployment.md) — production deployment (Node.js, `systemd`, Docker / Podman, reverse proxies)
 - [docs/providers.md](./docs/providers.md) — complete `providers.json` field reference, validation rules, and examples
 - [docs/roadmap.md](./docs/roadmap.md) — candidate enhancements and future capabilities
+- [SECURITY.md](./SECURITY.md) — how to report a vulnerability, and the security model
 
 ## Changelog
 

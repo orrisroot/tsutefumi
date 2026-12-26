@@ -127,7 +127,7 @@ _Figure 3: A screenshot transcribed into the source pane. Review and edit the te
 ### 2.4 Voice Input (Speech-to-Text)
 
 - Click the **Voice** button below the source pane and speak into your microphone. While you speak, audio streams to the backend over a WebSocket, and the current utterance's tentative transcript appears live in the source pane. When you pause, the utterance is finalized and committed to the source text; click **Stop recording** to finish the last utterance and end the session.
-- The live transcript is appended to the source text on a new line, ready for review, editing, and translation. If the source pane is empty, it becomes the source text. In browsers without live Web Audio/WebSocket support, the button falls back to recording a clip (up to 120 seconds / 16 MB) and transcribing it after you stop.
+- The live transcript is appended to the source text on a new line, ready for review, editing, and translation. If the source pane is empty, it becomes the source text. In browsers without `AudioWorklet` or WebSocket support, the button falls back to recording a clip (up to 120 seconds / 16 MB) and transcribing it after you stop.
 - The button is hidden when the administrator has not set up a speech-to-text service. When one is set up but the browser lacks the needed microphone/Web Audio/WebSocket support (normally requiring HTTPS or localhost), the button is disabled. Allow microphone access when the browser asks.
 - Press the button again while it shows "Starting..." to cancel. Clearing the source text or opening a history record while recording stops the microphone and discards what has not been written yet. Switching modes, swapping languages, and adding images are unavailable until voice input ends.
 - A session ends by itself after 30 minutes; everything said until then is transcribed. Sounds shorter than about 0.2 seconds, such as key clicks, are ignored.
@@ -320,7 +320,7 @@ _Figure 12: The history sidebar, with search, a favorites filter, and export._
 - Each entry shows the language direction, tone, Q&A exchange count, model name, and relative time. Clicking an entry restores that translation, including its Q&A.
 - **Search**: Search by source text, translation, or model name.
 - **Filter**: Switch between "All" and "Favorites". The ☆ icon toggles favorite status.
-- **Delete**: The trash icon shows a confirmation under the record; click "Delete" to remove it. "Clear history" at the bottom of the sidebar deletes all non-favorite records after a confirmation. Rules and glossary terms created from deleted records stay, but the excerpt they kept as their source is removed. Clearing history also discards the saved progress of unfinished document translations.
+- **Delete**: The trash icon shows a confirmation under the record; click "Delete" to remove it. "Clear history" at the bottom of the sidebar deletes all non-favorite records after a confirmation. When more than 500 non-favorite records are saved, the oldest ones are deleted automatically. Rules and glossary terms created from deleted records stay, but the excerpt they kept as their source is removed. Clearing history also discards the saved progress of unfinished document translations.
 - **New**: Starts a fresh translation. This resets the source, translation, and Q&A, and also resets the tone and additional instruction.
 - **Export**: Downloads the currently displayed records (after search/filtering) as JSON, CSV, or Markdown, including Q&A transcripts.
 

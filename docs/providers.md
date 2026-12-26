@@ -296,7 +296,7 @@ error; nothing is sent elsewhere instead.
 `/api/audio/realtime`. The server cuts it into utterances at silences and sends
 them to the service's `/audio/transcriptions`, with partial updates while the
 user speaks, so the service needs no realtime WebSocket endpoint. Browsers
-without Web Audio or WebSocket support record a clip instead and send it to
+without `AudioWorklet` or WebSocket support record a clip instead and send it to
 `POST /api/audio/transcribe` as a base64 data URL (WebM/Opus, Ogg, MP3, MP4/M4A,
 WAV, or FLAC; up to 16 MB).
 
