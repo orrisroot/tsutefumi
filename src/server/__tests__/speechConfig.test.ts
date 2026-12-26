@@ -7,7 +7,12 @@ import {
   loadSpeechConfigAsync,
   parseBackendConfig,
 } from "../services/providerRegistry.ts";
-import { parseSpeechConfig, resolveVoice, toPublicSpeech } from "../services/speechConfig.ts";
+import {
+  parseSpeechConfig,
+  resolveInstructions,
+  resolveVoice,
+  toPublicSpeech,
+} from "../services/speechConfig.ts";
 
 const PROVIDER = { id: "llm", name: "LLM", base_url: "https://llm.example/v1", models: ["m"] };
 const STT = {
@@ -24,6 +29,7 @@ const TTS = {
   voices: ["vivian", { id: "ryan", name: "Ryan（男性）" }],
   language_format: "name",
   streaming: true,
+  instructions: "Speak in a calm, neutral tone with a steady pace.",
 };
 
 let warn: MockInstance<typeof console.warn>;
@@ -62,6 +68,7 @@ describe("speech configuration", () => {
       ],
       languageFormat: "name",
       streaming: true,
+      instructions: "Speak in a calm, neutral tone with a steady pace.",
     });
     expect(warnings()).toEqual([]);
   });
@@ -127,6 +134,67 @@ describe("speech configuration", () => {
     expect(resolveVoice(tts, "ryan")).toBe("ryan");
     expect(resolveVoice(tts, "")).toBe("vivian");
     expect(resolveVoice(tts, "removed")).toBe("vivian");
+  });
+
+  it("parses service and per-voice tone instructions and resolves overrides", () => {
+    const { tts } = parseSpeechConfig({
+      tts: {
+        ...TTS,
+        instructions: "  Calm, neutral delivery.\nSteady pace.  ",
+        voices: [
+          { id: "ono_anna", name: "Ono Anna" },
+          { id: "ryan", name: "Ryan", instructions: "  Warm, steady narration. " },
+          { id: "raw", name: "Raw", instructions: "" },
+          { id: "cleared", name: "Cleared", instructions: null },
+        ],
+      },
+    });
+    if (!tts) throw new Error("fixture has no TTS");
+    expect(tts.instructions).toBe("Calm, neutral delivery.\nSteady pace.");
+    expect(resolveInstructions(tts, "ono_anna")).toBe("Calm, neutral delivery.\nSteady pace.");
+    expect(resolveInstructions(tts, "ryan")).toBe("Warm, steady narration.");
+    expect(resolveInstructions(tts, "raw")).toBeUndefined();
+    expect(resolveInstructions(tts, "cleared")).toBeUndefined();
+    expect(resolveInstructions(tts, "removed")).toBe("Calm, neutral delivery.\nSteady pace.");
+    expect(toPublicSpeech({ stt: null, tts })).toEqual({
+      stt: null,
+      tts: {
+        name: "Voice Server",
+        streaming: true,
+        voices: [
+          { id: "ono_anna", name: "Ono Anna" },
+          { id: "ryan", name: "Ryan" },
+          { id: "raw", name: "Raw" },
+          { id: "cleared", name: "Cleared" },
+        ],
+      },
+    });
+    expect(warnings()).toEqual([]);
+  });
+
+  it("defaults instructions to empty and warns on invalid instruction values", () => {
+    const { tts: withoutInstructions } = parseSpeechConfig({
+      tts: { ...TTS, instructions: undefined },
+    });
+    expect(withoutInstructions?.instructions).toBe("");
+    expect(
+      withoutInstructions && resolveInstructions(withoutInstructions, "vivian"),
+    ).toBeUndefined();
+    expect(warnings()).toEqual([]);
+
+    for (const bad of [123, "bad\u0000text", "a".repeat(4097)]) {
+      warn.mockClear();
+      const { tts } = parseSpeechConfig({
+        tts: {
+          ...TTS,
+          instructions: bad,
+          voices: [{ id: "vivian", instructions: bad }],
+        },
+      });
+      expect(tts?.instructions).toBe("");
+      expect(tts?.voices[0].instructions).toBeUndefined();
+      expect(warnings()).toHaveLength(2);
+    }
   });
 
   it("warns that speech settings on a provider are ignored", () => {

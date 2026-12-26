@@ -89,6 +89,7 @@ import {
   RealtimeTranscriptionSession,
 } from "../services/realtimeTranscription.ts";
 import {
+  resolveInstructions,
   resolveVoice,
   type SpeechServiceConfig,
   toPublicSpeech,
@@ -1035,6 +1036,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
     const startedAt = performance.now();
     const voice = resolveVoice(tts, data.voice);
     const language = formatTtsLanguage(data.language, tts.languageFormat);
+    const instructions = resolveInstructions(tts, voice);
 
     if (data.stream) {
       if (!tts.streaming) {
@@ -1056,6 +1058,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
           input: data.text,
           voice,
           language,
+          instructions,
           apiKey: tts.apiKey,
           extraHeaders: tts.extraHeaders,
           timeoutSeconds: tts.timeoutSeconds,
@@ -1194,6 +1197,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
         input: data.text,
         voice,
         language,
+        instructions,
         apiKey: tts.apiKey,
         extraHeaders: tts.extraHeaders,
         timeoutSeconds: tts.timeoutSeconds,

@@ -83,6 +83,7 @@
       "model": "qwen3-tts",
       "voices": [{ "id": "ono_anna", "name": "Ono Anna" }, { "id": "ryan", "name": "Ryan" }],
       "language_format": "name",
+      "instructions": "Speak in a calm, neutral tone with a steady pace.",
       "streaming": false,
       "enabled": false
     }

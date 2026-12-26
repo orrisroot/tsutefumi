@@ -737,6 +737,8 @@ export interface SynthesizeSpeechParams {
   voice: string;
   /** Optional language hint sent to providers that support it (e.g. Qwen3-TTS). */
   language?: string;
+  /** Optional style/tone instruction sent to providers that support it (e.g. Qwen3-TTS, OpenAI). */
+  instructions?: string;
   responseFormat?: string;
   apiKey?: string;
   extraHeaders?: Readonly<Record<string, string>>;
@@ -758,6 +760,7 @@ export async function synthesizeSpeech(
     input,
     voice,
     language,
+    instructions,
     responseFormat = "mp3",
     apiKey = "",
     extraHeaders,
@@ -772,6 +775,7 @@ export async function synthesizeSpeech(
     accept: "audio/mpeg, audio/wav, audio/ogg, application/octet-stream, application/json",
   });
   const languageHint = language?.trim();
+  const instructionsText = instructions?.trim();
   const body: Record<string, string> = {
     model,
     input,
@@ -780,6 +784,9 @@ export async function synthesizeSpeech(
   };
   if (languageHint) {
     body.language = languageHint;
+  }
+  if (instructionsText) {
+    body.instructions = instructionsText;
   }
   const timeoutSignal = AbortSignal.timeout(timeoutSeconds * 1000);
   const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
@@ -850,6 +857,8 @@ export interface SynthesizeSpeechStreamParams {
   voice: string;
   /** Optional language hint sent to providers that support it (e.g. Qwen3-TTS). */
   language?: string;
+  /** Optional style/tone instruction sent to providers that support it (e.g. Qwen3-TTS). */
+  instructions?: string;
   apiKey?: string;
   extraHeaders?: Readonly<Record<string, string>>;
   timeoutSeconds?: number;
@@ -914,6 +923,7 @@ async function* streamSynthesizedSpeechEvents(
     input,
     voice,
     language,
+    instructions,
     apiKey = "",
     extraHeaders,
     timeoutSeconds = 120,
@@ -927,6 +937,7 @@ async function* streamSynthesizedSpeechEvents(
     accept: "text/event-stream, application/json",
   });
   const languageHint = language?.trim();
+  const instructionsText = instructions?.trim();
   const body: Record<string, string | boolean> = {
     model,
     input,
@@ -937,6 +948,9 @@ async function* streamSynthesizedSpeechEvents(
   };
   if (languageHint) {
     body.language = languageHint;
+  }
+  if (instructionsText) {
+    body.instructions = instructionsText;
   }
   const redactionCtx: ErrorRedactionContext = { baseUrl, apiKey, extraHeaders };
 

@@ -280,11 +280,12 @@ Fields of `speech.stt` and `speech.tts`:
 
 Additional fields of `speech.tts`:
 
-| Field             | Type    | Default     | Description                                                                                                                                                                           |
-| ----------------- | ------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `voices`          | array   | `["alloy"]` | The voices users choose from: voice IDs, or objects with the `id` sent to the service and the `name` shown to users. The first is the default. With a single voice, no menu is shown. |
-| `language_format` | string  | `"none"`    | How to send the language of the text: `"none"` omits it, `"code"` sends `ja` / `en` / `zh`, and `"name"` sends `Japanese` / `English` / `Chinese` (Qwen3-TTS).                        |
-| `streaming`       | boolean | `false`     | Receive speech as PCM through a LiteLLM `/vllm/audio/speech` SSE endpoint, derived from the `base_url`'s `/v1` suffix, and play it with Web Audio.                                    |
+| Field             | Type    | Default     | Description                                                                                                                                                                                                                                                                                     |
+| ----------------- | ------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `voices`          | array   | `["alloy"]` | The voices users choose from: voice IDs, or objects with the `id` sent to the service, the `name` shown to users, and an optional per-voice `instructions` override. The first is the default. With a single voice, no menu is shown.                                                           |
+| `language_format` | string  | `"none"`    | How to send the language of the text: `"none"` omits it, `"code"` sends `ja` / `en` / `zh`, and `"name"` sends `Japanese` / `English` / `Chinese` (Qwen3-TTS).                                                                                                                                  |
+| `instructions`    | string  | `""`        | Style/tone instruction sent as `instructions` to services that support it (for example Qwen3-TTS or OpenAI `gpt-4o-mini-tts`) to keep voice emotion and pacing consistent. Omitted when empty. A voice entry can set its own `instructions` (`""` or `null` clears the default for that voice). |
+| `streaming`       | boolean | `false`     | Receive speech as PCM through a LiteLLM `/vllm/audio/speech` SSE endpoint, derived from the `base_url`'s `/v1` suffix, and play it with Web Audio.                                                                                                                                              |
 
 **Without a service:** the Voice button is hidden when `speech.stt` is not
 configured. Without `speech.tts`, text is read by the browser's on-device voices
@@ -309,7 +310,12 @@ the browser plays with Web Audio as it arrives, without the short pause an audio
 element leaves between parts. The service must make speech faster than it plays,
 or reading stops and starts. Set `language_format` to `"name"` for Qwen3-TTS so
 that numbers and kanji are not read with the model's own language guess; leave
-`"none"` for services that accept only the standard OpenAI fields.
+`"none"` for services that accept only the standard OpenAI fields. Similarly,
+set `instructions` on `speech.tts` (or per voice in `voices`) to keep voice tone
+and emotion steady across parts and requests on models that support it (such as
+Qwen3-TTS or OpenAI `gpt-4o-mini-tts`), and leave it unset for services that do
+not accept `instructions`. `instructions` stays backend-only and is never sent
+to clients.
 
 A voice that a user chose earlier and that is no longer listed is replaced with
 the default one.
@@ -337,7 +343,9 @@ Configuration issues are reported through structured logs
 - The top-level JSON value must be an object with a `providers` array, or an
   array of providers.
 - A speech service without a valid `name`, `base_url`, or `model` is disabled,
-  and unusable or duplicate `voices` are skipped.
+  and unusable or duplicate `voices` are skipped. Invalid `speech.tts` (or
+  per-voice) `instructions` values (non-strings, strings over 4,096 characters,
+  or strings with disallowed control characters) emit a warning and are ignored.
 - `stt_model` and `tts_*` fields on a provider are ignored; speech is configured
   in the top-level `speech` object.
 - Entries missing `id`, `name`, or a valid `base_url` are skipped.
@@ -463,6 +471,7 @@ with the same real ID.
       "model": "qwen3-tts",
       "voices": [{ "id": "ono_anna", "name": "Ono Anna" }, { "id": "ryan", "name": "Ryan" }],
       "language_format": "name",
+      "instructions": "Speak in a calm, neutral tone with a steady pace.",
       "streaming": true
     }
   }
