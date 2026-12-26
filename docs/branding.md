@@ -6,18 +6,6 @@ Administrators can replace the site title, tagline, logo, accent color, and back
 
 Create `branding.json` next to the providers file (`./branding.json`, or `./config/branding.json` with `compose.yml`), and put the images in the same directory. Set `BRANDING_FILE` to use another path.
 
-A working sample with a logo and backgrounds is in [`examples/branding/`](../examples/branding/). Copy it and edit the files:
-
-```bash
-cp examples/branding/* config/
-```
-
-To look at the sample without copying it:
-
-```bash
-BRANDING_FILE=examples/branding/branding.json npm run dev
-```
-
 ```text
 config/
 ├── providers.json
@@ -47,6 +35,20 @@ config/
 ```
 
 The server reads the file and the images again when they change; users see the result after reloading the page. The files must be readable by the server process (the `node` user in the container image).
+
+### Sample
+
+A working sample with a logo and backgrounds is in [`examples/branding/`](../examples/branding/). Copy it and edit the files (`-n` keeps files that already exist):
+
+```bash
+cp -n examples/branding/* config/
+```
+
+To look at the sample without copying it, start the development server and open `http://localhost:5173`:
+
+```bash
+BRANDING_FILE=examples/branding/branding.json npm run dev
+```
 
 ## Fields
 
