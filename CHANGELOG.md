@@ -4,6 +4,38 @@ All notable changes to **TsuteFumi** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-26
+
+### Added
+
+- **Read-Aloud Tone Instructions**: Set `speech.tts.instructions` in `providers.json`, with optional per-voice overrides, to keep the delivery of models such as Qwen3-TTS and `gpt-4o-mini-tts` consistent across requests. The setting stays on the backend and is sent only when it is not empty.
+- **Security Policy**: Add `SECURITY.md` with private vulnerability reporting, the supported version, and the protections left to the deployment.
+
+### Changed
+
+- **Container Memory Limit**: Raise the limit in `compose.yml` and the deployment examples from 512 MB to 2 GB. The largest image and audio uploads at the default concurrency peak at about 1.5 GB. The Nginx examples accept uploads of up to 24 MB.
+- **Container Publishing**: Security updates between releases republish only `latest`, which is built from `main` and can contain unreleased changes. `<major>.<minor>` tags now move only with a release.
+- **Dependency Updates**: Wait seven days instead of three before taking new npm releases. `.npmrc` applies the same age to indirect dependencies, and lockfile-only updates are disabled.
+- **Voice Input**: Capture the microphone with `AudioWorklet` instead of the deprecated `ScriptProcessorNode`. Browsers without it record a clip and transcribe it after recording stops.
+- **Q&A Count in History**: Count exchanges instead of messages in the history list, as the Q&A panel does.
+- **Dependencies**: Upgrade `hono` to `5.0.6`.
+
+### Fixed
+
+- **Server Resources**: Limit the image and audio uploads held in memory at the same time, and release stream slots and upstream connections when a request fails early.
+- **Provider Cooldown**: Respect the cooldown after an upstream `429` when looking up unknown models.
+- **Health Check under a Base Path**: Answer health checks without authentication when `BASE_PATH` starts with `/api`, such as `/api-tools`.
+- **Document Translation**: Keep valid DOCX, PPTX, XLSX, XLIFF, HTML, SRT, VTT, and PO files intact in cases that damaged the output, and parse long or malformed files without freezing the page.
+- **Lost Work**: Ignore files dropped outside the document drop area, which replaced the page, and do not submit on the `Enter` that confirms an IME conversion in Safari.
+- **Scrolling**: Follow a Q&A answer only while its end is in view, and keep the page in place when a history record is opened.
+- **Touch Screens**: Show the delete button of history records on devices without hover.
+- **Personalization Dialog**: Keep the add form closed after it is saved or cancelled when its tab is opened again, and show a renamed default profile by its new name everywhere.
+
+### Security
+
+- **Private Mode Documents**: Keep a document translated in Private Mode out of the history when it is sent to the text workspace after the mode is switched off.
+- **Excerpts of Deleted History**: Remove the source excerpts kept by rules and glossary terms when their history is deleted automatically over the 500-record limit, as manual deletion already did.
+
 ## [0.6.0] - 2026-12-25
 
 ### Added
@@ -200,6 +232,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Prevented empty responses with reasoning models by leaving completion token caps unset unless explicitly configured and handling prefilled reasoning blocks cleanly.
 
+[0.7.0]: https://github.com/orrisroot/tsutefumi/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/orrisroot/tsutefumi/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/orrisroot/tsutefumi/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/orrisroot/tsutefumi/compare/v0.3.1...v0.4.0
