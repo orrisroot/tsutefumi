@@ -397,6 +397,8 @@ function resolveRequestProtocol(
   return "http:";
 }
 
+export type OriginCheck = { allowed: true } | { allowed: false; reason: string };
+
 export function isSameOriginOrAllowed(
   c: Context,
   options: {
@@ -406,7 +408,7 @@ export function isSameOriginOrAllowed(
     trustedProxyIps?: readonly string[];
     socketIp?: string | null;
   },
-): { allowed: true } | { allowed: false; reason: string } {
+): OriginCheck {
   if (options.corsAllowAllOrigins) {
     return { allowed: true };
   }

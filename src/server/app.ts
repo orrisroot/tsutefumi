@@ -115,6 +115,7 @@ export function createApp(options: CreateAppOptions): Hono {
 
   // Mount backend API at /api (or <basePath>/api)
   const api = createApiRoutes({
+    apiPrefix,
     registry: options.registry,
     fetchModels: options.fetchModels,
     streamChatCompletion: options.streamChatCompletion,

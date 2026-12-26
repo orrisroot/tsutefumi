@@ -3,10 +3,10 @@ import { createAdaptorServer } from "@hono/node-server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
 import { type CreateAppOptions, createApp } from "../app.ts";
-import type { TranscribeAudioParams, TranscribeAudioResult } from "../services/llmClient.ts";
 import { LLMClientError } from "../services/llmErrors.ts";
 import { ProviderRateLimitGuard } from "../services/providerRateLimitGuard.ts";
 import { REALTIME_MAX_MESSAGE_BYTES } from "../services/realtimeTranscription.ts";
+import type { TranscribeAudioParams, TranscribeAudioResult } from "../services/speechClient.ts";
 
 const PROVIDERS = [
   {
