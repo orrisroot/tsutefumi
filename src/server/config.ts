@@ -10,6 +10,8 @@ export interface ServerConfig {
   basePath: string;
   providersFile: string;
   providersJson: string;
+  /** BRANDING_FILE, else `branding.json` next to the providers file. */
+  brandingFile: string;
   modelIdSecret: string;
   staticDir: string;
   allowedHosts: string[];
@@ -160,6 +162,9 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerCo
   const providersFile = env.LLM_PROVIDERS_FILE
     ? path.resolve(env.LLM_PROVIDERS_FILE)
     : path.resolve(process.cwd(), "providers.json");
+  const brandingFile = env.BRANDING_FILE
+    ? path.resolve(env.BRANDING_FILE)
+    : path.join(path.dirname(providersFile), "branding.json");
   const providersJson = (env.LLM_PROVIDERS_JSON || "").trim();
   const modelIdSecret = (env.MODEL_ID_SECRET || "").trim();
   const staticDir = env.STATIC_DIR ? path.resolve(env.STATIC_DIR) : resolveDefaultStaticDir();
@@ -258,6 +263,7 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerCo
     basePath,
     providersFile,
     providersJson,
+    brandingFile,
     modelIdSecret,
     staticDir,
     allowedHosts,

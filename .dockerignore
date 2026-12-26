@@ -7,6 +7,7 @@ dist
 .env.*
 providers.json
 **/providers.json
+branding.json
 config/
 *.log
 .DS_Store

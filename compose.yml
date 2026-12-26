@@ -25,7 +25,7 @@ services:
       PORT: "8000"
       LLM_PROVIDERS_FILE: /app/config/providers.json
     volumes:
-      # A directory mount, so edits to providers.json are picked up while running
+      # A directory mount, so edits to providers.json and branding.json are picked up while running
       - ./config:/app/config:ro
     # For an LLM server on the container host, point base_url at host.docker.internal:
     # extra_hosts:

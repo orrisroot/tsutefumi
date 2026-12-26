@@ -66,6 +66,7 @@ _Main workspace (shown in Japanese UI) featuring two-pane contextual translation
   - Exports displayed history records (including Q&A transcripts) as `JSON`, `CSV` (UTF-8 BOM with spreadsheet formula neutralization), or `Markdown`.
 - **Internationalized UI, Theming & Usage Notices**
   - Supports English (`en`) and Japanese (`ja`) UI locales (`src/client/i18n/locales/`), auto-detected from browser language, plus light and dark themes with matching washi-and-watercolor backdrops (`src/client/assets/`).
+  - Lets administrators replace the title, tagline, logo, accent color, and background for all users with an optional `branding.json` ([docs/branding.md](./docs/branding.md), sample in [`examples/branding/`](./examples/branding/)).
   - API errors carry an English `detail` (or stream `message`) plus, for errors users can meet, a stable `code`; the UI shows coded errors and model-list warnings in the active display language. Q&A, Markdown formatting, preference extraction, and rule consolidation prompts receive the active UI display language (`ui_lang`).
   - Provides a localized usage disclaimer modal accessible from the footer covering AI output accuracy, liability, input data handling, and usage responsibility.
 
@@ -201,6 +202,7 @@ Copy `.env.example` to `.env` if needed. The server loads `.env` at startup when
 | `ALLOWED_HOSTS`                 | _(loopback names)_         | Comma-separated allowed `Host` headers for DNS rebinding defense (`*` disables; loopback `/api/health` is exempt)  |
 | `LLM_PROVIDERS_FILE`            | `./providers.json`         | Path to the JSON provider configuration file (hot-reloaded on change)                                              |
 | `LLM_PROVIDERS_JSON`            | _(empty)_                  | Inline JSON taking precedence over `LLM_PROVIDERS_FILE` (cached; prefer mounted files or secrets in prod)          |
+| `BRANDING_FILE`                 | _(next to providers file)_ | Path to the optional site branding file, `branding.json` by default (hot-reloaded on change)                       |
 | `MODEL_ID_SECRET`               | _(random per process)_     | Optional HMAC secret for stable opaque model IDs (`m_...`) across server restarts and multiple replicas            |
 | `STATIC_DIR`                    | `./dist/client`            | Path to the compiled frontend static assets directory                                                              |
 | `CORS_ALLOWED_ORIGINS`          | _(empty)_                  | Comma-separated allowed origins for `/api/*` when serving the frontend from a different origin                     |
@@ -250,7 +252,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173` in your browser.
+Open `http://localhost:5173` in your browser. A `branding.json` applies here too; reload the page after editing it.
 
 To run processes individually or attach a Node Inspector debugger:
 
@@ -297,6 +299,7 @@ npm run build
 - [docs/manual.ja.md](./docs/manual.ja.md) — ユーザーマニュアル（日本語）
 - [docs/deployment.md](./docs/deployment.md) — production deployment (Node.js, `systemd`, Docker / Podman, reverse proxies)
 - [docs/providers.md](./docs/providers.md) — complete `providers.json` field reference, validation rules, and examples
+- [docs/branding.md](./docs/branding.md) — site title, tagline, logo, accent color, and background
 - [docs/roadmap.md](./docs/roadmap.md) — candidate enhancements and future capabilities
 - [SECURITY.md](./SECURITY.md) — how to report a vulnerability, and the security model
 

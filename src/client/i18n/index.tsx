@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { LanguageOption, TonePreset } from "../types";
+import { branding, resolveBrandingText } from "../utils/branding";
 import { STORAGE_KEYS } from "../utils/preferences";
 import { safeGetStorageItem, safeSetStorageItem } from "../utils/safeStorage";
 import en from "./locales/en.json";
@@ -111,7 +112,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (typeof document !== "undefined") {
       document.documentElement.lang = locale;
-      document.title = messages.app.title;
+      document.title = resolveBrandingText(branding.title, locale, messages.app.title);
     }
   }, [locale, messages.app.title]);
 
