@@ -137,7 +137,7 @@ docker run -d \
   --security-opt no-new-privileges:true \
   --tmpfs /tmp:size=16m,noexec,nosuid,nodev \
   --pids-limit 128 \
-  --memory 512m \
+  --memory 2g \
   -p 127.0.0.1:8000:8000 \
   -e LLM_PROVIDERS_FILE=/app/config/providers.json \
   -v "$(pwd)/config:/app/config:ro" \
@@ -174,6 +174,7 @@ TSUTEFUMI_IMAGE=tsutefumi:local podman compose up -d
 
 Container configuration notes:
 
+- **Memory Limit**: The 2 GB limit covers the default `MAX_CONCURRENT_STREAMS=10` even when 10 image and 10 audio uploads of the largest size arrive together, which peaks at about 1.5 GB. Raise it along with `MAX_CONCURRENT_STREAMS`; on a smaller host, lower both.
 - **Bind Address & Port**: By default `compose.yml` binds `127.0.0.1:${PORT:-8000}:8000` so the service listens on loopback only (Docker bypasses host UFW rules when binding `0.0.0.0`). Set `PORT=8080` or `BIND_HOST=0.0.0.0` in `.env`, the latter only on a trusted private network.
 - **Allowed Host Headers**: Without `ALLOWED_HOSTS`, only `localhost`, `127.0.0.1`, and `[::1]` are accepted as the `Host` header (DNS rebinding defense), whatever the bind address. When clients reach the service by another name, such as a LAN address with `BIND_HOST=0.0.0.0` or a reverse proxy host name, set `ALLOWED_HOSTS` to those names; other requests get `403 Host header is not allowed`.
 - **SELinux Hosts (Podman)**: Append `,Z` to the read-only directory mount in `compose.yml`:
@@ -221,6 +222,8 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+        # Image and recorded-audio uploads (Nginx allows only 1 MB by default)
+        client_max_body_size 24m;
         proxy_buffering off;
         proxy_cache off;
         proxy_read_timeout 600s;
@@ -310,6 +313,7 @@ location /translate/ {
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
+    client_max_body_size 24m;
     proxy_buffering off;
     proxy_cache off;
     proxy_read_timeout 600s;

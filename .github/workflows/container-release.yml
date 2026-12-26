@@ -149,7 +149,7 @@ jobs:
             --security-opt no-new-privileges:true \
             --tmpfs /tmp:size=16m,noexec,nosuid,nodev \
             --pids-limit 128 \
-            --memory 512m \
+            --memory 2g \
             -p 127.0.0.1:8000:8000 \
             -e LLM_PROVIDERS_FILE=/app/config/providers.json \
             -v "${config_dir}:/app/config:ro" \

@@ -11,7 +11,8 @@ services:
     tmpfs:
       - /tmp:size=16m,noexec,nosuid,nodev
     pids_limit: 128
-    mem_limit: 512m
+    # Room for the default MAX_CONCURRENT_STREAMS (10) with uploads of the largest size
+    mem_limit: 2g
     ports:
       # Loopback only; set BIND_HOST=0.0.0.0 only on a trusted network.
       - "${BIND_HOST:-127.0.0.1}:${PORT:-8000}:8000"
