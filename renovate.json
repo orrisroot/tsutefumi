@@ -39,32 +39,33 @@
       "rangeStrategy": "bump"
     },
     {
-      "description": "Automerge npm patch and lockfile-only updates once the required checks pass. Minor and major updates stay manual.",
+      "description": "Automerge npm patch updates once the required checks pass. Minor and major updates stay manual.",
       "matchManagers": ["npm"],
       "matchDatasources": ["npm"],
-      "matchUpdateTypes": ["patch", "lockfileUpdate"],
+      "matchUpdateTypes": ["patch"],
       "automerge": true,
       "automergeStrategy": "squash"
     },
     {
-      "description": "Wait at least three days before proposing an npm release, so freshly published or soon-to-be-yanked versions are skipped.",
+      "description": "No lockfile-only updates: release-age checks cannot apply to them. Updates raise package.json (see rangeStrategy above), and .npmrc makes npm apply the same age to the indirect dependencies they bring in.",
+      "matchManagers": ["npm"],
       "matchDatasources": ["npm"],
-      "minimumReleaseAge": "3 days",
+      "matchUpdateTypes": ["lockfileUpdate"],
+      "enabled": false
+    },
+    {
+      "description": "Wait at least seven days before proposing an npm release, so freshly published or soon-to-be-yanked versions are skipped.",
+      "matchDatasources": ["npm"],
+      "minimumReleaseAge": "7 days",
       "internalChecksFilter": "strict"
     },
     {
       "description": "Release-age checks cannot apply to package-manager-controlled update types; confirm the updated versions manually in those PRs. Bump is left out: it is a flag on patch and minor updates, whose versions are age-checked before the flag is set.",
       "matchDatasources": ["npm"],
-      "matchUpdateTypes": [
-        "lockFileMaintenance",
-        "lockfileUpdate",
-        "rollback",
-        "pin",
-        "replacement"
-      ],
+      "matchUpdateTypes": ["lockFileMaintenance", "rollback", "pin", "replacement"],
       "minimumReleaseAge": null,
       "prBodyNotes": [
-        "⚠️ Renovate does not enforce Minimum Release Age for lock file maintenance, lockfile, rollback, pin, or replacement updates. Confirm whether the updated versions look trustworthy."
+        "⚠️ Renovate does not enforce Minimum Release Age for lock file maintenance, rollback, pin, or replacement updates. Confirm whether the updated versions look trustworthy."
       ]
     }
   ]
