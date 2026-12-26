@@ -4,6 +4,7 @@ import path from "node:path";
 import { gzipSync } from "node:zlib";
 import type { Context } from "hono";
 import { normalizeBasePath } from "./config.ts";
+import { applyBranding, type BrandingLoader, brandingImageName } from "./services/branding.ts";
 
 const MIME_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -102,6 +103,7 @@ async function resolveContainedFile(
 
 export interface StaticSpaHandlerOptions {
   basePath?: string;
+  loadBranding?: BrandingLoader;
 }
 
 export function injectBaseHref(html: string, basePath: string): string {
@@ -227,7 +229,8 @@ export function createStaticSpaHandler(staticDir: string, options: StaticSpaHand
     c: Context,
     file: { path: string; size: number; mtimeMs: number },
   ): Promise<Response> => {
-    if (!basePath) {
+    const branding = (await options.loadBranding?.()) ?? null;
+    if (!basePath && !branding) {
       return serveStaticFile(c, file, "no-cache");
     }
     let rawHtml: string;
@@ -236,9 +239,10 @@ export function createStaticSpaHandler(staticDir: string, options: StaticSpaHand
     } catch {
       return c.text("Not Found", 404);
     }
-    const html = injectBaseHref(rawHtml, basePath);
+    const brandedHtml = branding ? applyBranding(rawHtml, branding) : rawHtml;
+    const html = injectBaseHref(brandedHtml, basePath);
     const body = Buffer.from(html, "utf-8");
-    const etag = buildFileEtag(body.byteLength, file.mtimeMs, basePath);
+    const etag = buildFileEtag(body.byteLength, file.mtimeMs, html);
 
     return serveBuffer(c, {
       cacheKey: `${file.path}\0${basePath}`,
@@ -282,6 +286,12 @@ export function createStaticSpaHandler(staticDir: string, options: StaticSpaHand
       } else {
         return c.text("Not Found", 404);
       }
+    }
+
+    const imageName = options.loadBranding ? brandingImageName(subPath) : null;
+    if (imageName) {
+      const image = (await options.loadBranding?.())?.images[imageName];
+      return image ? serveStaticFile(c, image, "public, max-age=3600") : c.text("Not Found", 404);
     }
 
     const realRootPrefix = await getRealRootPrefix();

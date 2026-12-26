@@ -4,6 +4,7 @@ import { normalizeBasePath } from "./config.ts";
 import { type ApiDeps, createApiRoutes } from "./routes/api.ts";
 import { apiError } from "./routes/apiErrors.ts";
 import { isAllowedHost } from "./security.ts";
+import type { BrandingLoader } from "./services/branding.ts";
 import { createLogger } from "./services/logger.ts";
 import { createStaticSpaHandler } from "./staticFiles.ts";
 
@@ -34,6 +35,7 @@ export interface CreateAppOptions extends ApiDeps {
   basePath?: string;
   staticDir?: string;
   serveStaticFiles?: boolean;
+  loadBranding?: BrandingLoader;
   allowedHosts?: readonly string[];
   corsAllowedOrigins?: string[];
   corsAllowAllOrigins?: boolean;
@@ -148,7 +150,10 @@ export function createApp(options: CreateAppOptions): Hono {
 
   // Serve built frontend static assets and SPA fallback
   if (options.serveStaticFiles !== false && options.staticDir) {
-    const staticHandler = createStaticSpaHandler(options.staticDir, { basePath });
+    const staticHandler = createStaticSpaHandler(options.staticDir, {
+      basePath,
+      loadBranding: options.loadBranding,
+    });
     if (basePath) {
       app.all(basePath, staticHandler);
       app.all(`${basePath}/*`, staticHandler);

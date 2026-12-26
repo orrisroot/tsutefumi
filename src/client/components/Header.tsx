@@ -2,6 +2,7 @@ import { EyeOff, Globe, History, Moon, SlidersHorizontal, Sun } from "lucide-rea
 import { memo } from "react";
 import { interpolate, type Locale, SUPPORTED_LOCALES, useI18n } from "../i18n";
 import type { LLMProvider, ModelInfo } from "../types";
+import { branding, resolveBrandingText } from "../utils/branding";
 import { Dropdown } from "./Dropdown";
 import { ModelPicker } from "./ModelPicker";
 import { buttonClass, iconButtonClass } from "./ui/styles";
@@ -47,6 +48,7 @@ export const Header = memo(function Header({
 }: HeaderProps) {
   const { locale, setLocale, messages } = useI18n();
   const h = messages.header;
+  const tagline = resolveBrandingText(branding.tagline, locale, h.tagline);
 
   // Private Mode pauses personalization, whatever its own switch says
   const personalizationLabel = privateMode
@@ -72,22 +74,33 @@ export const Header = memo(function Header({
           </button>
 
           <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-            <img
-              src={`${import.meta.env.BASE_URL}favicon.svg`}
-              alt=""
-              aria-hidden="true"
-              width={28}
-              height={28}
-              className="h-7 w-7 shrink-0 rounded-[6px] shadow-xs"
-            />
+            {branding.logo_url ? (
+              <img
+                src={branding.logo_url}
+                alt=""
+                aria-hidden="true"
+                className="h-7 w-auto max-w-20 shrink-0 object-contain sm:max-w-40"
+              />
+            ) : (
+              <img
+                src={`${import.meta.env.BASE_URL}favicon.svg`}
+                alt=""
+                aria-hidden="true"
+                width={28}
+                height={28}
+                className="h-7 w-7 shrink-0 rounded-[6px] shadow-xs"
+              />
+            )}
             {/* Below 375px the name is visually hidden (still read by screen readers) */}
             <div className="min-w-0 leading-tight max-[375px]:sr-only">
               <h1 className="truncate text-sm font-bold tracking-tight text-slate-900 dark:text-slate-50">
-                TsuteFumi
+                {resolveBrandingText(branding.title, locale, "TsuteFumi")}
               </h1>
-              <p className="hidden truncate text-[10px] font-medium text-slate-500 md:block dark:text-slate-400">
-                {h.tagline}
-              </p>
+              {tagline && (
+                <p className="hidden truncate text-[10px] font-medium text-slate-500 md:block dark:text-slate-400">
+                  {tagline}
+                </p>
+              )}
             </div>
           </div>
         </div>

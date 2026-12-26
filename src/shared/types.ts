@@ -469,3 +469,14 @@ export type ConsolidatePreferencesStreamEvent =
   | { type: "promote_to_reasoning"; delta: string }
   | { type: "done"; result: ConsolidatePreferencesStreamResult }
   | StreamErrorEvent;
+
+/** Text by display language, or under `""` for every language. */
+export type LocalizedText = Readonly<Record<string, string>>;
+
+/** Site branding the server embeds in index.html; null fields keep the default. */
+export interface ClientBranding {
+  title: LocalizedText | null;
+  /** An empty text hides the tagline. */
+  tagline: LocalizedText | null;
+  logo_url: string | null;
+}

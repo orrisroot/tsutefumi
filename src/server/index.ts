@@ -6,6 +6,7 @@ import { WebSocketServer } from "ws";
 import { createApp } from "./app.ts";
 import { loadDotEnv, loadServerConfig } from "./config.ts";
 import { isTrustedProxyRequest } from "./security.ts";
+import { createBrandingLoader } from "./services/branding.ts";
 import { createLogger } from "./services/logger.ts";
 import { loadProvidersAsync, loadSpeechConfigAsync } from "./services/providerRegistry.ts";
 import { REALTIME_MAX_MESSAGE_BYTES } from "./services/realtimeTranscription.ts";
@@ -35,6 +36,8 @@ const registry = {
   logger,
 };
 
+const loadBranding = createBrandingLoader(config.brandingFile, logger);
+
 let shuttingDown = false;
 const shutdownAbort = new AbortController();
 
@@ -55,6 +58,7 @@ const app = createApp({
   basePath: config.basePath,
   staticDir: config.staticDir,
   serveStaticFiles: true,
+  loadBranding,
   allowedHosts: config.allowedHosts,
   corsAllowedOrigins: config.corsAllowedOrigins,
   corsAllowAllOrigins: config.corsAllowAllOrigins,
@@ -97,6 +101,8 @@ const server = serve(
   async (info) => {
     const providerCount = (await loadProvidersAsync(registry)).length;
     const speech = await loadSpeechConfigAsync(registry);
+    // Read once now, so configuration mistakes are logged at startup
+    const branding = await loadBranding();
     const hasStatic = existsSync(path.join(config.staticDir, "index.html"));
     const displayHost = info.address === "0.0.0.0" ? "localhost" : info.address;
     logger.info("server.started", {
@@ -106,6 +112,7 @@ const server = serve(
       speech_to_text: speech.stt !== null,
       text_to_speech: speech.tts !== null,
       static_frontend_ready: hasStatic,
+      branding: branding !== null,
       metrics_enabled: config.metricsEnabled,
       log_format: config.logFormat,
     });

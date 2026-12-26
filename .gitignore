@@ -7,6 +7,8 @@ dist/
 .env.*
 !.env.example
 providers.json
+/branding.json
+/config/
 
 # OS / Editor
 .DS_Store

@@ -179,7 +179,7 @@
 }
 
 .qa-markdown blockquote {
-  border-left: 3px solid rgb(16 185 129 / 0.6);
+  border-left: 3px solid color-mix(in srgb, var(--color-emerald-500) 60%, transparent);
   padding-left: 0.75rem;
   margin: 0.5rem 0;
   opacity: 0.9;
@@ -230,5 +230,5 @@
 
 .qa-markdown input[type="checkbox"] {
   margin-right: 0.45rem;
-  accent-color: #10b981;
+  accent-color: var(--color-emerald-500);
 }
