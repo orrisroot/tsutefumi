@@ -50,6 +50,8 @@ export interface UseWorkspaceActionsParams {
   parsedDoc: ParsedDocument | null;
   docOutput: DocumentTranslationOutput | null;
   docAppliedSettings: TranslationSettingsSnapshot | null;
+  /** The document was translated in Private Mode. */
+  docOutputIsPrivate: boolean;
   isTranslatingDoc: boolean;
   /** Starts a document translation from the start, asking first if it would discard progress. */
   startDocumentTranslation: () => void;
@@ -80,6 +82,7 @@ export function useWorkspaceActions({
   parsedDoc,
   docOutput,
   docAppliedSettings,
+  docOutputIsPrivate,
   isTranslatingDoc,
   startDocumentTranslation,
   setQaError,
@@ -151,7 +154,7 @@ export function useWorkspaceActions({
     setTranslateError(null);
     setQaError(null);
 
-    const historyWriter = historyWriterFor(privateMode);
+    const historyWriter = historyWriterFor(privateMode || docOutputIsPrivate);
     try {
       const saved = await historyWriter.saveTranslation({
         existing: null,
@@ -186,6 +189,7 @@ export function useWorkspaceActions({
     docOutput,
     resetBackTranslation,
     docAppliedSettings,
+    docOutputIsPrivate,
     currentTranslationSettings,
     providers,
     activeProvider,

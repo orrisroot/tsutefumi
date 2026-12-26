@@ -31,6 +31,18 @@ const checkpoint = (fingerprint: string) => ({
   completedChunks: ["one"],
 });
 
+describe("expired checkpoints", () => {
+  it("are all removed in one pass", () => {
+    const storage = memoryStorage();
+    let time = 0;
+    const store = createDocumentCheckpointStore({ storage, ttlMs: 1_000, now: () => time });
+    for (const name of ["a", "b", "c"]) store.save(checkpoint(name));
+    time = 5_000;
+    store.save(checkpoint("new"));
+    expect(storage.length).toBe(1);
+  });
+});
+
 describe("private checkpoint store", () => {
   it("neither saves nor reads document text", () => {
     const storage = memoryStorage();

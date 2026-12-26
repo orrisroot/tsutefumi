@@ -158,3 +158,19 @@ describe("useDocumentTranslation starting over", () => {
     expect(result.current.restartPending).toBe(false);
   });
 });
+
+describe("useDocumentTranslation in Private Mode", () => {
+  it("keeps the output private after the mode is switched off", async () => {
+    const { result, rerender } = await renderWithDocument();
+    mockTranslate({ failAfter: Number.POSITIVE_INFINITY });
+
+    rerender({ ...SETTINGS, privateMode: true });
+    await act(() => result.current.translateDocument());
+    rerender(SETTINGS);
+    expect(result.current.docOutput).not.toBeNull();
+    expect(result.current.docOutputIsPrivate).toBe(true);
+
+    await act(() => result.current.translateDocument());
+    expect(result.current.docOutputIsPrivate).toBe(false);
+  });
+});

@@ -136,8 +136,9 @@ export function createDocumentCheckpointStore(options?: {
     const entries: Array<{ key: string; updatedAt: number }> = [];
     const currentNow = now();
     try {
-      for (let i = 0; i < storage.length; i++) {
-        const key = storage.key(i);
+      // Listed first: removing an entry while counting through them would skip the next one
+      const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i));
+      for (const key of keys) {
         if (!key?.startsWith(CHECKPOINT_KEY_PREFIX)) continue;
         const parsed = parseCheckpoint(storage.getItem(key));
         if (!parsed || currentNow - parsed.updatedAt > ttlMs) {
