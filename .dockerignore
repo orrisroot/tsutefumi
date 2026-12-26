@@ -4,7 +4,7 @@
 node_modules
 dist
 .env
-.env.local
+.env.*
 providers.json
 **/providers.json
 config/
