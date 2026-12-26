@@ -4,6 +4,13 @@ All notable changes to **TsuteFumi** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-26
+
+### Added
+
+- **Site Branding**: Replace the title, tagline, logo, accent color, and background for all users with an optional `branding.json` next to `providers.json` (or `BRANDING_FILE`). The title and tagline can differ by display language, backgrounds can differ between light and dark mode, and edits apply without a restart. Without the file, the default look stays. See `docs/branding.md` and the sample in `examples/branding/`.
+- **Accent Color**: Derive all light and dark shades from one color and keep the brightness of the default shades, so text stays as readable. With a color and no background image, the page shows plain washi paper without the green watercolor.
+
 ## [0.7.0] - 2026-12-26
 
 ### Added
@@ -232,6 +239,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Prevented empty responses with reasoning models by leaving completion token caps unset unless explicitly configured and handling prefilled reasoning blocks cleanly.
 
+[0.8.0]: https://github.com/orrisroot/tsutefumi/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/orrisroot/tsutefumi/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/orrisroot/tsutefumi/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/orrisroot/tsutefumi/compare/v0.4.0...v0.5.0

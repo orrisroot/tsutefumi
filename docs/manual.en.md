@@ -14,6 +14,7 @@ TsuteFumi is a translation workspace that emphasizes context and nuance. This ma
 >
 > **About the names shown in screenshots**
 > Provider and model names in the screenshots (for example, `LM Studio (Local)` / `Standard (Fast)`) and the translation examples are illustrative. The names actually displayed depend on the providers and models configured by your administrator on the backend, and translation results vary with the model used.
+> The site name, logo, colors, and background may also differ from the screenshots when your administrator has customized them.
 
 ## Table of Contents
 

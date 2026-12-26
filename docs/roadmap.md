@@ -16,7 +16,7 @@ This document outlines candidate enhancements and future capabilities for **Tsut
 - **Per-User History & Shared Profiles**
   Keep translation and Q&A history on the server for each user identity that the authenticating reverse proxy supplies, so history follows a user across browsers, and serve team glossary and rule profiles from the server instead of distributing export files.
 - **History Retention Period**
-  Delete history records older than a chosen number of days automatically, as a middle ground between keeping every record and Private Mode, which keeps none.
+  Delete history records older than a chosen number of days automatically, in addition to the current limit of 500 non-favorite records, as a middle ground between that limit alone and Private Mode, which keeps none.
 
 ## 3. LLM Providers
 

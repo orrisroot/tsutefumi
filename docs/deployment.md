@@ -13,7 +13,7 @@ In production, a single **Node.js 26+** process serves both:
 
 ## Prerequisites
 
-- **Provider Configuration**: Create `providers.json` from `providers.example.json` (or prepare `LLM_PROVIDERS_JSON`). See [Backend Provider Configuration](../README.md#backend-provider-configuration), the full [Provider Configuration Reference](./providers.md), and [Environment Variables](../README.md#environment-variables) in `README.md`.
+- **Provider Configuration**: Create `providers.json` from `providers.example.json` (or prepare `LLM_PROVIDERS_JSON`). See the [Provider Configuration Reference](./providers.md) and [Environment Variables](./configuration.md).
 - **Runtime**: Node.js 26+ for direct deployment, or Docker with Compose 2.24+ / Podman with podman-compose 1.2+ for container deployment.
 
 > Run the commands below from the repository root so the relative `providers.example.json`, `dist/`, and `config/` paths resolve correctly.
@@ -29,7 +29,7 @@ cp providers.example.json providers.json # edit with your LLM endpoints
 PORT=8000 npm start
 ```
 
-To deploy to a separate host, copy `dist/` and `providers.json` and run:
+To deploy to a separate host, copy `dist/` and `providers.json` (and, if used, `branding.json` with its images) and run:
 
 ```bash
 node dist/server/index.mjs
@@ -91,8 +91,8 @@ Multi-architecture images (`linux/amd64` and `linux/arm64`) are published automa
 | Tag pattern               | Example                              | Behavior                                                                                               |
 | ------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------ |
 | `latest`                  | `ghcr.io/orrisroot/tsutefumi:latest` | Latest stable release, or a newer build of `main` after a security update (not updated by prereleases) |
-| `<major>.<minor>.<patch>` | `ghcr.io/orrisroot/tsutefumi:0.7.0`  | Exact release version (including prereleases such as `1.0.0-rc.1`)                                     |
-| `<major>.<minor>`         | `ghcr.io/orrisroot/tsutefumi:0.3`    | Latest patch within a minor release line (stable releases only)                                        |
+| `<major>.<minor>.<patch>` | `ghcr.io/orrisroot/tsutefumi:0.8.0`  | Exact release version (including prereleases such as `1.0.0-rc.1`)                                     |
+| `<major>.<minor>`         | `ghcr.io/orrisroot/tsutefumi:0.8`    | Latest patch within a minor release line (stable releases only)                                        |
 | `<major>`                 | `ghcr.io/orrisroot/tsutefumi:1`      | Latest minor within a stable major release line (`>= 1.0.0` only)                                      |
 
 1. Place `providers.json` inside a dedicated `./config/` directory so mounting `./config:/app/config:ro` preserves hot-reloading across atomic editor saves:
@@ -122,7 +122,7 @@ podman compose up -d
 To upgrade to a newer published image later, run `docker compose pull && docker compose up -d` (or `podman compose pull && podman compose up -d`). To pin a specific release version (or use a custom registry mirror), set `TSUTEFUMI_IMAGE` in `.env` or on the command line:
 
 ```bash
-TSUTEFUMI_IMAGE=ghcr.io/orrisroot/tsutefumi:0.7.0 docker compose up -d
+TSUTEFUMI_IMAGE=ghcr.io/orrisroot/tsutefumi:0.8.0 docker compose up -d
 ```
 
 Alternatively, run the prebuilt image directly without Compose:
@@ -351,4 +351,4 @@ ProxyPassReverse /translate/ http://127.0.0.1:8000/translate/
 - **Metrics Endpoint**: Set `METRICS_ENABLED=true` and `METRICS_AUTH_TOKEN=<secret>` to enable `GET /api/metrics` for JSON snapshots or `GET /api/metrics?format=prometheus` for Prometheus scraping, with `Authorization: Bearer <secret>`. Without a token the endpoint stays disabled.
 - **Hot-Reloading Providers**: Edits to `providers.json` (or `LLM_PROVIDERS_FILE`) reload automatically on the running server.
 - **Site Branding**: Place `branding.json` and its images next to `providers.json` to change the title, tagline, logo, accent color, and background. See [Site Branding](./branding.md).
-- **Rate & Stream Limits**: Tune `RATE_LIMIT_WINDOW_SECONDS`, `RATE_LIMIT_MAX_REQUESTS`, `MAX_CONCURRENT_STREAMS`, and `MAX_CONCURRENT_STREAMS_PER_IP` as documented in [README.md](../README.md#environment-variables). Voice input and read-aloud count against their own allowance of the same size; read-aloud uses two requests at a time (the part being read and the next one), so raise the per-IP limit when many users share one address.
+- **Rate & Stream Limits**: Tune `RATE_LIMIT_WINDOW_SECONDS`, `RATE_LIMIT_MAX_REQUESTS`, `MAX_CONCURRENT_STREAMS`, and `MAX_CONCURRENT_STREAMS_PER_IP` as documented in [Environment Variables](./configuration.md). Voice input and read-aloud count against their own allowance of the same size; read-aloud uses two requests at a time (the part being read and the next one), so raise the per-IP limit when many users share one address.
