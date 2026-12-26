@@ -162,6 +162,8 @@ export const MAX_AUDIO_BYTES = 16 * 1024 * 1024;
 export const MAX_AUDIO_BODY_BYTES = 24 * 1024 * 1024;
 /** Maximum characters accepted by the text-to-speech endpoint per request. */
 export const MAX_SPEECH_TEXT_CHARS = 4096;
+/** Maximum characters accepted for backend-configured TTS tone/style instructions. */
+export const MAX_SPEECH_INSTRUCTIONS_CHARS = 4096;
 /** Longest microphone recording accepted by the browser voice-input UI. */
 export const MAX_RECORDING_SECONDS = 120;
 /** Modalities accepted in provider configuration (`input` / `output`). */

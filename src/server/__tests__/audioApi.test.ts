@@ -73,6 +73,24 @@ describe("Audio speech endpoints", () => {
       expect(raw).not.toContain(secret);
     }
 
+    const withInstructions = createApp({
+      registry: {
+        providers: {
+          providers: PROVIDERS,
+          speech: {
+            tts: {
+              ...TTS,
+              instructions: "internal-default-tone",
+              voices: [{ id: "vivian", name: "Vivian", instructions: "internal-voice-tone" }],
+            },
+          },
+        },
+      },
+    });
+    const publicWithInstructions = await (await withInstructions.request("/api/speech")).text();
+    expect(publicWithInstructions).not.toContain("internal-default-tone");
+    expect(publicWithInstructions).not.toContain("internal-voice-tone");
+
     const noSpeech = createApp({ registry: { providers: PROVIDERS } });
     expect(await (await noSpeech.request("/api/speech")).json()).toEqual({ stt: null, tts: null });
     expect((await app.request("/api/speech", { method: "POST" })).status).toBe(405);
@@ -243,6 +261,65 @@ describe("Audio speech endpoints", () => {
     ]);
     const invalid = await postJson(app, "/api/audio/speech", { text: "Hello", voice: 5 });
     expect(invalid.status).toBe(400);
+  });
+
+  it("passes configured default and per-voice instructions for both buffered and streamed speech", async () => {
+    const mockSpeech = vi.fn(
+      async (_params: SynthesizeSpeechParams): Promise<SynthesizedSpeech> => ({
+        audio: new Uint8Array([1]),
+        contentType: "audio/mpeg",
+      }),
+    );
+    const mockStream = vi.fn(
+      async (_params: SynthesizeSpeechStreamParams): Promise<SynthesizedSpeechStream> => ({
+        sampleRate: 24000,
+        channels: 1,
+        contentType: "audio/pcm",
+        stream: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array([1, 2]));
+            controller.close();
+          },
+        }),
+      }),
+    );
+    const app = createApp({
+      registry: {
+        providers: {
+          providers: PROVIDERS,
+          speech: {
+            tts: {
+              ...TTS,
+              instructions: "Speak in a calm, neutral tone.",
+              voices: [
+                { id: "ono_anna", name: "Ono Anna" },
+                { id: "ryan", name: "Ryan", instructions: "Warm, steady narration." },
+                { id: "plain", name: "Plain", instructions: "" },
+              ],
+            },
+          },
+        },
+      },
+      synthesizeSpeech: mockSpeech,
+      streamSynthesizeSpeech: mockStream,
+    });
+
+    for (const voice of ["ono_anna", "ryan", "plain"]) {
+      expect((await postJson(app, "/api/audio/speech", { text: "Hello", voice })).status).toBe(200);
+      expect(
+        (await postJson(app, "/api/audio/speech", { text: "Hello", voice, stream: true })).status,
+      ).toBe(200);
+    }
+    expect(mockSpeech.mock.calls.map(([params]) => params.instructions)).toEqual([
+      "Speak in a calm, neutral tone.",
+      "Warm, steady narration.",
+      undefined,
+    ]);
+    expect(mockStream.mock.calls.map(([params]) => params.instructions)).toEqual([
+      "Speak in a calm, neutral tone.",
+      "Warm, steady narration.",
+      undefined,
+    ]);
   });
 
   it("streams PCM speech audio with format headers when stream is requested", async () => {

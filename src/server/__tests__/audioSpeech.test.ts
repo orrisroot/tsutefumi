@@ -220,6 +220,51 @@ describe("audio provider client", () => {
     });
   });
 
+  it("includes instructions in speech synthesis requests when configured and omits blank ones", async () => {
+    const fakeFetch = vi.fn(
+      async (_url: string | URL | Request, _init?: RequestInit) =>
+        new Response(new Uint8Array([1, 2]), {
+          status: 200,
+          headers: { "Content-Type": "audio/mpeg" },
+        }),
+    ) as unknown as typeof fetch;
+
+    await synthesizeSpeech(
+      {
+        baseUrl: "https://llm.example/v1",
+        model: "qwen3-tts",
+        input: "こんにちは",
+        voice: "ono_anna",
+        instructions: "  Calm, neutral tone.  ",
+      },
+      fakeFetch,
+    );
+    await synthesizeSpeech(
+      {
+        baseUrl: "https://llm.example/v1",
+        model: "qwen3-tts",
+        input: "こんにちは",
+        voice: "ono_anna",
+        instructions: "   ",
+      },
+      fakeFetch,
+    );
+
+    expect(JSON.parse(String(vi.mocked(fakeFetch).mock.calls[0]?.[1]?.body))).toEqual({
+      model: "qwen3-tts",
+      input: "こんにちは",
+      voice: "ono_anna",
+      response_format: "mp3",
+      instructions: "Calm, neutral tone.",
+    });
+    expect(JSON.parse(String(vi.mocked(fakeFetch).mock.calls[1]?.[1]?.body))).toEqual({
+      model: "qwen3-tts",
+      input: "こんにちは",
+      voice: "ono_anna",
+      response_format: "mp3",
+    });
+  });
+
   it("rejects non-audio synthesis responses and maps upstream errors", async () => {
     const jsonResponse = vi.fn(
       async () =>
@@ -312,6 +357,7 @@ describe("streaming speech synthesis client", () => {
         input: "こんにちは",
         voice: "vivian",
         language: "Japanese",
+        instructions: "Calm, neutral tone.",
         apiKey: "sk-test",
         providerLabel: "Speech",
       },
@@ -332,6 +378,7 @@ describe("streaming speech synthesis client", () => {
       stream: true,
       stream_format: "sse",
       language: "Japanese",
+      instructions: "Calm, neutral tone.",
     });
 
     // Split the first SSE frame across network chunks to verify buffering.
@@ -443,8 +490,10 @@ describe("streaming speech synthesis client", () => {
 
   it("ends the upstream request when the stream is cancelled while it waits for audio", async () => {
     let upstreamSignal: AbortSignal | null | undefined;
+    let requestBody = "";
     const fakeFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
       upstreamSignal = init?.signal;
+      requestBody = String(init?.body ?? "");
       const delta = JSON.stringify({ type: "speech.audio.delta", audio: "AQI=" });
       return new Response(
         new ReadableStream<Uint8Array>({
@@ -458,7 +507,13 @@ describe("streaming speech synthesis client", () => {
       );
     }) as typeof fetch;
     const opened = await openSynthesizedSpeechStream(
-      { baseUrl: "https://llm.example/v1", model: "tts", input: "hi", voice: "v" },
+      {
+        baseUrl: "https://llm.example/v1",
+        model: "tts",
+        input: "hi",
+        voice: "v",
+        instructions: " ",
+      },
       fakeFetch,
     );
     const reader = opened.stream.getReader();
@@ -467,5 +522,6 @@ describe("streaming speech synthesis client", () => {
     await reader.cancel();
     expect(upstreamSignal?.aborted).toBe(true);
     expect((await waiting).done).toBe(true);
+    expect(JSON.parse(requestBody)).not.toHaveProperty("instructions");
   });
 });
