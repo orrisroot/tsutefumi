@@ -251,6 +251,10 @@ service that the administrator chooses for everyone. They are independent of the
 LLM providers: whichever provider a user translates with, speech goes to the
 service configured here. Users choose only the voice.
 
+Speech is tested only with `faster-whisper-large-v3-turbo` (speech-to-text) and
+the preset voices of Qwen3-TTS (text-to-speech), both behind LiteLLM. Other
+models may work but are not guaranteed to.
+
 ```json
 "speech": {
   "stt": { "name": "Whisper Server", "base_url": "https://stt.example.com/v1", "model": "whisper" },
@@ -301,7 +305,9 @@ WAV, or FLAC; up to 16 MB).
 **Reading aloud:** the browser splits the text at sentences into parts of up to
 300 characters and asks for each one while the part before it plays, so at most
 two requests run at once. For each part the server calls the service's
-`/audio/speech`. With `streaming`, it calls the LiteLLM vLLM passthrough
+`/audio/speech`, which returns a part only once all of it is spoken, so the
+first parts are shorter and reading starts sooner. With `streaming`, parts are
+full length from the start, and the server calls the LiteLLM vLLM passthrough
 endpoint instead (for example `https://llm.example.com/v1` →
 `https://llm.example.com/vllm/audio/speech`) and relays the PCM16 audio, which
 the browser plays with Web Audio as it arrives, without the short pause an audio

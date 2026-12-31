@@ -214,9 +214,11 @@ describe("useSpeechSynthesis with backend TTS", () => {
       useSpeechSynthesis({ backend: { voice: "ryan", streaming: false } }),
     );
 
-    act(() => result.current.speak("source", THREE_PARAGRAPHS, "en"));
+    act(() => result.current.speak("source", PARAGRAPH_PARTS[0] ?? "", "en"));
     await vi.waitFor(() => expect(pending).toHaveLength(2));
-    expect(pending.map(({ text }) => text)).toEqual(PARAGRAPH_PARTS.slice(0, 2));
+    // The first part is short, so that reading starts soon
+    expect(pending[0]?.text).toBe("Paragraph 1 sentence 1. Paragraph 1 sentence 2.");
+    expect(pending[1]?.text).toMatch(/^Paragraph 1 sentence 3\. .* Paragraph 1 sentence 7\.$/);
     answer(1);
     await flush();
     expect(audioInstances[0]?.played).toEqual(["blob:silence"]);

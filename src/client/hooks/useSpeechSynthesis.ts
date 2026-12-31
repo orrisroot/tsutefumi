@@ -11,6 +11,7 @@ import {
   pickBestVoice,
   resolveSpeechLang,
   resolveSpeechLanguageCode,
+  splitTextForQuickStart,
   splitTextForSpeech,
 } from "../utils/speech";
 import { createPartChannel, createSpeechPartQueue } from "../utils/speechQueue";
@@ -248,8 +249,11 @@ export function useSpeechSynthesis(options?: UseSpeechSynthesisOptions): UseSpee
 
       if (backendTtsEnabled) {
         const ttsLanguage = resolveSpeechLanguageCode(langCode, text, fallbackLocale);
+        const AudioContextConstructor = streamingEnabled ? getAudioContextConstructor() : null;
+        // Streamed speech is heard at once, however long the part is.
+        const splitText = AudioContextConstructor ? splitTextForSpeech : splitTextForQuickStart;
         // Newlines are pauses in text, not useful input for the speech model; flatten them.
-        const parts = splitTextForSpeech(text, BACKEND_TTS_MAX_PART_CHARS)
+        const parts = splitText(text, BACKEND_TTS_MAX_PART_CHARS)
           .map((part) => part.replace(/\s+/g, " ").trim())
           .filter(Boolean);
         if (parts.length === 0) return;
@@ -259,7 +263,6 @@ export function useSpeechSynthesis(options?: UseSpeechSynthesisOptions): UseSpee
           voice,
         });
 
-        const AudioContextConstructor = streamingEnabled ? getAudioContextConstructor() : null;
         let audioContext: AudioContext | null = null;
         if (AudioContextConstructor) {
           try {
