@@ -91,8 +91,8 @@ Multi-architecture images (`linux/amd64` and `linux/arm64`) are published automa
 | Tag pattern               | Example                              | Behavior                                                                                               |
 | ------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------ |
 | `latest`                  | `ghcr.io/orrisroot/tsutefumi:latest` | Latest stable release, or a newer build of `main` after a security update (not updated by prereleases) |
-| `<major>.<minor>.<patch>` | `ghcr.io/orrisroot/tsutefumi:0.8.0`  | Exact release version (including prereleases such as `1.0.0-rc.1`)                                     |
-| `<major>.<minor>`         | `ghcr.io/orrisroot/tsutefumi:0.8`    | Latest patch within a minor release line (stable releases only)                                        |
+| `<major>.<minor>.<patch>` | `ghcr.io/orrisroot/tsutefumi:0.9.0`  | Exact release version (including prereleases such as `1.0.0-rc.1`)                                     |
+| `<major>.<minor>`         | `ghcr.io/orrisroot/tsutefumi:0.9`    | Latest patch within a minor release line (stable releases only)                                        |
 | `<major>`                 | `ghcr.io/orrisroot/tsutefumi:1`      | Latest minor within a stable major release line (`>= 1.0.0` only)                                      |
 
 1. Place `providers.json` inside a dedicated `./config/` directory so mounting `./config:/app/config:ro` preserves hot-reloading across atomic editor saves:
@@ -122,7 +122,7 @@ podman compose up -d
 To upgrade to a newer published image later, run `docker compose pull && docker compose up -d` (or `podman compose pull && podman compose up -d`). To pin a specific release version (or use a custom registry mirror), set `TSUTEFUMI_IMAGE` in `.env` or on the command line:
 
 ```bash
-TSUTEFUMI_IMAGE=ghcr.io/orrisroot/tsutefumi:0.8.0 docker compose up -d
+TSUTEFUMI_IMAGE=ghcr.io/orrisroot/tsutefumi:0.9.0 docker compose up -d
 ```
 
 Alternatively, run the prebuilt image directly without Compose:
@@ -249,7 +249,7 @@ Enable `mod_proxy`, `mod_proxy_http`, `mod_proxy_wstunnel`, `mod_headers`, `mod_
     RequestHeader set X-Forwarded-Proto "https"
 
     # Prevent output compression buffering on SSE streaming endpoints
-    SetEnvIf Request_URI "^/api/(translate|qa|format)/stream" no-gzip=1
+    SetEnvIf Request_URI "^/api/.+/stream$" no-gzip=1
 
     RewriteEngine On
     RewriteCond %{HTTP:Upgrade} =websocket [NC]
@@ -331,7 +331,7 @@ With `BASE_PATH=/translate` (prefix-preserving):
 ProxyPreserveHost On
 RequestHeader set X-Forwarded-Proto "https"
 
-SetEnvIf Request_URI "^/translate/api/(translate|qa|format)/stream" no-gzip=1
+SetEnvIf Request_URI "^/translate/api/.+/stream$" no-gzip=1
 
 RedirectMatch 301 ^/translate$ /translate/
 RewriteEngine On
