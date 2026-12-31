@@ -4,6 +4,17 @@ All notable changes to **TsuteFumi** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-31
+
+### Added
+
+- **Browsers in Use**: Report in the metrics how many browsers were in use during the last five minutes, as `tsutefumi_browsers_active` in Prometheus format and `browsers.active` in JSON. While metrics are enabled, each browser sends a random ID with `POST` requests. The server keeps it in memory for five minutes and never logs or exposes it.
+
+### Changed
+
+- **Read-Aloud without Streaming**: Split the start of a text into shorter parts when `speech.tts.streaming` is off, so reading starts sooner. Streamed reading and on-device voices are unchanged.
+- **Dependencies**: Upgrade `hono` to `5.0.7`, `lucide-react` to `1.98.0`, and `unified` to `11.0.6`.
+
 ## [0.8.0] - 2026-12-26
 
 ### Added
@@ -239,6 +250,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Prevented empty responses with reasoning models by leaving completion token caps unset unless explicitly configured and handling prefilled reasoning blocks cleanly.
 
+[0.9.0]: https://github.com/orrisroot/tsutefumi/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/orrisroot/tsutefumi/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/orrisroot/tsutefumi/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/orrisroot/tsutefumi/compare/v0.5.0...v0.6.0
