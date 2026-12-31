@@ -179,4 +179,13 @@ export const DEFAULT_APP_META: AppMeta = {
   target_languages: TARGET_LANGUAGES,
   tones: TONE_PRESETS,
   quick_qa_suggestions: QUICK_QA_SUGGESTIONS,
+  count_browsers: false,
 };
+
+/**
+ * Random ID a browser sends with its POST requests while metrics are enabled, so that they can
+ * report how many browsers are in use. The server keeps it in memory for a few minutes and never
+ * logs it.
+ */
+export const BROWSER_ID_HEADER = "X-TsuteFumi-Browser-Id";
+export const BROWSER_ID_PATTERN = /^[A-Za-z0-9-]{8,64}$/;

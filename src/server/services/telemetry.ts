@@ -86,6 +86,11 @@ export interface TelemetrySnapshot {
     errors: number;
     empty_responses: number;
   };
+  /** Browsers that sent a request within the last `window_seconds`; the IDs are never exposed. */
+  browsers: {
+    active: number;
+    window_seconds: number;
+  };
   latency_ms: {
     api: LatencySummary;
     stream_total: LatencySummary;
@@ -115,8 +120,11 @@ export interface TelemetryCollectorOptions {
   maxLatencySamples?: number;
   maxTrackedProviders?: number;
   maxTrackedModelsPerProvider?: number;
+  maxTrackedBrowsers?: number;
 }
 
+const ACTIVE_BROWSER_WINDOW_SECONDS = 300;
+const DEFAULT_MAX_BROWSERS = 10_000;
 const DEFAULT_MAX_LATENCY_SAMPLES = 1000;
 const DEFAULT_MAX_PROVIDERS = 100;
 const DEFAULT_MAX_MODELS_PER_PROVIDER = 50;
@@ -254,6 +262,7 @@ export class TelemetryCollector {
   private readonly maxLatencySamples: number;
   private readonly maxTrackedProviders: number;
   private readonly maxTrackedModelsPerProvider: number;
+  private readonly maxTrackedBrowsers: number;
 
   private totalRequests = 0;
   private readonly routeCounts: Record<TelemetryRouteKind, number> = {
@@ -284,6 +293,9 @@ export class TelemetryCollector {
   private errorStreams = 0;
   private emptyStreams = 0;
 
+  /** Browser ID to the time of its last request, least recent first. */
+  private readonly browserLastSeen = new Map<string, number>();
+
   private readonly apiLatency: BoundedLatencyTracker;
   private readonly streamTotalLatency: BoundedLatencyTracker;
   private readonly streamTtftLatency: BoundedLatencyTracker;
@@ -310,6 +322,7 @@ export class TelemetryCollector {
     this.maxTrackedProviders = options?.maxTrackedProviders ?? DEFAULT_MAX_PROVIDERS;
     this.maxTrackedModelsPerProvider =
       options?.maxTrackedModelsPerProvider ?? DEFAULT_MAX_MODELS_PER_PROVIDER;
+    this.maxTrackedBrowsers = options?.maxTrackedBrowsers ?? DEFAULT_MAX_BROWSERS;
 
     this.apiLatency = new BoundedLatencyTracker(this.maxLatencySamples);
     this.streamTotalLatency = new BoundedLatencyTracker(this.maxLatencySamples);
@@ -381,6 +394,23 @@ export class TelemetryCollector {
     }
 
     this.apiLatency.record(params.durationMs);
+  }
+
+  recordBrowserActivity(browserId: string): void {
+    // Delete first: setting an existing key would keep its old place in the order
+    this.browserLastSeen.delete(browserId);
+    this.forgetInactiveBrowsers();
+    if (this.browserLastSeen.size < this.maxTrackedBrowsers) {
+      this.browserLastSeen.set(browserId, this.now());
+    }
+  }
+
+  private forgetInactiveBrowsers(): void {
+    const oldestActive = this.now() - ACTIVE_BROWSER_WINDOW_SECONDS * 1000;
+    for (const [browserId, lastSeen] of this.browserLastSeen) {
+      if (lastSeen > oldestActive) break;
+      this.browserLastSeen.delete(browserId);
+    }
   }
 
   recordModelDiscovery(params: {
@@ -612,6 +642,8 @@ export class TelemetryCollector {
       }
     }
 
+    this.forgetInactiveBrowsers();
+
     return {
       started_at: this.startedAtIso,
       uptime_seconds: Math.max(0, Math.floor((this.now() - this.startedAtMs) / 1000)),
@@ -628,6 +660,10 @@ export class TelemetryCollector {
         aborted: this.abortedStreams,
         errors: this.errorStreams,
         empty_responses: this.emptyStreams,
+      },
+      browsers: {
+        active: this.browserLastSeen.size,
+        window_seconds: ACTIVE_BROWSER_WINDOW_SECONDS,
       },
       latency_ms: {
         api: this.apiLatency.summary(),
@@ -676,6 +712,9 @@ export class TelemetryCollector {
       "# HELP tsutefumi_streams_active Currently active SSE translation and Q&A streams.",
       "# TYPE tsutefumi_streams_active gauge",
       `tsutefumi_streams_active ${snap.streams.active}`,
+      `# HELP tsutefumi_browsers_active Browsers that sent a POST request in the last ${snap.browsers.window_seconds} seconds.`,
+      "# TYPE tsutefumi_browsers_active gauge",
+      `tsutefumi_browsers_active ${snap.browsers.active}`,
       "# HELP tsutefumi_streams_total Completed, aborted, error, and empty SSE streams.",
       "# TYPE tsutefumi_streams_total counter",
       `tsutefumi_streams_total{outcome="completed"} ${snap.streams.completed}`,

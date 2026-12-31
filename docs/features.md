@@ -62,6 +62,7 @@ This document describes what each feature does in detail, including its limits. 
 
 - Emits structured NDJSON or `pretty` logs with `X-Request-Id` correlation, request latency, time-to-first-token (TTFT), provider health events, and token counts, with secrets redacted and user text omitted.
 - Exposes optional in-memory metrics at `GET /api/metrics` (JSON or Prometheus exposition format via `?format=prometheus`) when `METRICS_ENABLED=true` and a Bearer token is set in `METRICS_AUTH_TOKEN`.
+- Reports in the metrics how many browsers were in use during the last five minutes (`tsutefumi_browsers_active`, or `browsers.active` in JSON). While metrics are enabled, each browser creates a random ID in `localStorage` and sends it as `X-TsuteFumi-Browser-Id` with `POST` requests, so an open but idle page is not counted. The server keeps the ID in memory for five minutes and never logs or exposes it. Live voice input does not send the ID, because a WebSocket could carry it only in the URL, which proxies log; the translation that follows is counted. A private window or a second browser counts separately.
 
 ## Browser-Persisted History, Private Mode & Export
 

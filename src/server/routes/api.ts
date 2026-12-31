@@ -2,6 +2,8 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
+  BROWSER_ID_HEADER,
+  BROWSER_ID_PATTERN,
   DEFAULT_APP_META,
   MAX_API_BODY_BYTES,
   MAX_AUDIO_BODY_BYTES,
@@ -376,6 +378,11 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
       return c.json({ detail: "Content-Type must be application/json." }, 415);
     }
 
+    const browserId = c.req.header(BROWSER_ID_HEADER);
+    if (metricsEnabled && browserId && BROWSER_ID_PATTERN.test(browserId)) {
+      telemetry.recordBrowserActivity(browserId);
+    }
+
     await next();
   };
 
@@ -512,7 +519,7 @@ export function createApiRoutes(deps: ApiDeps): Hono<ApiBindings> {
     return methodNotAllowed(c, "GET, HEAD");
   });
 
-  api.get("/meta", (c) => c.json(DEFAULT_APP_META));
+  api.get("/meta", (c) => c.json({ ...DEFAULT_APP_META, count_browsers: metricsEnabled }));
   api.all("/meta", (c) => methodNotAllowed(c, "GET, HEAD"));
 
   api.get("/providers", async (c) => {

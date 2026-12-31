@@ -15,6 +15,8 @@ export interface AppMeta {
   target_languages: LanguageOption[];
   tones: TonePreset[];
   quick_qa_suggestions: string[];
+  /** Whether the server counts active browsers, so that browsers send their ID only when it does. */
+  count_browsers: boolean;
 }
 
 /** A modality a model can consume or produce. `text` is the default for both directions. */

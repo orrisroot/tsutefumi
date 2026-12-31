@@ -231,11 +231,108 @@ describe("telemetry collector & token usage extraction", () => {
   });
 });
 
+describe("active browsers", () => {
+  it("counts each browser once and forgets it five minutes after its last request", () => {
+    let now = 0;
+    const collector = new TelemetryCollector({ now: () => now });
+    const active = () => collector.getSnapshot().browsers.active;
+    expect(active()).toBe(0);
+
+    collector.recordBrowserActivity("browser-a");
+    collector.recordBrowserActivity("browser-b");
+    collector.recordBrowserActivity("browser-a");
+    expect(active()).toBe(2);
+
+    now = 200_000;
+    collector.recordBrowserActivity("browser-a");
+    now = 300_000;
+    expect(active()).toBe(1);
+    expect(collector.toPrometheusText()).toContain("\ntsutefumi_browsers_active 1\n");
+
+    now = 500_000;
+    expect(active()).toBe(0);
+  });
+
+  it("stops adding browsers at the limit but keeps following the ones it knows", () => {
+    let now = 0;
+    const collector = new TelemetryCollector({ now: () => now, maxTrackedBrowsers: 2 });
+    for (const id of ["browser-a", "browser-b", "browser-c"]) collector.recordBrowserActivity(id);
+    expect(collector.getSnapshot().browsers.active).toBe(2);
+
+    now = 200_000;
+    collector.recordBrowserActivity("browser-a");
+    now = 300_000;
+    collector.recordBrowserActivity("browser-c");
+    expect(collector.getSnapshot().browsers.active).toBe(2);
+  });
+
+  it("counts browsers from POST requests only, without exposing or logging their IDs", async () => {
+    const logs: string[] = [];
+    const write = (line: string) => logs.push(line);
+    const app = createApp({
+      registry: { providers: PROVIDERS },
+      logger: createLogger({
+        level: "debug",
+        format: "json",
+        writeInfo: write,
+        writeWarn: write,
+        writeError: write,
+      }),
+      metrics: { enabled: true },
+      streamChatCompletion: async function* () {
+        yield { kind: "content", text: "Hello" };
+        yield { kind: "finish", finishReason: "stop" };
+      },
+    });
+    const translate = async (browserId?: string, headers: Record<string, string> = {}) => {
+      const res = await app.request("/api/translate/stream", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(browserId ? { "X-TsuteFumi-Browser-Id": browserId } : {}),
+          ...headers,
+        },
+        body: JSON.stringify({
+          provider_id: "primary-llm",
+          source_text: "こんにちは",
+          source_lang: "ja",
+          target_lang: "en",
+        }),
+      });
+      await res.text();
+      return res.status;
+    };
+
+    expect(await translate("0b9c5c1e-aaaa-4aaa-8aaa-000000000001")).toBe(200);
+    expect(await translate("0b9c5c1e-aaaa-4aaa-8aaa-000000000001")).toBe(200);
+    expect(await translate("0b9c5c1e-aaaa-4aaa-8aaa-000000000002")).toBe(200);
+    // Not counted: no ID, a malformed ID, a request from another site, and a GET
+    expect(await translate()).toBe(200);
+    expect(await translate("not a valid id")).toBe(200);
+    expect(
+      await translate("0b9c5c1e-aaaa-4aaa-8aaa-000000000003", { Origin: "https://evil.example" }),
+    ).toBe(403);
+    const metaRes = await app.request("/api/meta", {
+      headers: { "X-TsuteFumi-Browser-Id": "0b9c5c1e-aaaa-4aaa-8aaa-000000000004" },
+    });
+    expect(await metaRes.json()).toMatchObject({ count_browsers: true });
+
+    const metrics = await (await app.request("/api/metrics")).text();
+    expect(JSON.parse(metrics).browsers).toEqual({ active: 2, window_seconds: 300 });
+    expect(metrics).not.toContain("0b9c5c1e");
+    expect(logs.join("\n")).not.toContain("0b9c5c1e");
+  });
+});
+
 describe("/api/metrics endpoint & structured logging integration", () => {
   it("hides /api/metrics by default and enforces Bearer auth when configured", async () => {
     const defaultApp = createApp({ registry: { providers: PROVIDERS } });
     const hiddenRes = await defaultApp.request("/api/metrics");
     expect(hiddenRes.status).toBe(404);
+    // Browsers send their ID only to a server that counts them
+    expect(await (await defaultApp.request("/api/meta")).json()).toMatchObject({
+      count_browsers: false,
+    });
 
     const protectedApp = createApp({
       registry: { providers: PROVIDERS },

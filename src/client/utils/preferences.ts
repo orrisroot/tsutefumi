@@ -29,6 +29,7 @@ export const STORAGE_KEYS = {
   privateMode: "tsutefumi_private_mode",
   personalizationEnabled: "tsutefumi_personalization_enabled",
   speechVoice: "tsutefumi_speech_voice",
+  browserId: "tsutefumi_browser_id",
 } as const;
 
 const DESKTOP_SIDEBAR_BREAKPOINT_PX = 1024;

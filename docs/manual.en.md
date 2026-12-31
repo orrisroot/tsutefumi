@@ -58,7 +58,7 @@ _Figure 1: The initial screen. The source text is on the left and the translatio
 | Follow-up Q&A panel                  | Ask questions about the current source text and translation ([5. Follow-up Q&A](#5-follow-up-qa)).                                                                                                                          |
 | "Disclaimer" in the footer           | Shows the disclaimer and usage notices ([13. Notices and Disclaimer](#13-notices-and-disclaimer)).                                                                                                                          |
 
-Settings such as languages, tone, display language, theme, mode, auto-translate, and whether the history sidebar is open are stored in your browser and carried over to your next visit.
+Settings such as languages, tone, display language, theme, mode, auto-translate, and whether the history sidebar is open are stored in your browser and carried over to your next visit. If the administrator has enabled usage metrics, your browser also stores a randomly generated ID and sends it when you translate or use another feature, so that the number of browsers in use can be counted. It contains no information about you or your device.
 
 ### 1.1 Choosing a Provider and Model
 

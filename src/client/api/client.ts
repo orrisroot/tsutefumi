@@ -1,3 +1,4 @@
+import { BROWSER_ID_HEADER } from "../../shared/constants.ts";
 import type {
   ApiErrorCode,
   AppMeta,
@@ -21,6 +22,7 @@ import type {
   TranslateStreamEvent,
   TranslateStreamRequest,
 } from "../types";
+import { getBrowserId } from "../utils/browserId";
 import { guardConsolidateResult, guardExtractResult } from "./resultGuards";
 import { SseBufferParser } from "./sse";
 
@@ -163,12 +165,19 @@ async function errorFromResponse(res: Response): Promise<ApiError> {
   });
 }
 
+/** Set by the server's metadata: no browser ID is created or sent unless the server counts them. */
+let sendBrowserId = false;
+
+/** Headers for a JSON POST. A bodyless GET goes without them to avoid a needless CORS preflight. */
+function jsonPostHeaders(): Record<string, string> {
+  return {
+    "Content-Type": "application/json",
+    ...(sendBrowserId ? { [BROWSER_ID_HEADER]: getBrowserId() } : {}),
+  };
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const headers: Record<string, string> = {};
-  // Avoid setting Content-Type on bodyless GET requests to prevent unnecessary CORS preflights.
-  if (init?.body !== undefined) {
-    headers["Content-Type"] = "application/json";
-  }
+  const headers = init?.body !== undefined ? jsonPostHeaders() : {};
 
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -191,7 +200,7 @@ async function requestBlob(path: string, body: unknown, signal?: AbortSignal): P
   const res = await fetch(`${API_BASE}${path}`, {
     method: "POST",
     headers: {
-      "Content-Type": "application/json",
+      ...jsonPostHeaders(),
       Accept: "audio/*, application/json",
     },
     body: JSON.stringify(body),
@@ -220,7 +229,7 @@ async function requestSpeechStream(
   const res = await fetch(`${API_BASE}/audio/speech`, {
     method: "POST",
     headers: {
-      "Content-Type": "application/json",
+      ...jsonPostHeaders(),
       Accept: "audio/pcm, application/json",
     },
     body: JSON.stringify({ ...payload, stream: true }),
@@ -352,7 +361,7 @@ async function streamPost<TEvent extends { type: string }>(
     const res = await fetch(`${API_BASE}${path}`, {
       method: "POST",
       headers: {
-        "Content-Type": "application/json",
+        ...jsonPostHeaders(),
         Accept: "text/event-stream, application/json",
       },
       body: JSON.stringify(body),
@@ -432,8 +441,10 @@ async function streamPost<TEvent extends { type: string }>(
 }
 
 export const api = {
-  getMeta(): Promise<AppMeta> {
-    return requestJson<AppMeta>("/meta");
+  async getMeta(): Promise<AppMeta> {
+    const meta = await requestJson<AppMeta>("/meta");
+    sendBrowserId = meta.count_browsers === true;
+    return meta;
   },
 
   // Backend-managed providers (read-only selection for frontend users)
