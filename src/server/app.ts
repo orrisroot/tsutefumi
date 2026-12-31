@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { BROWSER_ID_HEADER } from "../shared/constants.ts";
 import { normalizeBasePath } from "./config.ts";
 import { type ApiDeps, createApiRoutes } from "./routes/api.ts";
 import { apiError } from "./routes/apiErrors.ts";
@@ -110,7 +111,7 @@ export function createApp(options: CreateAppOptions): Hono {
       cors({
         origin: allowAllOrigins ? "*" : allowedOrigins,
         allowMethods: ["GET", "POST", "OPTIONS"],
-        allowHeaders: ["Content-Type", "Accept", "Authorization"],
+        allowHeaders: ["Content-Type", "Accept", "Authorization", BROWSER_ID_HEADER],
       }),
     );
   }
