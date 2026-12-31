@@ -204,3 +204,30 @@ export function splitTextForSpeech(text: string, maxChunkLength = 240): string[]
 
   return chunks;
 }
+
+/** Sentences up to this many characters are read together at the start. */
+const QUICK_START_CHARS = 60;
+
+/**
+ * Split text for a service that returns a part only once all of it is spoken. The first part is
+ * short so that reading starts soon, and each one after it may be twice as long as the last: it is
+ * made while the one before it plays, so it is ready in time. Sentences are not cut for this.
+ */
+export function splitTextForQuickStart(text: string, maxChunkLength: number): string[] {
+  const [first = "", ...rest] = splitTextForSpeech(text, maxChunkLength);
+  const parts: string[] = [];
+  let current = "";
+  let target = QUICK_START_CHARS;
+  for (const sentence of (first.match(/[^\n]+\n*/g) ?? []).flatMap(splitSentences)) {
+    if (current && current.length + sentence.trimEnd().length > target) {
+      parts.push(current);
+      current = "";
+      target *= 2;
+    }
+    current += sentence;
+  }
+  // A few words left over are read with the part before them
+  if (current.trim().length < QUICK_START_CHARS / 2) current = (parts.pop() ?? "") + current;
+  parts.push(current);
+  return [...parts.map((part) => part.trim()).filter(Boolean), ...rest];
+}

@@ -3,6 +3,7 @@ import {
   pickBestVoice,
   resolveSpeechLang,
   resolveSpeechLanguageCode,
+  splitTextForQuickStart,
   splitTextForSpeech,
 } from "./speech";
 
@@ -110,6 +111,31 @@ describe("speech utilities", () => {
     expect(splitTextForSpeech("Wait for it. ... Now it is done.", 20)).toEqual([
       "Wait for it.",
       "... Now it is done.",
+    ]);
+  });
+
+  it("starts with a short part and lets the following ones grow", () => {
+    const sentence = (n: number) => `${n}番目の${"文".repeat(45)}。`;
+    const text = Array.from({ length: 14 }, (_, i) => sentence(i + 1)).join("");
+    const parts = splitTextForQuickStart(text, 300);
+
+    expect(parts.map((part) => part.split("。").length - 1)).toEqual([1, 2, 3, 5, 3]);
+    expect(parts.join("")).toBe(text);
+    // Everything after the first full-length part is split as usual
+    expect(parts.slice(3)).toEqual(splitTextForSpeech(text, 300).slice(1));
+  });
+
+  it("does not cut sentences or send blank parts for a quick start", () => {
+    expect(splitTextForQuickStart("", 300)).toEqual([]);
+    expect(splitTextForQuickStart("Short. Also short.", 300)).toEqual(["Short. Also short."]);
+    const long = `This one sentence, with ${"many words and ".repeat(8)}no pause, is long.`;
+    const next = "The next sentence is read on its own.";
+    expect(splitTextForQuickStart(`${long} ${next}`, 300)).toEqual([long, next]);
+    // A few words are not worth a request of their own
+    expect(splitTextForQuickStart(`${long} The end.`, 300)).toEqual([`${long} The end.`]);
+    expect(splitTextForQuickStart(`Title\n\n${long}\n- item\n`, 300)).toEqual([
+      "Title",
+      `${long}\n- item`,
     ]);
   });
 });
